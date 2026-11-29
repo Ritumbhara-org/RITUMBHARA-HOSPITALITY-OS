@@ -30,7 +30,7 @@ async function run() {
         reservationId: res.id,
         guestId: res.guestId,
         propertyId: res.propertyId,
-        intellistayBookingId: res.intellistayReservationId || undefined,
+        externalBookingId: res.intellistayReservationId || undefined,
         status: res.status,
         checkIn: res.checkIn,
         checkOut: res.checkOut

@@ -13,7 +13,7 @@ Hostex is the channel manager for the Airbnb / Booking.com / Agoda listings. The
 | OS → Hostex | Date blocks for bookings made in the OS | Only when `HOSTEX_PUSH_BLOCKS=true` |
 
 Bookings only sync for Hostex properties linked to an OS unit (`Unit.hostexPropertyId`). If the same stay already exists
-(from Intellistay or entered by hand: same unit, same check-in day) it is linked, not duplicated.
+(entered by hand, or from the old Intellistay sync: same unit, same check-in day) it is linked, not duplicated.
 Once a guest is checked in/out in the OS, Hostex no longer changes that booking's status. Cancellations always apply.
 "Hostex Direct" bookings count as direct bookings for loyalty (2X).
 
@@ -34,7 +34,7 @@ Once a guest is checked in/out in the OS, Hostex no longer changes that booking'
    Override the URL with `HOSTEX_WEBHOOK_URL`. To manage the webhook by hand instead, set `HOSTEX_WEBHOOK_SECRET`;
    the OS then skips registration and uses that secret.
    To re-register (new secret), delete the webhook in Hostex and the row in `HostexWebhookRegistration`.
-6. **Cron** (cron-job.org, like `/api/cron/sync`): `GET https://<os-domain>/api/cron/hostex-sync` every 15 minutes with
+6. **Cron** (cron-job.org): `GET https://<os-domain>/api/cron/hostex-sync` every 15 minutes with
    `Authorization: Bearer <CRON_SECRET>`. Run once with `?pages=5` to backfill the last ~500 bookings.
 
 Check `SyncLog` rows with `source = 'HOSTEX'` for results; unlinked properties are counted in its `error` field.

@@ -234,7 +234,7 @@ function GuestMessageItem({ m, phase, canMarkSent, saving, sheetHref, onMarkSent
         <p className="mt-3 text-xs text-muted-foreground">
           {m.reason ? <>{tr("Reason:")} <span className="font-semibold text-foreground">{m.reason}</span></> : null}
           {m.status === null ? <> The Status cell holds &quot;{m.statusText || "nothing"}&quot;, which is not a guest message status. Check the row in the Sheet.</> : null}
-          {m.status === "FAILED" ? <> This message could not be created as it should be. Check the booking in Intellistay; do not send it as it is.</> : null}
+          {m.status === "FAILED" ? <> This message could not be created as it should be. Check the booking details; do not send it as it is.</> : null}
         </p>
       )}
 

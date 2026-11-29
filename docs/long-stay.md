@@ -1,6 +1,6 @@
 # Long Stays
 
-Monthly and extended stays the team books directly (not through IntelliStay). One record per stay: guest, ID copy,
+Monthly and extended stays the team books directly (not through an OTA). One record per stay: guest, ID copy,
 dates, price, inclusion, security deposit, check-in/check-out photos and videos, and the guest's e-signed agreement.
 
 - Sidebar: **Long Stays**, under Reservations → `/long-stay`

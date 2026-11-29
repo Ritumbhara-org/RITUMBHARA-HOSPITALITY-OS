@@ -4,7 +4,7 @@ export interface BookingEventPayload {
   reservationId: string;
   guestId: string;
   propertyId: string;
-  intellistayBookingId: string;
+  externalBookingId: string;
   status: string;
   checkIn: Date;
   checkOut: Date;

@@ -22,7 +22,7 @@ export async function updateReservationStatus(reservationId: string, status: str
         reservationId: reservation.id, 
         guestId: reservation.guestId, 
         propertyId: reservation.propertyId, 
-        intellistayBookingId: reservation.intellistayReservationId || "direct", 
+        externalBookingId: reservation.hostexReservationCode ? `hostex:${reservation.hostexReservationCode}` : reservation.intellistayReservationId || "direct", 
         status: reservation.status, 
         checkIn: reservation.checkIn, 
         checkOut: reservation.checkOut 
@@ -36,7 +36,7 @@ export async function updateReservationStatus(reservationId: string, status: str
         reservationId: reservation.id, 
         guestId: reservation.guestId, 
         propertyId: reservation.propertyId, 
-        intellistayBookingId: reservation.intellistayReservationId || "direct", 
+        externalBookingId: reservation.hostexReservationCode ? `hostex:${reservation.hostexReservationCode}` : reservation.intellistayReservationId || "direct", 
         status: reservation.status, 
         checkIn: reservation.checkIn, 
         checkOut: reservation.checkOut 
@@ -119,7 +119,7 @@ export async function createReservation(formData: FormData) {
       reservationId: reservation.id, 
       guestId: reservation.guestId, 
       propertyId: reservation.propertyId, 
-      intellistayBookingId: "direct", 
+      externalBookingId: "direct", 
       status: reservation.status, 
       checkIn: reservation.checkIn, 
       checkOut: reservation.checkOut 
@@ -134,7 +134,7 @@ export async function createReservation(formData: FormData) {
         reservationId: reservation.id,
         guestId: reservation.guestId,
         propertyId: reservation.propertyId,
-        intellistayBookingId: "direct",
+        externalBookingId: "direct",
         status: reservation.status,
         checkIn: reservation.checkIn,
         checkOut: reservation.checkOut
@@ -147,7 +147,7 @@ export async function createReservation(formData: FormData) {
           reservationId: reservation.id,
           guestId: reservation.guestId,
           propertyId: reservation.propertyId,
-          intellistayBookingId: "direct",
+          externalBookingId: "direct",
           status: reservation.status,
           checkIn: reservation.checkIn,
           checkOut: reservation.checkOut

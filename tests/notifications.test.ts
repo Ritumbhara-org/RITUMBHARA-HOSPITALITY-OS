@@ -233,7 +233,7 @@ const bookingRow = (checkOutOffsetDays: number) => ({
   source: "Booking.com", totalAmount: 9000, propertyId: "p1",
 })
 const bookingPayload = (checkOutOffsetDays: number) => ({
-  reservationId: "r1", guestId: "g1", propertyId: "p1", intellistayBookingId: "i1", status: "CONFIRMED",
+  reservationId: "r1", guestId: "g1", propertyId: "p1", externalBookingId: "i1", status: "CONFIRMED",
   checkIn: new Date(Date.now() + (checkOutOffsetDays - 3) * day), checkOut: new Date(Date.now() + checkOutOffsetDays * day),
 })
 

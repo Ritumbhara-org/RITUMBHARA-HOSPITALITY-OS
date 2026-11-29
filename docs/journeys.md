@@ -3,10 +3,10 @@
 ## 1. Guest Journey
 **Objective**: Seamless, automated communication from booking to checkout, with easy issue reporting.
 
-1. **Booking Confirmed**: Intellistay sends webhook. OS creates Guest and Reservation.
+1. **Booking Confirmed**: Hostex sends a webhook. OS creates Guest and Reservation.
 2. **Confirmation Message**: OS sends WhatsApp template "Booking Confirmed".
 3. **Pre-Arrival (T-24h)**: OS sends WhatsApp message with location, weather, and check-in link.
-4. **Check-In**: Guest checks in (via Intellistay). OS sends Welcome message + WiFi details.
+4. **Check-In**: Guest checks in (marked in the OS). OS sends Welcome message + WiFi details.
 5. **During Stay (Issue Raised)**:
    - Guest clicks link in WhatsApp or scans QR code in room.
    - Opens Guest Interface.
@@ -32,7 +32,7 @@
 **Objective**: Basic tier and points tracking.
 
 1. **Enrollment**: First-time guest checks in. OS auto-enrolls in "STANDARD" tier.
-2. **Points Accrual**: After checkout, points are added based on totalAmount from Intellistay.
+2. **Points Accrual**: After checkout, points are added based on the booking total.
 3. **Tier Upgrade**: Guest crosses threshold, OS updates tier (e.g., STANDARD → GOLD).
 4. **Visibility**: Guest sees tier badge and points balance in their Guest Interface.
 

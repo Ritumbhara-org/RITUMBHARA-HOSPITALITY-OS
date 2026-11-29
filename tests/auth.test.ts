@@ -256,7 +256,7 @@ test("proxy: signed-out page requests go to /login (keeping where they were goin
 })
 
 test("proxy: signed-out API calls and server-action calls get 401, not data", async () => {
-  for (const p of ["/api/guests", "/api/reservations", "/api/tickets", "/api/team", "/api/units", "/api/properties", "/api/dashboard", "/api/analytics", "/api/seo", "/api/revalidate", "/api/fix-units", "/api/test/intellistay", "/api/loyalty/export", "/api/unknown"]) {
+  for (const p of ["/api/guests", "/api/reservations", "/api/tickets", "/api/team", "/api/units", "/api/properties", "/api/dashboard", "/api/analytics", "/api/seo", "/api/revalidate", "/api/fix-units", "/api/loyalty/export", "/api/unknown"]) {
     assert.equal((await runProxy(p)).status, 401, p)
     assert.equal((await runProxy(p, { method: "POST" })).status, 401, p)
   }
@@ -363,7 +363,7 @@ test("signed out: every admin server action throws before touching the database"
 })
 
 test("signed out: every admin API route answers 401 before touching the database", async () => {
-  const routes = ["analytics", "dashboard", "fix-units", "guests", "loyalty/export", "properties", "reservations", "revalidate", "seo", "team", "test/intellistay", "tickets", "units"]
+  const routes = ["analytics", "dashboard", "fix-units", "guests", "loyalty/export", "properties", "reservations", "revalidate", "seo", "team", "tickets", "units"]
   let called = 0
   for (const r of routes) {
     const m = (await import(mod("app/api/" + r + "/route.ts"))) as Record<string, unknown>
@@ -377,7 +377,7 @@ test("signed out: every admin API route answers 401 before touching the database
       assert.deepEqual(await res.json(), { success: false, error: "unauthorized" })
     }
   }
-  assert.equal(called, 20)
+  assert.equal(called, 19)
   assert.deepEqual(prismaTouches, [])
 })
 

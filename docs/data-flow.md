@@ -3,20 +3,20 @@
 This document maps out where data originates, how it is transformed, where it is stored, and where it goes.
 
 ## System Boundaries
-- **External Source of Truth**: Intellistay PMS (Guest profiles, Unit inventory, Reservations).
+- **Booking source**: Hostex channel manager (reservations, guests, OTA messages). See `docs/hostex.md`.
 - **Internal State**: PostgreSQL DB (via Prisma) holding Tickets, Tasks, Team Profiles, WhatsApp logs.
 - **External Output**: WhatsApp Business API.
 
 ## Core Entities & Flow
 
 ### 1. Property & Units
-- **Entry**: Synced from Intellistay API via scheduled cron jobs or manual sync trigger.
+- **Entry**: Created in the OS. Units are linked to Hostex properties through `Unit.hostexPropertyId`.
 - **Storage**: `Property` and `Unit` tables.
 - **Output**: Displayed on Management Dashboard; used to associate Tickets and Housekeeping Tasks.
 
 ### 2. Guests & Reservations
-- **Entry**: Webhooks from Intellistay (Booking Created/Updated/Cancelled, Check-in, Check-out).
-- **Storage**: `Guest` and `Reservation` tables. `intellistayReservationId` and `intellistayGuestId` used as foreign keys.
+- **Entry**: Hostex webhook and `/api/cron/hostex-sync`, plus bookings entered by hand.
+- **Storage**: `Guest` and `Reservation` tables. `hostexReservationCode` links a booking to Hostex. `intellistayReservationId` / `intellistayGuestId` are history from the retired Intellistay PMS.
 - **Output**: 
   - Management Dashboard (Arrivals/Departures).
   - Triggers automated WhatsApp workflows.
@@ -48,7 +48,7 @@ This document maps out where data originates, how it is transformed, where it is
 
 ## Data Flow Diagram (Conceptual)
 ```
-[Intellistay API]
+[Hostex API + webhook]
        | (REST / Webhooks)
        v
 [Next.js API Routes (Sync Layer)]

@@ -24,9 +24,8 @@ WhatsApp, Instagram DMs, Airbnb, Booking.com, Agoda, Expedia, MakeMyTrip / Goibi
 | MakeMyTrip / Goibibo | Same, for messages MMT sends by email | Only if the email has a reply address. Guest chat on MMT lives in the Connect app, which has no email or API route. |
 | Email | Guest emails forwarded to the same endpoint | Yes (needs email sending) |
 
-IntelliStay's API has no OTA guest-messaging endpoints, so OTA messages come from the notification
-emails each OTA already sends. If the channel manager behind IntelliStay offers a messaging API later,
-it can feed the same `InboxConversation` / `InboxMessage` tables.
+OTA guest messages arrive through Hostex (channel `HOSTEX`, see `docs/hostex.md`). The notification
+emails each OTA sends can still feed the same `InboxConversation` / `InboxMessage` tables.
 
 ## Setup
 

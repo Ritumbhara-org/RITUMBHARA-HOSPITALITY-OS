@@ -164,7 +164,7 @@ export function syncFailed(error: string | null | undefined): NotificationDraft 
   return {
     type: "SYNC_FAILED",
     severity: "CRITICAL",
-    title: "IntelliStay booking sync failed",
+    title: "Booking sync failed",
     body: clip(error, 200) || "New bookings may be missing until the sync works again.",
     href: "/reservations",
     groupKey: "sync-failed",
