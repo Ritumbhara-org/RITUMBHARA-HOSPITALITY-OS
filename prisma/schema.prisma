@@ -122,6 +122,8 @@ model Unit {
   checkOutGuide     String?    @db.Text
   emergencyContacts String?    @db.Text
   googleMapsUrl     String?
+  // Hostex property this unit is listed as (scripts/hostex-map.ts). Bookings/messages for it sync into the OS.
+  hostexPropertyId  Int?       @unique
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
 
@@ -162,6 +164,8 @@ model Guest {
 model Reservation {
   id                       String   @id @default(cuid())
   intellistayReservationId String?  @unique
+  // Hostex reservation_code when the booking came from (or is linked to) Hostex.
+  hostexReservationCode    String?  @unique
   guestId                  String
   unitId                   String
   propertyId               String
@@ -320,6 +324,7 @@ enum InboxChannel {
   EXPEDIA
   MAKEMYTRIP
   INSTAGRAM
+  HOSTEX
   EMAIL
 }
 
@@ -616,6 +621,15 @@ enum SyncStatus {
   SUCCESS
   PARTIAL
   FAILED
+}
+
+// Hostex webhook deliveries already handled (Hostex may deliver the same event twice).
+model HostexWebhookEvent {
+  eventId    String   @id
+  event      String
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
 }
 
 model SyncLog {

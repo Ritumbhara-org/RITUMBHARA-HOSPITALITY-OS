@@ -18,6 +18,8 @@
 //                            refused outright when CRON_SECRET is not configured
 //   /api/inbox/inbound-email - inbound OTA/guest emails for the unified inbox; the route itself requires
 //                            INBOX_WEBHOOK_SECRET and refuses every request when it is not configured
+//   /api/hostex/webhook    - Hostex booking/message webhook; the route requires the Hostex-Webhook-Secret-Token header
+//                            to match HOSTEX_WEBHOOK_SECRET and refuses every request when it is not configured
 
 // Server actions are invoked by POSTing to the page that renders them, so the only places an unauthenticated
 // action call can even reach are /login (sign-in), /stay/<id> (the guest portal's membership actions) and /sign/<token> (no actions).
@@ -31,7 +33,7 @@ const PUBLIC_EXACT = new Set(["/login", "/member", "/hk", "/api/whatsapp/webhook
 const PUBLIC_PREFIXES = ["/stay/", "/api/stay/", "/sign/", "/api/sign/", "/api/member/", "/hk/", "/api/hk/"]
 const CRON_PREFIX = "/api/cron/"
 // Machine endpoints that authenticate themselves with their own secret (no admin session needed or used).
-const SELF_AUTHENTICATED_MACHINE_PATHS = new Set(["/api/inbox/inbound-email"])
+const SELF_AUTHENTICATED_MACHINE_PATHS = new Set(["/api/inbox/inbound-email", "/api/hostex/webhook"])
 
 function normalise(pathname: string): string {
   // Collapse repeated slashes and drop one trailing slash, so "/leads/" or "//leads" cannot slip past a check.
