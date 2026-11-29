@@ -5,6 +5,8 @@ import { EARLY_CHECKIN_POLICY } from "./policies";
 import { sendEmailReply, gmailBridgeConfigured, resendConfigured, sendViaGmailBridge } from "./email-send";
 import { getInstagramSendConfig } from "@/lib/instagram/config";
 import { describeInstagramError, sendInstagramText } from "@/lib/instagram/send";
+import { hostexConfigured } from "@/lib/hostex/client";
+import { isHostexThread, sendHostexReply } from "@/lib/hostex/sync";
 import type {
   ActionResult,
   InboxConversationSummary,
@@ -287,6 +289,18 @@ export async function getThread(key: string): Promise<InboxThread | null> {
     ? `https://www.airbnb.com/hosting/thread/${airbnbThread}`
     : CHANNELS[channel].extranetUrl ?? null;
 
+  // Conversations synced from Hostex are answered through Hostex, which delivers on the guest's OTA.
+  if (isHostexThread(c.replyTo)) {
+    const ready = hostexConfigured();
+    return {
+      conversation,
+      messages,
+      canReply: ready,
+      replyNote: ready ? null : "Sending through Hostex isn't set up yet (HOSTEX_ACCESS_TOKEN). Reply in Hostex for now.",
+      extranetUrl: "https://hostex.io/app/inbox",
+    };
+  }
+
   if (channel === "INSTAGRAM") {
     const ig = instagramReplyState(c.lastInboundAt);
     return {
@@ -358,6 +372,24 @@ export async function sendReply(key: string, body: string, senderId: string | nu
         where: { externalMessageId: result.id },
         create: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: senderId, status: "SENT", externalMessageId: result.id },
         update: { sentById: senderId, senderName: null },
+      }),
+      prisma.inboxConversation.update({
+        where: { id: c.id },
+        data: { lastMessageAt: now, lastMessagePreview: text.slice(0, 160), lastReadAt: now },
+      }),
+    ]);
+    return { success: true };
+  }
+
+  if (isHostexThread(c.replyTo)) {
+    if (!hostexConfigured()) return { success: false, error: "Sending through Hostex isn't set up yet. Reply in Hostex for now." };
+    const result = await sendHostexReply(c.replyTo!, text);
+    if (!result.ok) return { success: false, error: result.error };
+    const now = new Date();
+    await prisma.$transaction([
+      // No Hostex message id comes back; the next sync claims this row by its text instead of adding a copy.
+      prisma.inboxMessage.create({
+        data: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: senderId, status: "SENT" },
       }),
       prisma.inboxConversation.update({
         where: { id: c.id },
@@ -455,6 +487,7 @@ export async function searchReservations(query: string) {
       OR: [
         { guest: { name: { contains: q, mode: "insensitive" } } },
         { intellistayReservationId: { contains: q } },
+        { hostexReservationCode: { contains: q } },
         { bookingNotes: { contains: q, mode: "insensitive" } },
       ],
     },

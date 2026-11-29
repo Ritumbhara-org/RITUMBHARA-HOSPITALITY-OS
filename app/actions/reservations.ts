@@ -111,6 +111,10 @@ export async function createReservation(formData: FormData) {
       }
     })
 
+    // Close these dates on Hostex (and so on Airbnb, Booking.com...) when HOSTEX_PUSH_BLOCKS is on.
+    const { maybePushBlockForNewBooking } = await import("@/lib/hostex/sync")
+    await maybePushBlockForNewBooking(reservation.unitId, reservation.checkIn, reservation.checkOut)
+
     await eventBus.emit('BOOKING_CREATED', { 
       reservationId: reservation.id, 
       guestId: reservation.guestId, 

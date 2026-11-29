@@ -13,6 +13,7 @@ export async function matchReservation(code: string | null, guestName: string | 
       where: {
         OR: [
           { intellistayReservationId: code },
+          { hostexReservationCode: code },
           { bookingNotes: { contains: code, mode: "insensitive" } },
         ],
       },
