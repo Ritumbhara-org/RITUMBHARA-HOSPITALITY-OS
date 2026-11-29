@@ -66,3 +66,9 @@ test("webhook body: needs an event name", () => {
   assert.equal(webhook.parseHostexEvent('{"event":"reservation_created","reservation_code":"0-ABC"}').reservation_code, "0-ABC")
 })
 
+
+test("webhookUrl: explicit env wins, then app URL, then production domain", () => {
+  assert.equal(webhook.webhookUrl({ HOSTEX_WEBHOOK_URL: "https://x.test/hook" }), "https://x.test/hook")
+  assert.equal(webhook.webhookUrl({ NEXT_PUBLIC_APP_URL: "https://os.example.com/" }), "https://os.example.com/api/hostex/webhook")
+  assert.equal(webhook.webhookUrl({}), "https://ritumbhara-hospitality-os-q6er.vercel.app/api/hostex/webhook")
+})

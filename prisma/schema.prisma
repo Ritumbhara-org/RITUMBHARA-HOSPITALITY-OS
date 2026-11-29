@@ -632,6 +632,15 @@ model HostexWebhookEvent {
   @@index([receivedAt])
 }
 
+// The Hostex webhook the OS registered through the API; Hostex returns its secret only once, so it is kept here.
+model HostexWebhookRegistration {
+  id          String   @id @default("default")
+  webhookId   Int
+  url         String
+  secretToken String
+  createdAt   DateTime @default(now())
+}
+
 model SyncLog {
   id              String      @id @default(cuid())
   startedAt       DateTime    @default(now())

@@ -1,12 +1,14 @@
 // Hostex webhook handling. SERVER-ONLY.
 // Hostex sends a flat JSON body: { event, event_id, timestamp, ...fields } with the header
-// Hostex-Webhook-Secret-Token, which must equal HOSTEX_WEBHOOK_SECRET (the secret shown when the webhook was created).
+// Hostex-Webhook-Secret-Token. The expected secret is HOSTEX_WEBHOOK_SECRET if set, otherwise the secret Hostex returned
+// when the OS registered its own webhook (ensureHostexWebhook, stored in HostexWebhookRegistration).
 
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { notifyAdmin } from "@/lib/notifications/service"
 import { syncFailed } from "@/lib/notifications/builders"
 import { syncHostexConversation, syncHostexReservationByCode } from "./sync"
+import { createWebhook, hostexConfigured } from "./client"
 
 function digest(v: string): Buffer {
   return createHmac("sha256", "hostex-webhook-compare").update(v).digest()
@@ -15,6 +17,61 @@ function digest(v: string): Buffer {
 export function webhookSecret(env: Record<string, string | undefined> = process.env): string | null {
   const s = String(env.HOSTEX_WEBHOOK_SECRET || "").trim()
   return s.length >= 8 ? s : null
+}
+
+export const HOSTEX_WEBHOOK_PATH = "/api/hostex/webhook"
+
+/** Public URL Hostex should call. HOSTEX_WEBHOOK_URL wins, then NEXT_PUBLIC_APP_URL, then the production domain. */
+export function webhookUrl(env: Record<string, string | undefined> = process.env): string {
+  const explicit = String(env.HOSTEX_WEBHOOK_URL || "").trim()
+  if (explicit) return explicit
+  const base = String(env.NEXT_PUBLIC_APP_URL || "https://ritumbhara-hospitality-os-q6er.vercel.app").trim().replace(/\/+$/, "")
+  return base + HOSTEX_WEBHOOK_PATH
+}
+
+let cached: { secret: string | null; at: number } | null = null
+const CACHE_MS = 60_000
+
+/** The secret incoming webhooks must carry: the env var if set, else the stored registration (cached for a minute). */
+export async function resolveWebhookSecret(): Promise<string | null> {
+  const fromEnv = webhookSecret()
+  if (fromEnv) return fromEnv
+  if (cached && Date.now() - cached.at < CACHE_MS) return cached.secret
+  let secret: string | null = null
+  try {
+    const row = await prisma.hostexWebhookRegistration.findUnique({ where: { id: "default" } })
+    secret = row && row.secretToken.length >= 8 ? row.secretToken : null
+  } catch {
+    secret = null // table missing: fail closed
+  }
+  cached = { secret, at: Date.now() }
+  return secret
+}
+
+/**
+ * Registers the OS webhook with Hostex through the API once, and stores the secret Hostex returns.
+ * Skipped when HOSTEX_WEBHOOK_SECRET is set (webhook managed by hand) or a registration already exists.
+ * Never throws; returns what happened.
+ */
+export async function ensureHostexWebhook(): Promise<"env_secret" | "not_configured" | "exists" | "registered" | "error"> {
+  if (webhookSecret()) return "env_secret"
+  if (!hostexConfigured()) return "not_configured"
+  try {
+    const existing = await prisma.hostexWebhookRegistration.findUnique({ where: { id: "default" } })
+    if (existing) return "exists"
+    const url = webhookUrl()
+    const created = await createWebhook(url)
+    await prisma.hostexWebhookRegistration.create({
+      data: { id: "default", webhookId: created.id, url, secretToken: created.secret_token },
+    })
+    cached = null
+    console.log("[hostex-webhook] registered webhook", created.id, url)
+    return "registered"
+  } catch (err: any) {
+    console.error("[hostex-webhook] registration failed:", err?.message)
+    await notifyAdmin(syncFailed(`Hostex: could not register the webhook (${String(err?.message || "unknown error").slice(0, 160)}). Bookings still sync every run; real-time updates are off.`)).catch(() => {})
+    return "error"
+  }
 }
 
 /** Constant-time check of the Hostex-Webhook-Secret-Token header. */

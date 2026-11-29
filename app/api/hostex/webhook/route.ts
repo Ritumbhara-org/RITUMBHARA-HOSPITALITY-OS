@@ -1,8 +1,8 @@
 import { NextResponse, after } from "next/server"
-import { handleHostexEvent, parseHostexEvent, verifyHostexSecret, webhookSecret } from "@/lib/hostex/webhook"
+import { handleHostexEvent, parseHostexEvent, resolveWebhookSecret, verifyHostexSecret } from "@/lib/hostex/webhook"
 
 // Hostex -> OS real-time webhook (bookings, cancellations, guest messages).
-// Fail closed: without HOSTEX_WEBHOOK_SECRET every request is refused (503).
+// Fail closed: with no secret (HOSTEX_WEBHOOK_SECRET or the OS-registered webhook's stored secret) every request is refused (503).
 // Hostex waits at most 5 s and never redelivers, so we answer 200 at once and do the work after the response.
 // Note: 404/410 count as failures at Hostex (410 deletes the webhook), so never return those here.
 
@@ -12,7 +12,7 @@ export const maxDuration = 30
 const MAX_BODY_BYTES = 64 * 1024
 
 export async function POST(req: Request) {
-  const secret = webhookSecret()
+  const secret = await resolveWebhookSecret()
   if (!secret) return NextResponse.json({ error: "not_configured" }, { status: 503 })
 
   if (!verifyHostexSecret(req.headers.get("hostex-webhook-secret-token"), secret)) {

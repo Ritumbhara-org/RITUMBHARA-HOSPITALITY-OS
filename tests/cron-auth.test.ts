@@ -203,7 +203,7 @@ const INTENTIONALLY_PUBLIC: Record<string, string> = {
 // Machine-only routes that check their own secret first (no admin session). See tests/inbox-auth.test.ts.
 const SELF_AUTHENTICATED_MACHINE: Record<string, RegExp> = {
   "app/api/inbox/inbound-email/route.ts": /^\s*if \(!process\.env\.INBOX_WEBHOOK_SECRET\) \{[\s\S]{0,160}status: 503[\s\S]{0,40}\}\s*\r?\n\s*if \(!authorized\(request\)\) \{[\s\S]{0,120}status: 401/,
-  "app/api/hostex/webhook/route.ts": /^\s*const secret = webhookSecret\(\)\s*\r?\n\s*if \(!secret\) return [^\r\n]*status: 503[^\r\n]*\r?\n\s*\r?\n\s*if \(!verifyHostexSecret\([\s\S]{0,160}status: 401/,
+  "app/api/hostex/webhook/route.ts": /^\s*const secret = await resolveWebhookSecret\(\)\s*\r?\n\s*if \(!secret\) return [^\r\n]*status: 503[^\r\n]*\r?\n\s*\r?\n\s*if \(!verifyHostexSecret\([\s\S]{0,160}status: 401/,
 }
 
 test("every API route is admin-only, cron-only, machine-only with its own secret, or on the intentional public list", () => {

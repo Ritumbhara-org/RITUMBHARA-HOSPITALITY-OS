@@ -159,3 +159,18 @@ export async function updateAvailability(propertyIds: number[], available: boole
     retries: 0,
   })
 }
+
+export interface HostexCreatedWebhook {
+  id: number
+  secret_token: string
+}
+
+/** POST /webhooks. Hostex returns the secret_token only in this response, so the caller must store it. */
+export async function createWebhook(url: string): Promise<HostexCreatedWebhook> {
+  const data = await hostexRequest<any>("POST", "/webhooks", { body: { url }, retries: 0 })
+  const w = data?.webhook ?? data
+  const id = Number(w?.id)
+  const secret = String(w?.secret_token ?? "")
+  if (!id || secret.length < 8) throw new HostexError("Hostex created the webhook but returned no secret_token", 502)
+  return { id, secret_token: secret }
+}
