@@ -19,16 +19,21 @@ Once a guest is checked in/out in the OS, Hostex no longer changes that booking'
 
 ## Setup
 
-1. **Database**: run `prisma/sql/2026-11-29_hostex_integration.sql` in the Supabase SQL editor.
+1. **Database**: run `prisma/sql/2026-11-29_hostex_integration.sql` and `prisma/sql/2026-11-29_hostex_webhook_registration.sql`
+   in the Supabase SQL editor.
 2. **Token**: Hostex → Settings → OpenAPI (hostex.io/app/api/open-api) → API tab → "+ Add new". Copy the token.
 3. **Vercel env** (project `ritumbhara-hospitality-os-q6er`, Production):
    - `HOSTEX_ACCESS_TOKEN` = the token
-   - `HOSTEX_WEBHOOK_SECRET` = the webhook secret from step 5
    - optional: `HOSTEX_CHECKIN_TIME` (default `14:00`), `HOSTEX_CHECKOUT_TIME` (default `11:00`), `HOSTEX_PUSH_BLOCKS=true`
 4. **Deploy**, then link units: `vercel env pull .env.local && npx tsx scripts/hostex-map.ts`
    (check the suggestions, then `--apply`, or `--set <hostexPropertyId>=<unitId>`).
-5. **Webhook**: same OpenAPI page → Webhooks tab → "+ Add new" → `https://<os-domain>/api/hostex/webhook`.
-   Copy its secret token into `HOSTEX_WEBHOOK_SECRET` and redeploy.
+5. **Webhook**: nothing to do by hand. The first cron run (step 6) registers `https://<os-domain>/api/hostex/webhook`
+   with Hostex through the API and stores the secret Hostex returns (table `HostexWebhookRegistration`); Hostex's
+   web portal never shows a webhook's secret. Delete any webhook you added for this URL in the Hostex portal, or
+   Hostex will call the OS twice and the portal copy will be refused (401).
+   Override the URL with `HOSTEX_WEBHOOK_URL`. To manage the webhook by hand instead, set `HOSTEX_WEBHOOK_SECRET`;
+   the OS then skips registration and uses that secret.
+   To re-register (new secret), delete the webhook in Hostex and the row in `HostexWebhookRegistration`.
 6. **Cron** (cron-job.org, like `/api/cron/sync`): `GET https://<os-domain>/api/cron/hostex-sync` every 15 minutes with
    `Authorization: Bearer <CRON_SECRET>`. Run once with `?pages=5` to backfill the last ~500 bookings.
 
