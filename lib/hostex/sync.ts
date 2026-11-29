@@ -74,11 +74,11 @@ export async function upsertHostexReservation(r: HostexReservation): Promise<Ups
     bookingNotes: hostexNotes(r),
   }
   const facts = (id: string, guestId: string, status: string) => ({
-    reservationId: id, guestId, propertyId: unit.propertyId, intellistayBookingId: `hostex:${code}`, status, checkIn, checkOut,
+    reservationId: id, guestId, propertyId: unit.propertyId, externalBookingId: `hostex:${code}`, status, checkIn, checkOut,
   })
 
   if (existing) {
-    // Once the team has checked a guest in or out in the OS, Hostex no longer moves the status (same rule as Intellistay).
+    // Once the team has checked a guest in or out in the OS, Hostex no longer moves the status (the OS owns those statuses).
     const osOwned = existing.status === "CHECKED_IN" || existing.status === "CHECKED_OUT"
     const nextStatus = mapped === "CANCELLED" ? "CANCELLED" : osOwned ? existing.status : calculateEffectiveStatus(mapped ?? existing.status, checkIn, checkOut)
     const updated = await prisma.reservation.update({ where: { id: existing.id }, data: { ...common, status: nextStatus } })
@@ -98,7 +98,7 @@ export async function upsertHostexReservation(r: HostexReservation): Promise<Ups
 
   const guest = await upsertGuest(r)
 
-  // The same stay may already be in the OS from Intellistay or manual entry: link it instead of duplicating.
+  // The same stay may already be in the OS from manual entry or the old Intellistay sync: link it instead of duplicating.
   const dayStart = new Date(`${r.check_in_date}T00:00:00+05:30`)
   const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000)
   const twin = await prisma.reservation.findFirst({
@@ -117,7 +117,7 @@ export async function upsertHostexReservation(r: HostexReservation): Promise<Ups
     data: { ...common, hostexReservationCode: code, guestId: guest.id, status, source: sourceDetail === "Hostex Direct" ? "DIRECT" : "OTA" },
   })
 
-  // Old stays pulled in by a backfill are stored quietly, like Intellistay history.
+  // Old stays pulled in by a backfill are stored quietly, without guest messages.
   if (status !== "CHECKED_OUT") {
     await eventBus.emit("BOOKING_CREATED", facts(created.id, guest.id, status))
     const today = istDay(new Date())

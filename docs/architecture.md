@@ -1,24 +1,19 @@
 # Ritumbhara Hospitality OS - V3 Architecture
 
 ## System Objective
-Ritumbhara Hospitality OS is a lightweight Hospitality Operations + Guest Engagement platform built **on top** of Intellistay PMS.
+Ritumbhara Hospitality OS is a lightweight Hospitality Operations + Guest Engagement platform.
+Bookings come from the Hostex channel manager (Airbnb, Booking.com, Agoda and other OTAs) and from bookings the team
+enters by hand. See `docs/hostex.md`.
 
-**Important Note**: This OS is *not* a replacement for Intellistay. Intellistay remains the single source of truth for:
-- Reservations
-- Guest information
-- Room/unit information
-- Check-in/check-out statuses
-- Booking sources
-- PMS data
-
-The Hospitality OS acts as the connected layer managing Operations, Team communications, Guest engagement, WhatsApp integrations, and Management visibility.
+Intellistay was the previous PMS. Its sync was removed; `intellistayReservationId` / `intellistayGuestId` stay on past
+records as read-only history.
 
 ## Data Flow
-The architecture relies on synchronous and asynchronous data flowing primarily from the PMS to the OS:
 
-`Intellistay PMS` → `Hospitality OS` → `Operations / Guest / Team / WhatsApp`
+`Hostex` → `Hospitality OS` → `Operations / Guest / Team / WhatsApp`
 
-1. **Inbound Webhooks/API Polling**: The OS ingests Guest Profiles, Unit status, and Reservations from Intellistay.
+1. **Inbound**: Hostex webhook (real time) plus the `/api/cron/hostex-sync` safety-net pull bring in reservations,
+   guests and OTA guest messages.
 2. **Operations Layer**: OS translates booking events into actionable workflows (e.g., checkout → housekeeping task).
 3. **Communication Layer**: OS interfaces with WhatsApp API to send guest confirmations, pre-arrival details, and team task assignments.
 
@@ -32,7 +27,7 @@ The architecture relies on synchronous and asynchronous data flowing primarily f
 6. **SEO Module**: AI-powered automation (via Anthropic API) for generating property-specific SEO metadata.
 
 ## North-Star Workflow
-1. **BOOKING** created in Intellistay.
+1. **BOOKING** made on an OTA or entered by the team (Hostex).
 2. Synced to **HOSPITALITY OS**.
 3. **GUEST CREATED / UPDATED** in the OS database.
 4. Automated **WHATSAPP CONFIRMATION** sent.
@@ -63,7 +58,7 @@ The architecture relies on synchronous and asynchronous data flowing primarily f
 ```mermaid
 flowchart TD
     subgraph EXTERNAL["External Systems"]
-        PMS["🏨 Intellistay PMS\n(Source of Truth)"]
+        PMS["🏨 Hostex\n(Channel manager)"]
         WA["📱 WhatsApp Business API"]
     end
 

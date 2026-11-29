@@ -45,7 +45,7 @@ async function runTest() {
     reservationId: reservation.id,
     guestId: guest.id,
     propertyId: property.id,
-    intellistayBookingId: 'TEST_ID',
+    externalBookingId: 'TEST_ID',
     status: 'CHECKED_OUT',
     checkIn: reservation.checkIn,
     checkOut: reservation.checkOut

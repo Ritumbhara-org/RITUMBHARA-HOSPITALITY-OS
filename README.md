@@ -1,6 +1,8 @@
 # Ritumbhara Hospitality OS (V1 Sprint)
 
-Ritumbhara Hospitality OS is a lightweight Hospitality Operations + Guest Engagement platform that sits **ON TOP** of Intellistay PMS.
+Ritumbhara Hospitality OS is a lightweight Hospitality Operations + Guest Engagement platform that sits on top of the Hostex channel manager
+(Airbnb, Booking.com, Agoda and other OTAs; see `docs/hostex.md`). Intellistay was the previous PMS; its sync was
+removed and its old booking IDs are kept on past reservations for reference.
 
 It connects:
 `PMS → Operations → Team → Guest → WhatsApp → Management`

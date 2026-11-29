@@ -27,14 +27,13 @@ const prismaRecorder = {
 }
 mock.module(mod("lib/prisma.ts"), { namedExports: { prisma: prismaRecorder }, defaultExport: prismaRecorder })
 mock.module(mod("lib/events/cron.ts"), { namedExports: { processDailyAutomations: record("processDailyAutomations", { ok: 1 }), checkSlaBreaches: record("checkSlaBreaches") } })
-mock.module(mod("lib/intellistay/sync.ts"), { namedExports: { syncBookings: record("syncBookings") } })
 mock.module(mod("lib/reservations/auto-status.ts"), { namedExports: { processAutoCheckinCheckout: record("processAutoCheckinCheckout") } })
 mock.module(mod("lib/operations/reminders.ts"), { namedExports: { processTeamReminders: record("processTeamReminders") } })
 mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: record("assignTicketRoundRobin") } })
 // `after()` only works inside a real request; here it records that background work was scheduled.
 mock.module("next/server", { namedExports: { ...realNextServer, after: (fn: () => unknown) => { work.push("after:scheduled"); void fn } } })
 
-const CRON_ROUTES = ["automations", "cleanup", "escalate-tickets", "sync"]
+const CRON_ROUTES = ["automations", "cleanup", "escalate-tickets"]
 
 type Handler = (req: Request) => Promise<Response>
 async function handler(route: string): Promise<Handler> {
@@ -135,7 +134,6 @@ test("with the correct secret each cron route runs its job as before", async () 
     automations: ["processDailyAutomations", "checkSlaBreaches"],
     cleanup: ["prisma.whatsAppMessage.deleteMany"],
     "escalate-tickets": ["prisma.ticket.findMany"],
-    sync: ["after:scheduled"],
   }
   for (const route of CRON_ROUTES) {
     work.length = 0
@@ -156,7 +154,7 @@ async function runProxy(url: string, headers: Record<string, string> = {}) {
 test("proxy: cron paths need the secret, are not public, and an admin session does not open them", async () => {
   await setAuthEnv()
   const session = { cookie: SESSION_COOKIE + "=" + validSessionToken() }
-  for (const p of ["/api/cron/sync", "/api/cron/automations", "/api/cron/escalate-tickets", "/api/cron/cleanup", "/api/cron/new-future-job", "/api/cron", "/api/cron/sync/", "/api/cron//sync"]) {
+  for (const p of ["/api/cron/hostex-sync", "/api/cron/automations", "/api/cron/escalate-tickets", "/api/cron/cleanup", "/api/cron/new-future-job", "/api/cron", "/api/cron/hostex-sync/", "/api/cron//hostex-sync"]) {
     assert.equal(isPublicPath(p), false, p)
     assert.equal(isCronPath(p), true, p)
     assert.equal((await runProxy(p)).status, 401, p)
@@ -165,8 +163,8 @@ test("proxy: cron paths need the secret, are not public, and an admin session do
     assert.equal((await runProxy(p, { authorization: "Bearer " + SECRET })).passed, true, p + " with secret")
   }
   delete process.env.CRON_SECRET
-  assert.equal((await runProxy("/api/cron/sync", { authorization: "Bearer undefined" })).status, 503)
-  assert.equal((await runProxy("/api/cron/sync", { authorization: "Bearer " })).status, 503)
+  assert.equal((await runProxy("/api/cron/hostex-sync", { authorization: "Bearer undefined" })).status, 503)
+  assert.equal((await runProxy("/api/cron/hostex-sync", { authorization: "Bearer " })).status, 503)
   assert.equal(isCronPath("/api/cronjob"), false)
 })
 
