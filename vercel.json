@@ -1,6 +1,15 @@
 {
-  "regions": ["hnd1"],
+  "regions": [
+    "hnd1"
+  ],
   "crons": [
-    { "path": "/api/cron/loyalty", "schedule": "35 3 * * *" }
+    {
+      "path": "/api/cron/loyalty",
+      "schedule": "35 3 * * *"
+    },
+    {
+      "path": "/api/cron/hostex-sync?pages=5",
+      "schedule": "45 6 * * *"
+    }
   ]
 }
