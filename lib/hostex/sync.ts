@@ -16,6 +16,7 @@ import { notifyAdmin } from "@/lib/notifications/service"
 import { otaMessage } from "@/lib/notifications/builders"
 import {
   getConversation,
+  listConversations,
   getReservation,
   listReservations,
   sendConversationMessage,
@@ -136,7 +137,7 @@ export async function syncHostexReservationByCode(code: string): Promise<UpsertO
 }
 
 /** Pulls recently booked/changed reservations (newest first). Used by the cron safety net and the first backfill. */
-export async function syncHostexReservations(opts: { pages?: number } = {}) {
+export async function syncHostexReservations(opts: { pages?: number; deadline?: number } = {}) {
   const log = await prisma.syncLog.create({ data: { status: "PARTIAL", source: "HOSTEX" } })
   const counts: Record<string, number> = {}
   const errors: string[] = []
@@ -146,6 +147,8 @@ export async function syncHostexReservations(opts: { pages?: number } = {}) {
     for (let page = 0; page < pages; page++) {
       const batch = await listReservations({ order_by: "booked_at", offset: page * 100, limit: 100 })
       for (const r of batch) {
+        // Stop before the function is killed, so the cancellation check and the log still get written.
+        if (opts.deadline && Date.now() > opts.deadline) break
         processed++
         try {
           const outcome = await upsertHostexReservation(r)
@@ -154,7 +157,7 @@ export async function syncHostexReservations(opts: { pages?: number } = {}) {
           errors.push(`${r.reservation_code}: ${e?.message ?? e}`.slice(0, 200))
         }
       }
-      if (batch.length < 100) break
+      if (batch.length < 100 || (opts.deadline && Date.now() > opts.deadline)) break
     }
     // Cancellations are ordered by cancelled_at, so they are checked separately.
     const cancelled = await listReservations({ order_by: "cancelled_at", status: "cancelled", limit: 50 })
@@ -284,6 +287,29 @@ export async function syncHostexConversation(conversationId: string, opts: { not
     await notifyAdmin(otaMessage({ channel, guestName: conversation.guestName, body: newestNewInbound.body, conversationId: conversation.id, propertyId: conversation.propertyId }))
   }
   return { conversationId: conversation.id, added }
+}
+
+/**
+ * Copies the most recent Hostex conversations into the inbox. The webhook only delivers NEW messages, so this fills
+ * the inbox with existing chats and catches any dropped message_created webhook. Quiet: no admin alerts.
+ */
+export async function syncRecentHostexConversations(opts: { limit?: number; deadline?: number } = {}) {
+  const limit = Math.max(1, Math.min(opts.limit ?? 30, 100))
+  const list = await listConversations({ offset: 0, limit })
+  let synced = 0
+  let added = 0
+  const errors: string[] = []
+  for (const c of list) {
+    if (opts.deadline && Date.now() > opts.deadline) break
+    try {
+      const r = await syncHostexConversation(String(c.id), { notify: false })
+      synced++
+      added += r.added
+    } catch (e: any) {
+      errors.push(`${c.id}: ${e?.message ?? e}`.slice(0, 200))
+    }
+  }
+  return { found: list.length, synced, added, errors }
 }
 
 // ---------------------------------------------------------------- outbound

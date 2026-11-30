@@ -8,7 +8,7 @@
       "schedule": "35 3 * * *"
     },
     {
-      "path": "/api/cron/hostex-sync?pages=5",
+      "path": "/api/cron/hostex-sync?conversations=100",
       "schedule": "45 6 * * *"
     }
   ]
