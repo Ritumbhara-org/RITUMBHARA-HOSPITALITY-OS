@@ -143,6 +143,18 @@ export async function listProperties(): Promise<HostexProperty[]> {
   return out
 }
 
+export interface HostexConversationSummary {
+  id: string
+  channel_type: string
+  last_message_at: string
+}
+
+/** GET /conversations, newest first. limit is capped at 100 by Hostex. */
+export async function listConversations(query: { offset?: number; limit?: number } = {}): Promise<HostexConversationSummary[]> {
+  const data = await hostexRequest<{ conversations: HostexConversationSummary[] }>("GET", "/conversations", { query })
+  return data?.conversations ?? []
+}
+
 export async function getConversation(id: string): Promise<HostexConversation> {
   return hostexRequest<HostexConversation>("GET", `/conversations/${encodeURIComponent(id)}`)
 }

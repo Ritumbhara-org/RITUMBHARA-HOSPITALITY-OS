@@ -34,7 +34,7 @@ Once a guest is checked in/out in the OS, Hostex no longer changes that booking'
    Override the URL with `HOSTEX_WEBHOOK_URL`. To manage the webhook by hand instead, set `HOSTEX_WEBHOOK_SECRET`;
    the OS then skips registration and uses that secret.
    To re-register (new secret), delete the webhook in Hostex and the row in `HostexWebhookRegistration`.
-6. **Cron**: Vercel runs `/api/cron/hostex-sync?pages=5` daily at 06:45 UTC (vercel.json; Vercel sends the CRON_SECRET header itself). For a 15-minute safety net, also call it from cron-job.org with `Authorization: Bearer <CRON_SECRET>`.
+6. **Cron**: Vercel runs `/api/cron/hostex-sync?conversations=100` daily (06:00–06:59 UTC on Hobby; Vercel sends the CRON_SECRET header itself). Each run pulls the newest 100 bookings, the cancellations and the newest guest chats into the inbox, and stops before the 60 s limit. Run it by hand from Vercel → Settings → Cron Jobs → Run. For a 15-minute safety net, also call it from cron-job.org with `Authorization: Bearer <CRON_SECRET>`.
 
 Check `SyncLog` rows with `source = 'HOSTEX'` for results; unlinked properties are counted in its `error` field.
 
