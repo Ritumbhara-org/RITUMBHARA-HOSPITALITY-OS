@@ -1049,3 +1049,24 @@ model HkBonusDecision {
 
   @@unique([hkUserId, month])
 }
+
+// Hostex calendar copied into the OS once a day (lib/hostex/calendar.ts): per Hostex property and night, whether
+// it is open on Hostex and its nightly price. READ-ONLY copy: the OS never writes prices or availability to Hostex
+// from this table. Bookings themselves live in Reservation; available=false means booked OR blocked on Hostex.
+model HostexCalendarDay {
+  hostexPropertyId Int
+  date             DateTime @db.Date
+  unitId           String?
+  available        Boolean?
+  blockRemarks     String?
+  price            Decimal? @db.Decimal(12, 2)
+  currency         String?
+  minStay          Int?
+  priceChannel     String?
+  listingId        String?
+  fetchedAt        DateTime @default(now())
+
+  @@id([hostexPropertyId, date])
+  @@index([unitId, date])
+  @@index([date])
+}

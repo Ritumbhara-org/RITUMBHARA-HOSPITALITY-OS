@@ -10,6 +10,10 @@
     {
       "path": "/api/cron/hostex-sync?conversations=100",
       "schedule": "45 6 * * *"
+    },
+    {
+      "path": "/api/cron/hostex-calendar?days=90",
+      "schedule": "15 6 * * *"
     }
   ]
 }
