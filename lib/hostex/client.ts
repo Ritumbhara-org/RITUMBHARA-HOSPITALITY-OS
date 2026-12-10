@@ -172,6 +172,52 @@ export async function updateAvailability(propertyIds: number[], available: boole
   })
 }
 
+// ---------------------------------------------------------------- calendar (READ-ONLY)
+
+export interface HostexAvailabilityDay {
+  date: string
+  available: boolean
+  remarks?: string | null
+}
+
+/** GET /availabilities: per property, per day open/blocked. Read-only. */
+export async function getAvailabilities(
+  propertyIds: number[],
+  startDate: string,
+  endDate: string,
+): Promise<{ id: number; availabilities: HostexAvailabilityDay[] }[]> {
+  if (!propertyIds.length) return []
+  const data = await hostexRequest<{ properties: { id: number; availabilities: HostexAvailabilityDay[] }[] }>("GET", "/availabilities", {
+    query: { property_ids: propertyIds.join(","), start_date: startDate, end_date: endDate },
+  })
+  return data?.properties ?? []
+}
+
+export interface HostexListingCalendarDay {
+  date: string
+  price?: number | null
+  inventory?: number | null
+  restrictions?: { min_stay_on_arrival?: number | null; [k: string]: unknown } | null
+}
+
+/**
+ * POST /listings/calendar: nightly price and restrictions per channel listing. This POST only READS
+ * (Hostex uses POST because the body lists the listings); it changes nothing on Hostex.
+ */
+export async function getListingsCalendar(
+  listings: { channel_type: string; listing_id: string }[],
+  startDate: string,
+  endDate: string,
+): Promise<{ listing_id: string; channel_type?: string; calendar: HostexListingCalendarDay[] }[]> {
+  if (!listings.length) return []
+  const data = await hostexRequest<{ listings: { listing_id: string; channel_type?: string; calendar: HostexListingCalendarDay[] }[] }>(
+    "POST",
+    "/listings/calendar",
+    { body: { start_date: startDate, end_date: endDate, listings } },
+  )
+  return data?.listings ?? []
+}
+
 export interface HostexCreatedWebhook {
   id: number
   secret_token: string

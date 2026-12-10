@@ -9,6 +9,7 @@ Hostex is the channel manager for the Airbnb / Booking.com / Agoda listings. The
 | Hostex → OS | New, changed and cancelled bookings (with guest, amount, paid, OTA source) | Webhook `/api/hostex/webhook`, live |
 | Hostex → OS | Guest messages from every OTA, into the unified inbox | Webhook (`message_created`) |
 | Hostex → OS | Safety net for dropped webhooks | Cron `/api/cron/hostex-sync` |
+| Hostex → OS | Availability (open / closed) and nightly price + min stay, next 90 nights, read-only | Cron `/api/cron/hostex-calendar`, daily, into `HostexCalendarDay` |
 | OS → Hostex | Inbox replies, delivered by Hostex on the guest's OTA | `sendReply` in `lib/inbox/service.ts` |
 | OS → Hostex | Date blocks for bookings made in the OS | Only when `HOSTEX_PUSH_BLOCKS=true` |
 
@@ -37,6 +38,21 @@ Once a guest is checked in/out in the OS, Hostex no longer changes that booking'
 6. **Cron**: Vercel runs `/api/cron/hostex-sync?conversations=100` daily (06:00–06:59 UTC on Hobby; Vercel sends the CRON_SECRET header itself). Each run pulls the newest 100 bookings, the cancellations and the newest guest chats into the inbox, and stops before the 60 s limit. Run it by hand from Vercel → Settings → Cron Jobs → Run. For a 15-minute safety net, also call it from cron-job.org with `Authorization: Bearer <CRON_SECRET>`.
 
 Check `SyncLog` rows with `source = 'HOSTEX'` for results; unlinked properties are counted in its `error` field.
+
+## Calendar and rates (read-only)
+
+`/api/cron/hostex-calendar?days=90` runs daily (06:15 UTC, 11:45 IST) and copies, for every Hostex property and each
+of the next N nights (max 365), whether the night is open on Hostex and the nightly price and minimum stay into
+`HostexCalendarDay` (one row per property and night, `unitId` set for linked units). It only calls
+`GET /availabilities` and `POST /listings/calendar` (a read; Hostex uses POST to pass the listing list). It never
+changes prices, availability or restrictions on Hostex.
+
+- `available = false` means booked or blocked; join `Reservation` on unit + night to tell which.
+- The price is the Airbnb listing's price when the property has one, else Booking.com, Agoda, then Hostex Direct
+  (`priceChannel`, `listingId`, `currency` say which).
+- If Hostex returns no price for a night, the last stored price is kept.
+- Setup: run `prisma/sql/2026-12-10_hostex_calendar.sql` in the Supabase SQL editor once. Results: `SyncLog` rows
+  with `source = 'HOSTEX_CALENDAR'`.
 
 ## Notes
 
