@@ -13,8 +13,9 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 60
 
 export async function GET(request: Request) {
-  const denied = cronGuard(request)
-  if (denied) return denied
+  // Cron service only: requires "Authorization: Bearer <CRON_SECRET>".
+  const denied = cronGuard(request);
+  if (denied) return denied;
   if (!hostexConfigured()) return NextResponse.json({ status: "skipped", reason: "HOSTEX_ACCESS_TOKEN not set" }, { status: 200 })
 
   const days = Number(new URL(request.url).searchParams.get("days") || DEFAULT_CALENDAR_DAYS) || DEFAULT_CALENDAR_DAYS
