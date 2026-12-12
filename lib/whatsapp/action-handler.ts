@@ -2,6 +2,9 @@ import { prisma } from "@/lib/prisma";
 
 export async function handleWhatsAppAction(senderPhone: string, messageText: string, mediaUrl?: string | null): Promise<string | null> {
   try {
+    // A missing sender must not match a team member saved with a blank number.
+    if (!senderPhone) return null;
+
     // 1. Identify all Team Members by their WhatsApp number (ignoring spaces)
     const members = await prisma.teamMember.findMany({
       where: { isActive: true },

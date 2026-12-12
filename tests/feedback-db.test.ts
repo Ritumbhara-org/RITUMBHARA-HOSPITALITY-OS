@@ -689,3 +689,15 @@ test("portal chat and board: an internal complaint ticket is never the one reope
   assert.deepEqual(closed.map((t: any) => t.id), [relabelled.id, complaint.id, towel.id])
   assert.equal(closed.find((t: any) => !isInternalTicket(t)).id, towel.id)
 })
+
+test("ownership: another number's urgent message cannot reach this guest's complaint ticket", { skip }, async () => {
+  await answered("The sheets were stained")
+  await prisma.ticket.updateMany({ data: { status: "RESOLVED" } })
+  const send = await prisma.feedbackSend.findFirst()
+  const snapshot = async () => JSON.stringify(await prisma.ticket.findMany())
+  const before = await snapshot()
+  for (const [i, from] of ["+910000000009", "", "whatsapp:"].entries()) {
+    assert.equal(await L.inbound.handleFeedbackInbound({ from, text: "my bag was stolen", repliedToSid: send.providerSid, messageSid: "SM-x" + i, now: later(1) }), null)
+  }
+  assert.equal(await snapshot(), before)
+})

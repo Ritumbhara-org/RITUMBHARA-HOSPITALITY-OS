@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ai } from "@/lib/ai/groq";
 import { eventBus } from "@/lib/events/bus";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
+import { FINISHED_STATUSES, belongsToStay, isAlreadyReopened, isCurrentStay } from "@/lib/tickets/ownership";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -165,25 +166,37 @@ Do NOT just say you will do it—you must actually call the tool.`;
           const args = JSON.parse(toolCall.function.arguments);
           
           // Find the most recent closed/resolved ticket for this guest
-          // Internal complaint tickets are never reopened or annotated from the portal.
-          const closedTickets = await prisma.ticket.findMany({
-            where: {
-              guestId: reservation.guestId,
-              status: { in: ["RESOLVED", "CLOSED"] }
-            },
-            orderBy: { updatedAt: 'desc' },
-            take: 50
-          });
-          const recentTicket = closedTickets.find((t) => !isInternalTicket(t));
+          // Only a ticket from this booking, and only while the stay is current. Never an internal complaint ticket.
+          const closedTickets = isCurrentStay(reservation, new Date())
+            ? await prisma.ticket.findMany({
+                where: {
+                  guestId: reservation.guestId,
+                  unitId: reservation.unitId,
+                  status: { in: [...FINISHED_STATUSES] }
+                },
+                orderBy: { updatedAt: 'desc' },
+                take: 50
+              })
+            : [];
+          let recentTicket = closedTickets.find((t) => !isInternalTicket(t) && belongsToStay(t, reservation));
 
           if (recentTicket) {
-            await prisma.ticket.update({
-              where: { id: recentTicket.id },
-              data: {
-                status: "REOPENED",
-                resolutionNotes: `Reopened by guest: ${args.reason}`
-              }
-            });
+            try {
+              await prisma.ticket.update({
+                where: { id: recentTicket.id, status: { in: [...FINISHED_STATUSES] } },
+                data: {
+                  status: "REOPENED",
+                  resolutionNotes: `Reopened by guest: ${args.reason}`
+                }
+              });
+            } catch (error) {
+              // A repeat of this message got there first.
+              if (!isAlreadyReopened(error)) throw error;
+              recentTicket = undefined;
+            }
+          }
+
+          if (recentTicket) {
 
             await prisma.ticketAuditLog.create({
               data: {

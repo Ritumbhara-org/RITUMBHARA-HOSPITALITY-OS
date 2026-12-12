@@ -1,14 +1,21 @@
 import { prisma } from "@/lib/prisma";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
+import { FINISHED_STATUSES, checkReopen, isAlreadyReopened, isFinished, isSenderPhone } from "@/lib/tickets/ownership";
 import { ai } from "@/lib/ai/groq";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { sendWhatsAppMessage } from "./client";
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin";
 import { EARLY_CHECKIN_LATEST } from "@/lib/inbox/policies";
 
+const REOPEN_REFUSED =
+  "I couldn't reopen that request from here. Your message has reached our team. If it's urgent, please call 9503002629.";
+const REOPEN_REFUSED_STAFF = "I couldn't reopen that ticket from chat. Please use the Operations board.";
+
 export async function handleGuestAIChat(senderPhone: string, messageText: string): Promise<void> {
   // 1. Identify if it's a Guest or Team Member
   const cleanedPhone = normalizePhoneNumber(senderPhone);
+  // Without a real number there is nobody to identify, and blank stored numbers must not match a blank sender.
+  if (!isSenderPhone(cleanedPhone)) return;
   
   const guests = await prisma.guest.findMany();
   const guest = guests.find(g => g.phone && normalizePhoneNumber(g.phone) === cleanedPhone);
@@ -228,36 +235,50 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
 
        // Automatically assign it to a team member in round-robin
        await assignTicketRoundRobin(ticket.id);
-    } else if (parsed.intent === "REOPEN_ISSUE" && parsed.ticketId) {
-       const existingTicket = await prisma.ticket.findUnique({ where: { id: parsed.ticketId } });
-       // Internal complaint tickets are never reopened by the chat, whatever ID the model returns.
-       if (existingTicket && !isInternalTicket(existingTicket)) {
-         await prisma.ticket.update({
-           where: { id: existingTicket.id },
-           data: { 
-             status: "REOPENED", 
-             resolvedAt: null,
-             auditLogs: {
-               create: {
-                 action: "STATUS_CHANGED_TO_REOPENED",
-                 actorId: guest ? guest.id : (teamMember ? teamMember.id : "system"),
-                 actorType: guest ? "GUEST" : (teamMember ? "TEAM" : "SYSTEM"),
-                 toStatus: "REOPENED",
-                 notes: `Reopened by user via AI chat: ${messageText}`
+    } else if (parsed.intent === "REOPEN_ISSUE") {
+       // The ticket ID comes from the model, which a sender can influence, so it is checked against who sent this.
+       const check = await checkReopen(parsed.ticketId, {
+         guests: guests.filter(g => g.phone && normalizePhoneNumber(g.phone) === cleanedPhone),
+         staff: teamMembers.filter(t => t.whatsappNumber && normalizePhoneNumber(t.whatsappNumber) === cleanedPhone),
+       });
+
+       if (!check.ok) {
+         console.warn("[AI Handler] reopen refused:", check.reason);
+         // One reply for every refusal, so it does not reveal whether a ticket exists.
+         parsed.replyText = !guest && teamMember ? REOPEN_REFUSED_STAFF : REOPEN_REFUSED;
+       } else if (isFinished(check.ticket.status)) {
+         const existingTicket = check.ticket;
+         try {
+           // The status condition makes a repeated or parallel message a no-op.
+           await prisma.ticket.update({
+             where: { id: existingTicket.id, status: { in: [...FINISHED_STATUSES] } },
+             data: { 
+               status: "REOPENED", 
+               resolvedAt: null,
+               auditLogs: {
+                 create: {
+                   action: "STATUS_CHANGED_TO_REOPENED",
+                   actorId: check.actorId,
+                   actorType: check.as === "GUEST" ? "GUEST" : "TEAM",
+                   toStatus: "REOPENED",
+                   notes: `Reopened by user via AI chat: ${messageText}`
+                 }
                }
              }
-           }
-         });
+           });
 
-         const { eventBus } = await import("@/lib/events/bus");
-         await eventBus.emit('TICKET_UPDATED', {
-           ticketId: existingTicket.id,
-           assignedToId: existingTicket.assignedToId || undefined,
-           propertyId: existingTicket.propertyId,
-           unitId: existingTicket.unitId,
-           priority: existingTicket.priority,
-           status: "REOPENED"
-         });
+           const { eventBus } = await import("@/lib/events/bus");
+           await eventBus.emit('TICKET_UPDATED', {
+             ticketId: existingTicket.id,
+             assignedToId: existingTicket.assignedToId || undefined,
+             propertyId: existingTicket.propertyId,
+             unitId: existingTicket.unitId,
+             priority: existingTicket.priority,
+             status: "REOPENED"
+           });
+         } catch (error) {
+           if (!isAlreadyReopened(error)) throw error;
+         }
        }
     }
 

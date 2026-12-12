@@ -1,5 +1,6 @@
-// The two places a guest can ask to reopen a ticket, run for real with the database and model mocked:
-// neither may touch an internal complaint ticket.
+// The two places a guest can ask to reopen a ticket, run for real with the database and model mocked: neither may
+// touch an internal complaint ticket or someone else's. These run without a database; the full ownership cases are
+// in ticket-ownership-db.test.ts.
 // Run with: node --import tsx --experimental-test-module-mocks --test "tests/**/*.test.ts"
 import { test, mock } from "node:test"
 import assert from "node:assert/strict"
@@ -8,17 +9,17 @@ import { pathToFileURL } from "node:url"
 
 const mod = (p: string) => pathToFileURL(path.resolve(__dirname, "..", p)).href
 
-type Ticket = { id: string; category: string; subcategory?: string | null; status: string; description: string; propertyId: string }
-const ticket = (id: string, category: string, over: Partial<Ticket> = {}): Ticket => ({ id, category, status: "RESOLVED", description: "d", propertyId: "p1", ...over })
+type Ticket = { id: string; category: string; subcategory?: string | null; status: string; description: string; propertyId: string; unitId: string; guestId: string; createdAt: Date }
+const ticket = (id: string, category: string, over: Partial<Ticket> = {}): Ticket => ({ id, category, status: "RESOLVED", description: "d", propertyId: "p1", unitId: "u1", guestId: "g1", createdAt: new Date(), ...over })
 
 const state = { tickets: [] as Ticket[], updated: [] as string[], audited: [] as string[], modelSays: [] as unknown[] }
 const guest = { id: "g1", name: "Test Guest", phone: "+10000000000" }
-const stay = { id: "r1", guestId: "g1", unitId: "u1", checkIn: new Date(), checkOut: new Date(), status: "CHECKED_IN", guest, unit: { name: "101", propertyId: "p1", type: "ROOM", property: { name: "P", city: "C" } } }
+const stay = { id: "r1", guestId: "g1", unitId: "u1", propertyId: "p1", checkIn: new Date(), checkOut: new Date(), status: "CHECKED_IN", guest, unit: { name: "101", propertyId: "p1", type: "ROOM", property: { name: "P", city: "C" } } }
 
 mock.module(mod("lib/prisma.ts"), {
   namedExports: {
     prisma: {
-      reservation: { findUnique: async () => stay, findFirst: async () => stay },
+      reservation: { findUnique: async () => stay, findFirst: async () => stay, findMany: async () => [stay] },
       guest: { findMany: async () => [guest] },
       teamMember: { findMany: async () => [] },
       ticket: {
@@ -79,4 +80,11 @@ test("WhatsApp chat refuses an internal ticket ID returned by the model, and sti
   assert.deepEqual(state.updated, [])
   await whatsappReopen("towels")
   assert.deepEqual(state.updated, ["towels"])
+})
+
+test("neither chat reopens another guest's ticket", async () => {
+  reset([ticket("theirs", "HOUSEKEEPING", { guestId: "g2" })])
+  await whatsappReopen("theirs")
+  await portalReopen()
+  assert.deepEqual([state.updated, state.audited], [[], []])
 })
