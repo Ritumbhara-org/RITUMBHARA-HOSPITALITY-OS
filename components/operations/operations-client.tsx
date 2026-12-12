@@ -15,6 +15,7 @@ import { toast } from "sonner"
 
 import { TicketDetailsModal } from "./ticket-details-modal"
 import { useTr } from "@/components/i18n/language-provider"
+import { boardColumn } from "@/lib/tickets/board"
 
 type OperationStats = {
   total: number
@@ -113,7 +114,7 @@ function OperationsClientContent({
     }
     if (filterReporter !== "ALL" && ticket.reporterType !== filterReporter) return false;
     if (filterStatus !== "ALL") {
-      if (filterStatus === "OPEN" && !['OPEN', 'TRIAGED'].includes(ticket.status)) return false;
+      if (filterStatus === "OPEN" && boardColumn(ticket.status) !== 'open') return false;
       if (filterStatus === "ASSIGNED" && ticket.status !== 'ASSIGNED') return false;
       if (filterStatus === "IN_PROGRESS" && !['ACKNOWLEDGED', 'IN_PROGRESS'].includes(ticket.status)) return false;
       if (filterStatus === "RESOLVED" && !['RESOLVED', 'VERIFIED', 'CLOSED'].includes(ticket.status)) return false;
@@ -127,12 +128,12 @@ function OperationsClientContent({
   })
 
   // Groupings for Kanban
-  const openTickets = filteredData.filter((t: any) => t.status === 'OPEN' || t.status === 'TRIAGED')
-  const inProgressTickets = filteredData.filter((t: any) => t.status === 'ASSIGNED' || t.status === 'ACKNOWLEDGED' || t.status === 'IN_PROGRESS')
-  const resolvedTickets = filteredData.filter((t: any) => t.status === 'RESOLVED' || t.status === 'VERIFIED' || t.status === 'CLOSED')
+  const openTickets = filteredData.filter((t: any) => boardColumn(t.status) === 'open')
+  const inProgressTickets = filteredData.filter((t: any) => boardColumn(t.status) === 'inProgress')
+  const resolvedTickets = filteredData.filter((t: any) => boardColumn(t.status) === 'resolved')
 
   // Top-level stats calculation based on ALL initial data (not filtered, so user always sees the big picture)
-  const statsOpen = initialData.filter(t => t.status === 'OPEN' || t.status === 'TRIAGED').length;
+  const statsOpen = initialData.filter(t => boardColumn(t.status) === 'open').length;
   const statsAssigned = initialData.filter(t => t.status === 'ASSIGNED').length;
   const statsInProgress = initialData.filter(t => t.status === 'ACKNOWLEDGED' || t.status === 'IN_PROGRESS').length;
   const statsOverdue = initialData.filter(t => t.slaDeadline && new Date(t.slaDeadline) < new Date() && !['RESOLVED', 'VERIFIED', 'CLOSED'].includes(t.status)).length;
@@ -162,6 +163,11 @@ function OperationsClientContent({
           <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg ${getPriorityColor(ticket.priority)}`}>
             {tr(ticket.priority)}
           </span>
+          {(ticket.status === 'ESCALATED' || ticket.status === 'REOPENED') && (
+            <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg border border-border">
+              {tr(ticket.status)}
+            </span>
+          )}
           {isOverdue && (
             <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border border-red-200 dark:border-red-800">
               {tr("OVERDUE")}

@@ -230,7 +230,8 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
        await assignTicketRoundRobin(ticket.id);
     } else if (parsed.intent === "REOPEN_ISSUE" && parsed.ticketId) {
        const existingTicket = await prisma.ticket.findUnique({ where: { id: parsed.ticketId } });
-       if (existingTicket) {
+       // Internal complaint tickets are never reopened by the chat, whatever ID the model returns.
+       if (existingTicket && !isInternalTicket(existingTicket)) {
          await prisma.ticket.update({
            where: { id: existingTicket.id },
            data: { 
