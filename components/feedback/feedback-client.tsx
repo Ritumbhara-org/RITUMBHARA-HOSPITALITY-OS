@@ -15,7 +15,7 @@ const SENTIMENTS = ["POSITIVE", "NEUTRAL", "NEGATIVE"]
 const LABEL: Record<string, string> = {
   POSITIVE: "Positive", NEUTRAL: "Neutral", NEGATIVE: "Negative",
   CLEANLINESS: "Cleanliness", STAFF: "Staff", FOOD: "Food", ROOM: "Room", SERVICE: "Service", PRICING: "Pricing", FACILITIES: "Facilities", OTHER: "Other",
-  SCHEDULED: "Scheduled", AWAITING: "Waiting for guest", SUBMITTED: "Feedback received", OPTED_OUT: "Opted out", SUPPRESSED: "Not sent (opted out)", EXHAUSTED: "No more reminders", CANCELLED: "Cancelled", FAILED: "Failed",
+  SCHEDULED: "Scheduled", AWAITING: "Waiting for guest", SUBMITTED: "Feedback received", OPTED_OUT: "Opted out", SUPPRESSED: "Not sent (opted out)", EXHAUSTED: "No more reminders", CANCELLED: "Cancelled", FAILED: "Failed", UNCONFIRMED: "Delivery not confirmed",
 }
 
 const TONE: Record<string, string> = {
@@ -212,7 +212,7 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
                 <span className="font-medium">{r.guest.name}</span>
                 <span className="text-xs text-muted-foreground">{r.property.name}</span>
                 <span className="ml-auto text-xs text-muted-foreground">{tr("Reminders")} {r.remindersSent}/2</span>
-                <Badge>{t(r.status)}</Badge>
+                <Badge>{t(r.displayStatus)}</Badge>
                 {r.nextSendAt && <span className="w-full text-xs text-muted-foreground">{tr("Next message")}: {when(r.nextSendAt)}</span>}
                 {r.statusReason && <span className="w-full text-xs text-muted-foreground">{r.statusReason}</span>}
               </li>

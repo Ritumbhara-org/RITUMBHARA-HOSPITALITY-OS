@@ -75,7 +75,7 @@ export async function classifyFeedback(text: string, rating: number | null): Pro
     system: CLASSIFY_PROMPT,
     user: `${rating ? `Guest rating: ${rating} out of 5\n` : ""}<feedback>\n${text.replace(/<\/?feedback>/gi, "").slice(0, 4000)}\n</feedback>`,
     timeoutMs: 15_000,
-    retries: 1,
+    retries: 0, // retried later by the scheduler; the complaint is not held back waiting
   })
   return parseClassification(content)
 }
@@ -108,6 +108,15 @@ Return only JSON {"isFeedback": true|false}. true: an opinion or complaint about
 export function likelyComplaint(text: string, rating: number | null): boolean {
   if (rating !== null && rating <= 2) return true
   return /\b(bad|worst|poor|terrible|horrible|dirty|filthy|rude|smell\w*|broken|not working|didn'?t work|cockroach|bed ?bugs?|unsafe|theft|stolen|harass\w*|refund|complain\w*|disappoint\w*)\b|खराब|गंदा|\b(kharab|ganda)\b/i.test(text)
+}
+
+const DOUBT = /\b(but|however|except|only|not|no|wasn'?t|weren'?t|isn'?t|aren'?t|didn'?t|couldn'?t|doesn'?t|problem|issue)\b|\b(nahi|nahin|lekin|magar)\b|नहीं|लेकिन/i
+const PRAISE = /\b(loved?|great|good|nice|amazing|excellent|wonderful|perfect|fantastic|comfortable|lovely|superb)\b|अच्छा|बढ़िया|\b(accha|acha|badhiya)\b/i
+
+/** Without the model: only feedback that is plainly praise is held back from the team. */
+export function clearlyPositive(text: string, rating: number | null): boolean {
+  if (likelyComplaint(text, rating) || DOUBT.test(text)) return false
+  return (rating !== null && rating >= 4) || PRAISE.test(text)
 }
 
 /** Removes contact details and the guest's name before text goes into tickets or email. */

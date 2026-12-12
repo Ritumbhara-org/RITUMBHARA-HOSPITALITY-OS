@@ -1,8 +1,11 @@
 // MessageSid idempotency for the Twilio webhook. SERVER-ONLY.
 //
 // The first request to insert a MessageSid owns it; a repeat delivery is a DUPLICATE and is not processed again.
-// UNAVAILABLE (no MessageSid, or the table cannot be written) keeps the existing chat and staff flows working,
-// while anything that requires a claim (feedback actions) is refused.
+// UNAVAILABLE (no usable MessageSid, or the table cannot be written) means a repeat could not be recognised, so
+// the webhook runs nothing for that message.
+//
+// Rows are kept for good. Twilio signatures carry no timestamp, so deleting a row would let an old, genuine
+// "RESOLVE" be replayed and run again.
 
 import { prisma } from "@/lib/prisma"
 
@@ -32,16 +35,12 @@ export async function claimInbound(messageSid: string | null, signature: string,
 export async function finishInbound(messageSid: string | null, ok: boolean): Promise<void> {
   if (!messageSid) return
   try {
-    await prisma.twilioInboundEvent.updateMany({ where: { messageSid }, data: { status: ok ? "DONE" : "FAILED", completedAt: new Date() } })
+    // A message queued for a retry (lib/feedback/retry.ts) keeps that state.
+    await prisma.twilioInboundEvent.updateMany({
+      where: { messageSid, status: { notIn: ["RETRY", "RETRY_FAILED"] } },
+      data: { status: ok ? "DONE" : "FAILED", completedAt: new Date() },
+    })
   } catch {
     console.error("[Twilio Webhook] could not finish the message record")
   }
-}
-
-export const INBOUND_RETENTION_DAYS = 30
-
-export async function pruneInboundEvents(now: Date = new Date()): Promise<number> {
-  const cutoff = new Date(now.getTime() - INBOUND_RETENTION_DAYS * 24 * 60 * 60 * 1000)
-  const res = await prisma.twilioInboundEvent.deleteMany({ where: { receivedAt: { lt: cutoff } } })
-  return res.count
 }

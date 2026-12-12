@@ -1163,6 +1163,11 @@ model FeedbackSend {
   attempts    Int                @default(1)
   providerSid String?            @unique
   error       String?
+  // What Twilio's status callback says happened after it accepted the message.
+  deliveryStatus    String?
+  deliveryErrorCode String?
+  deliveredAt       DateTime?
+  statusUpdatedAt   DateTime?
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
@@ -1194,6 +1199,11 @@ model Feedback {
   lockedUntil    DateTime?
 
   ticketId          String?   @unique // one complaint ticket per feedback
+  ticketTries       Int       @default(0)
+  nextTicketAt      DateTime?
+  bellTries         Int       @default(0)
+  nextBellAt        DateTime?
+  alertCount        Int       @default(0) // bumped each time the team must be told again
   bellNotifiedAt    DateTime?
   teamEmailedAt     DateTime?
   teamEmailAttempts Int       @default(0)
@@ -1221,6 +1231,13 @@ model TwilioInboundEvent {
   status      String    @default("RECEIVED") // RECEIVED | DONE | FAILED
   receivedAt  DateTime  @default(now())
   completedAt DateTime?
+  // Kept only while saving a guest's message failed, so it can be retried. Cleared once saved.
+  fromPhone    String?
+  text         String?   @db.Text
+  repliedToSid String?
+  retryTries   Int       @default(0)
+  nextRetryAt  DateTime?
 
   @@index([receivedAt])
+  @@index([status, nextRetryAt])
 }

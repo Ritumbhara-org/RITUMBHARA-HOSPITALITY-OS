@@ -184,6 +184,30 @@ export function complaintFeedback(t: { ticketId: string; priority: string; summa
   }
 }
 
+export function complaintTicketFailed(t: { feedbackId: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_TICKET_FAILED",
+    severity: "CRITICAL",
+    title: "A complaint ticket could not be created",
+    body: "Open the feedback and raise it by hand.",
+    href: `/feedback?id=${encodeURIComponent(t.feedbackId)}`,
+    groupKey: `feedback-ticket:${t.feedbackId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
+export function guestMessageNotSaved(t: { eventId: string }): NotificationDraft {
+  return {
+    type: "FEEDBACK_SAVE_FAILED",
+    severity: "CRITICAL",
+    title: "A guest's feedback message could not be saved",
+    body: "Read it in the Inbox and follow up.",
+    href: "/inbox",
+    groupKey: `feedback-save:${t.eventId}`,
+    propertyId: null,
+  }
+}
+
 export function complaintEmailFailed(t: { ticketId: string; propertyId?: string | null }): NotificationDraft {
   return {
     type: "FEEDBACK_EMAIL_FAILED",

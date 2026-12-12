@@ -16,21 +16,43 @@ async function load(feedbackId: string) {
   })
 }
 
+export const MAX_BELL_TRIES = 8
+
 export async function notifyBell(feedbackId: string, now: Date = new Date()): Promise<void> {
-  const claimed = await prisma.feedback.updateMany({ where: { id: feedbackId, ticketId: { not: null }, bellNotifiedAt: null }, data: { bellNotifiedAt: now } })
+  const claimed = await prisma.feedback.updateMany({
+    where: {
+      id: feedbackId,
+      ticketId: { not: null },
+      bellNotifiedAt: null,
+      bellTries: { lt: MAX_BELL_TRIES },
+      OR: [{ nextBellAt: null }, { nextBellAt: { lte: now } }],
+    },
+    data: { bellNotifiedAt: now, bellTries: { increment: 1 } },
+  })
   if (claimed.count !== 1) return
-  const f = await load(feedbackId)
-  if (!f?.ticket) return
-  const stored = await recordNotification(
-    complaintFeedback({
-      ticketId: f.ticket.id,
-      priority: f.ticket.priority,
-      summary: f.summary,
-      propertyName: f.property.name,
-      propertyId: f.propertyId,
-    }),
-  )
-  if (!stored) await prisma.feedback.update({ where: { id: feedbackId }, data: { bellNotifiedAt: null } })
+  let stored = false
+  try {
+    const f = await load(feedbackId)
+    if (!f?.ticket) return
+    stored = await recordNotification(
+      complaintFeedback({
+        ticketId: f.ticket.id,
+        priority: f.ticket.priority,
+        summary: f.summary,
+        propertyName: f.property.name,
+        propertyId: f.propertyId,
+      }),
+    )
+  } finally {
+    // Release the claim so the scheduler tries again, a little later each time.
+    if (!stored) {
+      const row = await prisma.feedback.findUnique({ where: { id: feedbackId }, select: { bellTries: true } })
+      await prisma.feedback.updateMany({
+        where: { id: feedbackId },
+        data: { bellNotifiedAt: null, nextBellAt: new Date(now.getTime() + Math.min(row?.bellTries ?? 1, 12) * 5 * 60 * 1000) },
+      })
+    }
+  }
 }
 
 export type EmailResult = "sent" | "skipped" | "failed" | "not_configured"
@@ -65,7 +87,7 @@ export async function emailTeam(feedbackId: string, now: Date = new Date(), fetc
   const result = await sendEmailReply(
     {
       to,
-      subject: `[Complaint] ${f.property.name} · ${f.ticket.priority} · ticket ${f.ticket.id}`,
+      subject: `[Complaint${f.alertCount ? " · raised again" : ""}] ${f.property.name} · ${f.ticket.priority} · ticket ${f.ticket.id}`,
       text: [
         "A guest complaint was raised from post-stay feedback.",
         "",
@@ -78,12 +100,15 @@ export async function emailTeam(feedbackId: string, now: Date = new Date(), fetc
         "",
         base ? `Open it: ${base}/operations?ticket=${f.ticket.id}` : "Open it in the OS under Operations.",
       ].join("\n"),
-      idempotencyKey: `feedback-complaint-${f.id}`,
+      timeoutMs: 10_000, // a hung provider must not use up a scheduler run
+      // A raised complaint is a new email, not a repeat of the first.
+      idempotencyKey: `feedback-complaint-${f.id}` + (f.alertCount ? `-${f.alertCount}` : ""),
     },
     fetchImpl,
   )
   if (result.ok) {
-    await prisma.feedback.update({ where: { id: feedbackId }, data: { teamEmailedAt: now, emailError: null, nextEmailAt: null } })
+    // Not marked as sent if the complaint was raised again while this one was going out.
+    await prisma.feedback.updateMany({ where: { id: feedbackId, alertCount: f.alertCount }, data: { teamEmailedAt: now, emailError: null, nextEmailAt: null } })
     return "sent"
   }
   const attempts = f.teamEmailAttempts

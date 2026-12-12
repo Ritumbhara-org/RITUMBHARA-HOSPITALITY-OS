@@ -3,9 +3,13 @@
 // TWILIO_WEBHOOK_URL must be the exact public URL Twilio calls (the signature is computed over it). The request's
 // own URL is not used: behind Vercel it can differ from the configured one.
 //
+// It must match the "When a message comes in" URL in the Twilio console character for character: scheme, host, path,
+// trailing slash and query string.
+//
 // TWILIO_SIGNATURE_MODE:
-//   unset / "log"  every request is processed as before; the result is recorded. Feedback actions still need VALID.
-//   "enforce"      anything but VALID is refused with 403. Any unrecognised value also means enforce.
+//   unset / "enforce"  anything but VALID is refused with 403. So is any unrecognised value: this fails closed.
+//   "log"              for diagnosing a URL mismatch, and only when set on purpose. A request that does not verify is
+//                      recorded and acknowledged, and NOTHING is done with it: no commands, no replies, no feedback.
 
 import twilio from "twilio"
 
@@ -16,7 +20,7 @@ type Env = Record<string, string | undefined>
 
 export function signatureMode(env: Env = process.env): SignatureMode {
   const v = (env.TWILIO_SIGNATURE_MODE || "").trim().toLowerCase()
-  return v === "" || v === "log" ? "log" : "enforce"
+  return v === "log" ? "log" : "enforce"
 }
 
 export function verifyTwilioSignature(input: { signature: string | null; params: URLSearchParams }, env: Env = process.env): SignatureResult {

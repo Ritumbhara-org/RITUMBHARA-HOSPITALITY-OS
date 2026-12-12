@@ -36,7 +36,7 @@ export function feedbackConfig(env: Env = process.env): FeedbackConfig {
   }
   // Without enforcement anyone could post a forged message, so the feature does not start.
   const mode = val("TWILIO_SIGNATURE_MODE").toLowerCase()
-  if (mode === "" || mode === "log") problems.push("TWILIO_SIGNATURE_MODE=enforce")
+  if (mode === "log") problems.push("TWILIO_SIGNATURE_MODE must not be log")
   if (val("WHATSAPP_PROVIDER").toLowerCase() === "meta") problems.push("WHATSAPP_PROVIDER must be twilio")
 
   const switchedOn = val("FEEDBACK_ENABLED").toLowerCase() === "true"

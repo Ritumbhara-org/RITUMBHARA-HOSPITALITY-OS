@@ -12,6 +12,7 @@ export interface TemplateMessage {
   to: string // E.164
   contentSid: string
   variables: Record<string, string>
+  statusCallback?: string // where Twilio reports delivery
 }
 
 // "rejected": Twilio definitely did not take the message, so trying again cannot duplicate it.
@@ -34,6 +35,7 @@ const twilioTransport: FeedbackTransport = async (message) => {
       to: `whatsapp:${message.to}`,
       contentSid: message.contentSid,
       contentVariables: JSON.stringify(message.variables),
+      ...(message.statusCallback ? { statusCallback: message.statusCallback } : {}),
     })
     return { ok: true, sid: created.sid }
   } catch (error) {

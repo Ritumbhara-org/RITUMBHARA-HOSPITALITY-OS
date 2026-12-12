@@ -956,6 +956,7 @@ export const hi: Record<string, string> = {
   "Next message": "अगला संदेश",
   "Scheduled": "तय",
   "Waiting for guest": "मेहमान का इंतज़ार",
+  "Delivery not confirmed": "पहुँचने की पुष्टि नहीं",
   "Feedback received": "फ़ीडबैक मिल गया",
   "Opted out": "मना किया",
   "Not sent (opted out)": "नहीं भेजा (मना किया था)",

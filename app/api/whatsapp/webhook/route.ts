@@ -8,12 +8,14 @@ import { notifyAdmin } from "@/lib/notifications/service";
 import { whatsappMessage } from "@/lib/notifications/builders";
 import { signatureMode, verifyTwilioSignature } from "@/lib/twilio/signature";
 import { claimInbound, finishInbound } from "@/lib/twilio/inbound-events";
-import { feedbackButton, handleFeedbackInbound, type FeedbackReply } from "@/lib/feedback/inbound";
+import { FeedbackSaveError, REPLIES, feedbackButton, handleFeedbackInbound, type FeedbackReply } from "@/lib/feedback/inbound";
+import { keepForRetry } from "@/lib/feedback/retry";
 import { processFeedback } from "@/lib/feedback/process";
 
 export const maxDuration = 60;
 
 const EMPTY_TWIML = "<Response></Response>";
+const NOT_PROCESSED = "Sorry, we could not process that just now. Please send it again in a few minutes.";
 
 function xml(body: string, status = 200) {
   return new NextResponse(body, { status, headers: { "Content-Type": "text/xml" } });
@@ -21,6 +23,35 @@ function xml(body: string, status = 200) {
 
 function escapeXml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Messages that are recorded but must not be acted on still appear in the Unified Inbox, marked as such.
+async function logInbound(from: string, content: string, status: "RECEIVED" | "UNVERIFIED" | "QUARANTINED") {
+  await prisma.whatsAppMessage.create({
+    data: {
+      direction: 'INBOUND',
+      from: from, // Keep original from
+      to: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
+      messageType: 'text',
+      content,
+      status
+    }
+  });
+}
+
+async function replyWithTwiml(to: string, message: string) {
+  await prisma.whatsAppMessage.create({
+    data: {
+      direction: 'OUTBOUND',
+      from: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
+      to,
+      messageType: 'text',
+      content: message,
+      status: 'DELIVERED',
+      relatedEntityType: 'FEEDBACK',
+    }
+  });
+  return xml(`<Response><Message>${escapeXml(message)}</Message></Response>`);
 }
 
 // Work that should not delay Twilio's reply. Outside a request (tests) after() is not available.
@@ -61,63 +92,53 @@ export async function POST(req: Request) {
 
     console.log(`[Twilio Webhook] Received message from ***${senderPhone.slice(-4)}`);
 
+    // Only reachable with TWILIO_SIGNATURE_MODE="log": keep a record for diagnosis, act on nothing.
+    if (signature !== "VALID") {
+      await logInbound(from, originalText, "UNVERIFIED");
+      return xml(EMPTY_TWIML);
+    }
+
     // One MessageSid is processed once. Only feedback buttons (safe to repeat) may re-run a failed delivery.
     const messageSid = params.get("MessageSid");
     const buttonPayload = params.get("ButtonPayload");
-    const claim = await claimInbound(messageSid, signature, { reclaimFailed: signature === "VALID" && !!feedbackButton(buttonPayload) });
+    const claim = await claimInbound(messageSid, signature, { reclaimFailed: !!feedbackButton(buttonPayload) });
     if (claim === "DUPLICATE") return xml(EMPTY_TWIML);
-    if (claim === "NEW") claimedSid = messageSid;
+    if (claim !== "NEW" || !messageSid) {
+      // A repeat of this message could not be recognised, so nothing runs: no command, no chat, no feedback.
+      await logInbound(from, originalText, "QUARANTINED");
+      await notifyAdmin(whatsappMessage({ from: senderPhone, text: originalText }));
+      return xml(`<Response><Message>${escapeXml(NOT_PROCESSED)}</Message></Response>`);
+    }
+    claimedSid = messageSid;
 
-    // Log the inbound message
-    await prisma.whatsAppMessage.create({
-      data: {
-        direction: 'INBOUND',
-        from: from, // Keep original from
-        to: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
-        messageType: 'text',
-        content: originalText,
-        status: 'RECEIVED'
-      }
-    });
+    await logInbound(from, originalText, "RECEIVED");
 
     const numMedia = parseInt(params.get("NumMedia") || "0", 10);
     const mediaUrl = numMedia > 0 ? params.get("MediaUrl0") : null;
 
-    // Feedback buttons and replies. Needs a verified signature and a claimed message, in every mode.
-    if (signature === "VALID" && claimedSid) {
-      let feedback: FeedbackReply | null = null;
-      try {
-        feedback = await handleFeedbackInbound({
-          from: senderPhone,
-          text: originalText,
-          buttonPayload,
-          repliedToSid: params.get("OriginalRepliedMessageSid"),
-          messageSid: claimedSid,
-        });
-      } catch (error) {
-        // A button must not be lost or handed to the chat AI; plain text carries on to the normal flow.
-        if (feedbackButton(buttonPayload)) throw error;
-        console.error("[Twilio Webhook] feedback check failed:", (error as Error)?.name);
+    // Feedback buttons and replies.
+    let feedback: FeedbackReply | null = null;
+    const repliedToSid = params.get("OriginalRepliedMessageSid");
+    try {
+      feedback = await handleFeedbackInbound({ from: senderPhone, text: originalText, buttonPayload, repliedToSid, messageSid: claimedSid });
+    } catch (error) {
+      // A button must not be lost or handed to the chat AI. Twilio's redelivery runs it again.
+      if (feedbackButton(buttonPayload)) throw error;
+      console.error("[Twilio Webhook] feedback check failed:", (error as Error)?.name);
+      const kept = await keepForRetry(claimedSid, { from: senderPhone, text: originalText, repliedToSid });
+      // Known to be feedback or an opt-out: tell the guest, and keep it away from the chat AI.
+      if (error instanceof FeedbackSaveError) {
+        await finishInbound(claimedSid, false);
+        return await replyWithTwiml(from, kept ? REPLIES.saveLater : REPLIES.sendAgain);
       }
-      if (feedback) {
-        if (feedback.feedbackId) {
-          const feedbackId = feedback.feedbackId;
-          runAfterResponse(() => processFeedback(feedbackId));
-        }
-        await prisma.whatsAppMessage.create({
-          data: {
-            direction: 'OUTBOUND',
-            from: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
-            to: from,
-            messageType: 'text',
-            content: feedback.reply,
-            status: 'DELIVERED',
-            relatedEntityType: 'FEEDBACK',
-          }
-        });
-        await finishInbound(claimedSid, true);
-        return xml(`<Response><Message>${escapeXml(feedback.reply)}</Message></Response>`);
+    }
+    if (feedback) {
+      if (feedback.feedbackId) {
+        const feedbackId = feedback.feedbackId;
+        runAfterResponse(() => processFeedback(feedbackId));
       }
+      await finishInbound(claimedSid, true);
+      return await replyWithTwiml(from, feedback.reply);
     }
 
     // Process the action (ACCEPT, START, COMPLETE)

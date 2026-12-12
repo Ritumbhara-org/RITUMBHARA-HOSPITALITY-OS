@@ -108,6 +108,26 @@ CREATE TABLE IF NOT EXISTS "TwilioInboundEvent" (
 );
 CREATE INDEX IF NOT EXISTS "TwilioInboundEvent_receivedAt_idx" ON "TwilioInboundEvent" ("receivedAt");
 
+-- Added after review. ADD COLUMN IF NOT EXISTS also upgrades a database where an earlier version of this file ran.
+ALTER TABLE "FeedbackSend"
+  ADD COLUMN IF NOT EXISTS "deliveryStatus"    TEXT,
+  ADD COLUMN IF NOT EXISTS "deliveryErrorCode" TEXT,
+  ADD COLUMN IF NOT EXISTS "deliveredAt"       TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS "statusUpdatedAt"   TIMESTAMP(3);
+ALTER TABLE "Feedback"
+  ADD COLUMN IF NOT EXISTS "ticketTries"  INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "nextTicketAt" TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS "bellTries"    INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "nextBellAt"   TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS "alertCount"   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "TwilioInboundEvent"
+  ADD COLUMN IF NOT EXISTS "fromPhone"    TEXT,
+  ADD COLUMN IF NOT EXISTS "text"         TEXT,
+  ADD COLUMN IF NOT EXISTS "repliedToSid" TEXT,
+  ADD COLUMN IF NOT EXISTS "retryTries"   INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "nextRetryAt"  TIMESTAMP(3);
+CREATE INDEX IF NOT EXISTS "TwilioInboundEvent_status_nextRetryAt_idx" ON "TwilioInboundEvent" ("status", "nextRetryAt");
+
 DO $$ BEGIN
   ALTER TABLE "FeedbackRequest" ADD CONSTRAINT "FeedbackRequest_remindersSent_check" CHECK ("remindersSent" BETWEEN 0 AND 2);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;

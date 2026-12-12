@@ -14,6 +14,8 @@ export interface EmailReply {
   inReplyTo?: string | null;
   /** Resend ignores a repeat of the same key, so a retry after a timeout cannot send twice. */
   idempotencyKey?: string;
+  /** Give up after this long. Unset keeps the default behaviour. */
+  timeoutMs?: number;
 }
 
 export type EmailSendResult = { ok: true; id: string | null } | { ok: false; error: string };
@@ -67,6 +69,7 @@ export async function sendEmailReply(reply: EmailReply, fetchImpl: typeof fetch 
   try {
     const res = await fetchImpl("https://api.resend.com/emails", {
       method: "POST",
+      ...(reply.timeoutMs ? { signal: AbortSignal.timeout(reply.timeoutMs) } : {}),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",

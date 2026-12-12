@@ -9,15 +9,42 @@ import { lockKey, type Tx } from "./store"
 
 export type TicketPriorityName = "CRITICAL" | "HIGH" | "MEDIUM"
 
-const URGENT = /\b(unsafe|theft|stolen|harass\w*|assault\w*|fire|electric shock|short circuit|injur\w*|bleeding|gas leak|police)\b/i
+const URGENT =
+  /\b(unsafe|theft|stolen|robbed|robbery|harass\w*|assault\w*|fire(?!\s+(extinguisher|exit|stick|tv))|electric shock|short circuit|injur\w*|bleeding|gas leak|police(?!\s+verification))\b|\bstole\b(?!\s+(my|our|the|their|his|her)\s+hearts?\b)/i
+
+export function isUrgent(text: string): boolean {
+  return URGENT.test(text)
+}
 
 export function complaintPriority(input: { text: string; rating: number | null; sentiment: string | null }): TicketPriorityName {
-  if (URGENT.test(input.text)) return "CRITICAL"
+  if (isUrgent(input.text)) return "CRITICAL"
   if (input.sentiment === "NEGATIVE" || (input.rating !== null && input.rating <= 2)) return "HIGH"
   return "MEDIUM"
 }
 
 const SLA_HOURS: Record<TicketPriorityName, number> = { CRITICAL: 2, HIGH: 24, MEDIUM: 48 }
+const RANK: Record<string, number> = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 }
+const CLOSED = ["RESOLVED", "VERIFIED", "CLOSED"]
+
+function subcategory(issueTypes: string[]): string {
+  return [FEEDBACK_SUBCATEGORY, issueTypes.join(", ")].filter(Boolean).join(": ")
+}
+
+function description(summary: string | null): string {
+  return `Guest feedback: ${summary || "See the feedback record for details."}`
+}
+
+/** Makes the bell and email go out again for a complaint the team has already been told about. */
+const REARM = {
+  alertCount: { increment: 1 },
+  bellNotifiedAt: null,
+  bellTries: 0,
+  nextBellAt: null,
+  teamEmailedAt: null,
+  teamEmailAttempts: 0,
+  nextEmailAt: null,
+  emailError: null,
+}
 
 export async function ensureComplaintTicket(feedbackId: string, now: Date = new Date()): Promise<{ ticketId: string; created: boolean } | null> {
   return prisma.$transaction(async (tx: Tx) => {
@@ -38,8 +65,8 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
         reporterId: feedback.guestId ?? "system",
         reporterType: "GUEST",
         category: "GUEST_COMPLAINT",
-        subcategory: [FEEDBACK_SUBCATEGORY, feedback.issueTypes.join(", ")].filter(Boolean).join(": "),
-        description: `Guest feedback: ${feedback.summary || "See the feedback record for details."}`,
+        subcategory: subcategory(feedback.issueTypes),
+        description: description(feedback.summary),
         priority,
         status: "OPEN",
         slaDeadline: new Date(now.getTime() + SLA_HOURS[priority] * HOUR),
@@ -56,5 +83,67 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
     })
     await tx.feedback.update({ where: { id: feedbackId }, data: { ticketId: ticket.id } })
     return { ticketId: ticket.id, created: true }
+  })
+}
+
+/**
+ * Raises an existing complaint ticket and tells the team again. Call inside a transaction that holds the
+ * "feedback-ticket:<id>" lock. A finished ticket is reopened only for a new urgent message.
+ */
+export async function escalateTicket(
+  tx: Tx,
+  feedback: { id: string; ticketId: string | null },
+  input: { priority: TicketPriorityName; reason: string; reopen: boolean },
+  now: Date,
+): Promise<boolean> {
+  if (!feedback.ticketId) return false
+  const ticket = await tx.ticket.findUnique({ where: { id: feedback.ticketId } })
+  if (!ticket) return false
+  const finished = CLOSED.includes(ticket.status)
+  if (finished && !input.reopen) return false
+  const raised = RANK[input.priority] > RANK[ticket.priority]
+  // A repeat of an urgent report on a ticket that is already critical still alerts the team.
+  const priority = raised ? input.priority : ticket.priority
+  const status = finished ? "REOPENED" : ticket.status
+  const deadline = new Date(now.getTime() + SLA_HOURS[input.priority] * HOUR)
+  await tx.ticket.update({
+    where: { id: ticket.id },
+    data: {
+      priority,
+      status,
+      // The deadline only ever moves earlier for an open ticket.
+      slaDeadline: finished || !ticket.slaDeadline || deadline < ticket.slaDeadline ? deadline : ticket.slaDeadline,
+      auditLogs: {
+        create: {
+          action: "ESCALATED_FROM_FEEDBACK",
+          actorId: "system",
+          actorType: "MANAGEMENT",
+          fromStatus: ticket.status,
+          toStatus: status,
+          notes: input.reason,
+        },
+      },
+    },
+  })
+  await tx.feedback.update({ where: { id: feedback.id }, data: REARM })
+  return true
+}
+
+/** After classification succeeds: give a ticket raised without it the real summary, and raise it if warranted. */
+export async function refreshTicket(feedbackId: string, now: Date = new Date()): Promise<void> {
+  await prisma.$transaction(async (tx: Tx) => {
+    await lockKey(tx, "feedback-ticket:" + feedbackId)
+    const feedback = await tx.feedback.findUnique({ where: { id: feedbackId } })
+    if (!feedback?.ticketId || feedback.classifyStatus !== "DONE") return
+    const ticket = await tx.ticket.findUnique({ where: { id: feedback.ticketId } })
+    if (!ticket || CLOSED.includes(ticket.status)) return
+    await tx.ticket.update({
+      where: { id: ticket.id },
+      data: { subcategory: subcategory(feedback.issueTypes), description: description(feedback.summary) },
+    })
+    const priority = complaintPriority(feedback)
+    if (RANK[priority] > RANK[ticket.priority]) {
+      await escalateTicket(tx, feedback, { priority, reason: "Priority raised after classification.", reopen: false }, now)
+    }
   })
 }

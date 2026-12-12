@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma"
 import { ISSUE_TYPES, SENTIMENTS } from "./classify"
 import { feedbackConfig } from "./config"
+import { requestDisplayStatus } from "./delivery"
 import { resendConfigured } from "@/lib/inbox/email-send"
 
 export interface FeedbackFilters {
@@ -51,7 +52,11 @@ export async function feedbackOverview(f: FeedbackFilters) {
     f.id ? prisma.feedback.findUnique({ where: { id: f.id }, include }) : Promise.resolve(null),
     prisma.feedbackRequest.findMany({
       where: scope,
-      include: { guest: { select: { name: true } }, property: { select: { name: true } } },
+      include: {
+        guest: { select: { name: true } },
+        property: { select: { name: true } },
+        sends: { select: { sequence: true, deliveryStatus: true } },
+      },
       orderBy: { createdAt: "desc" },
       take: 50,
     }),
@@ -62,6 +67,19 @@ export async function feedbackOverview(f: FeedbackFilters) {
 
   const sentiment = { POSITIVE: 0, NEUTRAL: 0, NEGATIVE: 0 }
   for (const row of bySentiment) if (row.sentiment) sentiment[row.sentiment as keyof typeof sentiment] = row._count._all
+
+  // "Waiting" is split by whether the message is known to have arrived.
+  const counts = Object.fromEntries(requestCounts.map((r: { status: string; _count: { _all: number } }) => [r.status, r._count._all])) as Record<string, number>
+  if (counts.AWAITING) {
+    const awaiting = await prisma.feedbackRequest.findMany({
+      where: { ...scope, status: "AWAITING" },
+      select: { status: true, shareRequestedAt: true, sends: { select: { sequence: true, deliveryStatus: true } } },
+    })
+    const unconfirmed = awaiting.filter((r) => requestDisplayStatus(r) === "UNCONFIRMED").length
+    counts.AWAITING -= unconfirmed
+    if (!counts.AWAITING) delete counts.AWAITING
+    if (unconfirmed) counts.UNCONFIRMED = unconfirmed
+  }
 
   const config = feedbackConfig()
   const setup: string[] = []
@@ -74,8 +92,8 @@ export async function feedbackOverview(f: FeedbackFilters) {
     totals: { total, ...sentiment, complaints, waiting },
     items,
     selected,
-    requests,
-    requestCounts: Object.fromEntries(requestCounts.map((r: { status: string; _count: { _all: number } }) => [r.status, r._count._all])) as Record<string, number>,
+    requests: requests.map((r) => ({ ...r, displayStatus: requestDisplayStatus(r) })),
+    requestCounts: counts,
     optOuts,
     properties,
     setup,

@@ -6,6 +6,7 @@
 
 import { prisma } from "@/lib/prisma"
 import { feedbackConfig } from "./config"
+import { statusCallbackFor } from "./delivery"
 import { CHECKIN_GRACE_MS, DAY, MAX_REMINDERS, REQUEST_LIFETIME_MS, checkoutEligibility, checkoutTime, feedbackPhone, inSendWindow, nextSendTime } from "./rules"
 import { isOptedOut, isUniqueViolation, lockKey, type Tx } from "./store"
 import { sendTemplate } from "./transport"
@@ -142,7 +143,11 @@ async function claimSend(requestId: string, now: Date): Promise<Claim | null> {
       sendId = last.id
       sequence = last.sequence
       attempts = last.attempts + 1
-      await tx.feedbackSend.update({ where: { id: sendId }, data: { status: "CLAIMED", attempts, error: null } })
+      await tx.feedbackSend.update({
+        where: { id: sendId },
+        // A new attempt is a new message: the last one's SID and status must not be carried over.
+        data: { status: "CLAIMED", attempts, error: null, providerSid: null, deliveryStatus: null, deliveryErrorCode: null, deliveredAt: null, statusUpdatedAt: null },
+      })
     } else {
       sequence = request.sends.length
       if (sequence > MAX_REMINDERS) return close("EXHAUSTED", "Both reminders used")
@@ -184,10 +189,13 @@ export async function sendDue(requestId: string, now: Date = new Date()): Promis
     to: claim.phone,
     contentSid: final ? config.finalTemplateSid : config.askTemplateSid,
     variables: { "1": claim.guestName, "2": claim.propertyName },
+    statusCallback: statusCallbackFor(claim.sendId),
   })
 
   if (outcome.ok) {
-    await prisma.feedbackSend.update({ where: { id: claim.sendId }, data: { status: "SENT", providerSid: outcome.sid } })
+    await prisma.feedbackSend.update({ where: { id: claim.sendId }, data: { providerSid: outcome.sid } })
+    // A status callback may already have marked it undelivered; do not overwrite that.
+    await prisma.feedbackSend.updateMany({ where: { id: claim.sendId, status: "CLAIMED" }, data: { status: "SENT" } })
   } else {
     await prisma.feedbackSend.update({ where: { id: claim.sendId }, data: { status: "FAILED", error: `${outcome.kind}: ${outcome.error}` } })
     if (outcome.kind === "rejected") {
@@ -221,6 +229,14 @@ export async function sendDue(requestId: string, now: Date = new Date()): Promis
       },
     })
     .catch(() => console.error("[Feedback] could not log the outbound message"))
+
+  // A callback that arrived before the Inbox entry existed is applied to it now.
+  if (outcome.ok) {
+    const send = await prisma.feedbackSend.findUnique({ where: { id: claim.sendId }, select: { deliveryStatus: true } })
+    if (send?.deliveryStatus) {
+      await prisma.whatsAppMessage.updateMany({ where: { providerMessageId: outcome.sid }, data: { status: send.deliveryStatus.toUpperCase() } })
+    }
+  }
 
   return outcome.ok ? "sent" : outcome.kind
 }
