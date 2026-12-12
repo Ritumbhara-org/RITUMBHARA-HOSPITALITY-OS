@@ -22,8 +22,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { FeedbackCard } from "./feedback-card";
 
-export function GuestPortalClient({ reservation, whatsappNumber }: { reservation: any, whatsappNumber: string }) {
+export function GuestPortalClient({ reservation, whatsappNumber, feedback = "closed" }: { reservation: any, whatsappNumber: string, feedback?: "open" | "submitted" | "closed" }) {
   const router = useRouter();
   const [isHousekeepingOpen, setIsHousekeepingOpen] = useState(false);
   const [isIssueOpen, setIsIssueOpen] = useState(false);
@@ -233,6 +234,8 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
         animate="show"
         className="px-6 mt-8 max-w-md mx-auto space-y-6"
       >
+        {feedback !== "closed" && <FeedbackCard reservationId={reservation.id} initialState={feedback} />}
+
         
         {/* At a glance section */}
         <motion.div variants={itemVariants} className="grid grid-cols-2 gap-4">

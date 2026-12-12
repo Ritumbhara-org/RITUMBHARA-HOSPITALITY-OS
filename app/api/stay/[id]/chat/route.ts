@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ai } from "@/lib/ai/groq";
 import { eventBus } from "@/lib/events/bus";
+import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -164,13 +165,16 @@ Do NOT just say you will do it—you must actually call the tool.`;
           const args = JSON.parse(toolCall.function.arguments);
           
           // Find the most recent closed/resolved ticket for this guest
-          const recentTicket = await prisma.ticket.findFirst({
+          // Internal complaint tickets are never reopened or annotated from the portal.
+          const closedTickets = await prisma.ticket.findMany({
             where: {
               guestId: reservation.guestId,
               status: { in: ["RESOLVED", "CLOSED"] }
             },
-            orderBy: { updatedAt: 'desc' }
+            orderBy: { updatedAt: 'desc' },
+            take: 50
           });
+          const recentTicket = closedTickets.find((t) => !isInternalTicket(t));
 
           if (recentTicket) {
             await prisma.ticket.update({

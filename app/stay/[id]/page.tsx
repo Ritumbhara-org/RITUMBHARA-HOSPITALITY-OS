@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { systemWhatsAppNumber } from "@/lib/whatsapp/meta/config";
 import { notFound } from "next/navigation";
 import { GuestPortalClient } from "@/components/guest-portal/guest-portal-client";
+import { portalState } from "@/lib/feedback/portal";
 
 export const dynamic = "force-dynamic";
 
@@ -38,5 +39,8 @@ export default async function StayPage({ params }: { params: Promise<{ id: strin
   // The number guests message: Meta's when Meta is the active provider, else Twilio's.
   const whatsappNumber = systemWhatsAppNumber().replace('+', '');
 
-  return <GuestPortalClient reservation={reservation} whatsappNumber={whatsappNumber} />;
+  // Feedback is extra: a problem there must not take the portal down.
+  const feedback = await portalState(reservation.id).catch(() => "closed" as const);
+
+  return <GuestPortalClient reservation={reservation} whatsappNumber={whatsappNumber} feedback={feedback} />;
 }

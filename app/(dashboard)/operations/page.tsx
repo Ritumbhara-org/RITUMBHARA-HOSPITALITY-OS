@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { OperationsClient } from "@/components/operations/operations-client"
 import { requireAdminPage } from "@/lib/auth/guard"
+import { boardColumn } from "@/lib/tickets/board"
 
 export const revalidate = 15
 
@@ -66,9 +67,9 @@ export default async function OperationsPage() {
 
   // Calculate stats
   const total = combinedData.length
-  const open = combinedData.filter(t => t.status === 'OPEN' || t.status === 'TRIAGED').length
-  const inProgress = combinedData.filter(t => t.status === 'ASSIGNED' || t.status === 'ACKNOWLEDGED' || t.status === 'IN_PROGRESS').length
-  const resolved = combinedData.filter(t => t.status === 'RESOLVED' || t.status === 'VERIFIED' || t.status === 'CLOSED').length
+  const open = combinedData.filter(t => boardColumn(t.status) === 'open').length
+  const inProgress = combinedData.filter(t => boardColumn(t.status) === 'inProgress').length
+  const resolved = combinedData.filter(t => boardColumn(t.status) === 'resolved').length
 
   const stats = {
     total,

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { ai } from "@/lib/ai/groq";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { sendWhatsAppMessage } from "./client";
@@ -93,11 +94,12 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
     }
 
     // Fetch recent resolved tickets
-    const recentTickets = await prisma.ticket.findMany({
+    // Complaint tickets are left out: their text is internal and must not reach the guest through the AI.
+    const recentTickets = (await prisma.ticket.findMany({
       where: { guestId: guest.id, status: { in: ["RESOLVED", "CLOSED", "OPEN", "IN_PROGRESS", "ASSIGNED"] } },
       orderBy: { updatedAt: 'desc' },
-      take: 3
-    });
+      take: 10
+    })).filter(t => !isInternalTicket(t)).slice(0, 3);
     
     if (recentTickets.length > 0) {
       contextStr += `\nRecent Tickets for this user:\n` + recentTickets.map(t => `- ID: ${t.id} | Status: ${t.status} | Issue: ${t.description}`).join('\n');
@@ -228,7 +230,8 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
        await assignTicketRoundRobin(ticket.id);
     } else if (parsed.intent === "REOPEN_ISSUE" && parsed.ticketId) {
        const existingTicket = await prisma.ticket.findUnique({ where: { id: parsed.ticketId } });
-       if (existingTicket) {
+       // Internal complaint tickets are never reopened by the chat, whatever ID the model returns.
+       if (existingTicket && !isInternalTicket(existingTicket)) {
          await prisma.ticket.update({
            where: { id: existingTicket.id },
            data: { 
