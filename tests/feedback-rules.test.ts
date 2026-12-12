@@ -28,7 +28,9 @@ test("config fails closed: off by default, and anything missing keeps it off", (
   assert.equal(feedbackConfig({}).enabled, false)
   assert.equal(feedbackConfig(FULL).enabled, true)
   assert.equal(feedbackConfig({ ...FULL, FEEDBACK_ENABLED: "" }).enabled, false)
-  for (const key of Object.keys(FULL).filter((k) => k !== "FEEDBACK_ENABLED")) {
+  // The signature mode is the one setting that is safe when empty: it then enforces.
+  assert.equal(feedbackConfig({ ...FULL, TWILIO_SIGNATURE_MODE: "" }).enabled, true)
+  for (const key of Object.keys(FULL).filter((k) => k !== "FEEDBACK_ENABLED" && k !== "TWILIO_SIGNATURE_MODE")) {
     const c = feedbackConfig({ ...FULL, [key]: "" })
     assert.equal(c.enabled, false, key)
     assert.ok(c.problems.join(" ").includes(key), key)
@@ -106,7 +108,7 @@ test("feedback and guest complaint tickets are internal", () => {
   assert.equal(isInternalTicket({ category: "PLUMBING", subcategory: "Tap" }), false)
 })
 
-test("Twilio signature: valid, forged, missing, unconfigured; anything but log enforces", () => {
+test("Twilio signature: valid, forged, missing, unconfigured; only an explicit log switches enforcement off", () => {
   const env = { TWILIO_AUTH_TOKEN: "test-token", TWILIO_WEBHOOK_URL: "https://os.example.com/api/whatsapp/webhook" }
   const params = new URLSearchParams("From=whatsapp%3A%2B919876543210&Body=hi")
   const signature = twilio.getExpectedTwilioSignature(env.TWILIO_AUTH_TOKEN, env.TWILIO_WEBHOOK_URL, Object.fromEntries(params))
@@ -114,7 +116,8 @@ test("Twilio signature: valid, forged, missing, unconfigured; anything but log e
   assert.equal(verifyTwilioSignature({ signature: "forged", params }, env), "INVALID")
   assert.equal(verifyTwilioSignature({ signature: null, params }, env), "MISSING")
   assert.equal(verifyTwilioSignature({ signature, params }, {}), "UNCONFIGURED")
-  assert.equal(signatureMode({}), "log")
+  assert.equal(signatureMode({}), "enforce")
+  assert.equal(signatureMode({ TWILIO_SIGNATURE_MODE: "  " }), "enforce")
   assert.equal(signatureMode({ TWILIO_SIGNATURE_MODE: "LOG" }), "log")
   assert.equal(signatureMode({ TWILIO_SIGNATURE_MODE: "enforec" }), "enforce")
 })

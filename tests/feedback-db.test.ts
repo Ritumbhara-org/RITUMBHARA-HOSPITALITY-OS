@@ -293,13 +293,14 @@ test("portal: validates input and refuses cancelled, current and old stays", { s
   }
 })
 
-test("invalid AI output is retried, then falls back to a safe reply and still raises a serious complaint", { skip }, async () => {
+test("invalid AI output raises the complaint at once, is retried, then falls back to a safe reply and still raises a serious complaint", { skip }, async () => {
   modelAnswer = () => "this is not json"
   const r = await stay()
   const res = (await L.portal.submitPortalFeedback(r.id, { text: "The room was filthy" }, NOON)) as { feedbackId: string }
   await L.process.processFeedback(res.feedbackId, NOON)
   let f = await prisma.feedback.findFirst()
-  assert.deepEqual([f.classifyStatus, f.classifyTries, f.ticketId], ["PENDING", 1, null])
+  assert.deepEqual([f.classifyStatus, f.classifyTries, !!f.ticketId], ["PENDING", 1, true])
+  assert.equal(emails.length, 1, "the team is told on the first failure, not after 50 minutes")
   for (let d = 1; d <= 4; d++) await L.process.processPending(later(d))
   f = await prisma.feedback.findFirst()
   assert.deepEqual([f.classifyStatus, f.classifyTries, f.isComplaint, f.sentiment], ["FAILED", 5, true, null])
@@ -394,4 +395,297 @@ test("resolving a feedback ticket sends the guest nothing", { skip }, async () =
   await (eventBus as any).emit("TICKET_RESOLVED", { ticketId: ticket.id, guestId: r.guestId })
   await new Promise((resolve) => setTimeout(resolve, 100))
   assert.equal(await prisma.whatsAppMessage.count({ where: { direction: "OUTBOUND" } }), 0)
+})
+
+// ---------- regressions from the engineering review ----------
+
+/** Stored feedback that has not been processed yet. */
+async function stored(text: string, over: { rating?: number; phone?: string; createdAt?: Date } = {}) {
+  const r = await stay({ phone: over.phone ?? "+91" + String(9000000000 + Math.floor(Math.random() * 1e8)) })
+  return prisma.feedback.create({
+    data: { source: "PORTAL", externalId: `portal:${r.id}`, reservationId: r.id, guestId: r.guestId, propertyId: "p1", text, rating: over.rating ?? null, createdAt: over.createdAt ?? NOON },
+  })
+}
+
+async function withEnv(vars: Record<string, string>, run: () => Promise<void>) {
+  const old = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]))
+  Object.assign(process.env, vars)
+  try {
+    await run()
+  } finally {
+    for (const [k, v] of Object.entries(old)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
+test("queue: with email not set up, the oldest ten complaints do not block newer ones", { skip }, async () => {
+  await withEnv({ FEEDBACK_TEAM_EMAIL: "" }, async () => {
+    for (let i = 0; i < 10; i++) await stored("The room was filthy " + i, { createdAt: new Date(NOON.getTime() + i * 1000) })
+    await L.process.processPending(later(0.1))
+    const newest = await stored("The bathroom was dirty", { createdAt: later(0.2) })
+    for (let i = 0; i < 2; i++) await L.process.processPending(later(1 + i))
+    const f = await prisma.feedback.findUnique({ where: { id: newest.id } })
+    assert.deepEqual([f.classifyStatus, !!f.ticketId, !!f.bellNotifiedAt], ["DONE", true, true])
+    assert.equal(await prisma.ticket.count(), 11)
+    assert.equal(emails.length, 0)
+  })
+  // Once email is set up the backlog goes out, ten a run, none twice.
+  await L.process.processPending(later(5))
+  await L.process.processPending(later(6))
+  assert.equal(emails.length, 11)
+  assert.equal(new Set(emails.map((e) => e.key)).size, 11)
+})
+
+test("queue: a ticket that keeps failing is retried a limited number of times and holds nobody up", { skip }, async () => {
+  const bad = await stored("The room was filthy", { createdAt: NOON })
+  await prisma.$executeRawUnsafe(
+    `CREATE OR REPLACE FUNCTION w8_refuse() RETURNS trigger AS $f$ BEGIN IF NEW.description LIKE '%POISON%' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $f$ LANGUAGE plpgsql`,
+  )
+  await prisma.$executeRawUnsafe(`CREATE TRIGGER w8_refuse BEFORE INSERT ON "Ticket" FOR EACH ROW EXECUTE FUNCTION w8_refuse()`)
+  try {
+    await prisma.feedback.update({ where: { id: bad.id }, data: { classifyStatus: "DONE", isComplaint: true, summary: "POISON" } })
+    const good = await stored("The bathroom was dirty", { createdAt: later(0.1) })
+    await L.process.processPending(later(1))
+    assert.equal(!!(await prisma.feedback.findUnique({ where: { id: good.id } })).ticketId, true)
+    for (let h = 2; h < 20; h++) await L.process.processPending(later(h * 2))
+    const f = await prisma.feedback.findUnique({ where: { id: bad.id } })
+    assert.deepEqual([f.ticketId, f.ticketTries], [null, L.process.MAX_TICKET_TRIES])
+    assert.equal(await prisma.adminNotification.count({ where: { type: "FEEDBACK_TICKET_FAILED" } }), 1)
+  } finally {
+    await prisma.$executeRawUnsafe(`DROP TRIGGER w8_refuse ON "Ticket"`)
+  }
+})
+
+test("queue: two sweeps at once make one ticket, one bell and one email", { skip }, async () => {
+  await stored("The room was filthy")
+  await Promise.all([L.process.processPending(later(1)), L.process.processPending(later(1))])
+  const bells = await prisma.adminNotification.findMany()
+  assert.deepEqual([await prisma.ticket.count(), emails.length, bells.length], [1, 1, 1], JSON.stringify({ emails: emails.map((e) => e.subject), bells: bells.map((b: any) => [b.type, b.count, b.title]) }))
+})
+
+test("AI down: the ticket is raised on the first attempt and updated when classification succeeds", { skip }, async () => {
+  modelAnswer = () => { throw new Error("groq unavailable") }
+  const f = await stored("AC was not cooling at all")
+  await L.process.processFeedback(f.id, NOON)
+  let ticket = await prisma.ticket.findFirst()
+  assert.deepEqual([ticket.priority, ticket.status], ["MEDIUM", "OPEN"])
+  assert.equal(emails.length, 1)
+  modelAnswer = () => verdict({ issueTypes: ["FACILITIES"], summary: "The air conditioning did not cool." })
+  await L.process.processPending(later(1))
+  ticket = await prisma.ticket.findFirst()
+  assert.equal(await prisma.ticket.count(), 1)
+  assert.match(ticket.description, /air conditioning/)
+  assert.equal(ticket.priority, "HIGH")
+  assert.equal(emails.length, 2, "told again because the priority went up")
+  assert.notEqual(emails[0].key, emails[1].key)
+})
+
+test("AI down: plain praise raises nothing, and a feedback nobody processed is still picked up", { skip }, async () => {
+  modelAnswer = () => { throw new Error("groq unavailable") }
+  const praise = await stored("Loved the stay, great place", { rating: 5 })
+  await L.process.processFeedback(praise.id, NOON)
+  assert.equal(await prisma.ticket.count(), 0)
+  // As if the run that should have handled it died: still PENDING, never attempted, over ten minutes old.
+  await stored("Geyser did not work", { createdAt: NOON })
+  await L.process.processPending(later(1))
+  assert.equal(await prisma.ticket.count(), 1)
+})
+
+test("a safety report is ticketed before the model is even asked", { skip }, async () => {
+  let ticketsWhenAsked = -1
+  const f = await stored("My laptop was stolen from the room")
+  L.classify.setFeedbackModel(async () => { ticketsWhenAsked = await prisma.ticket.count(); return verdict() })
+  try {
+    await L.process.processFeedback(f.id, NOON)
+  } finally {
+    L.classify.setFeedbackModel(async () => modelAnswer())
+  }
+  assert.equal(ticketsWhenAsked, 1)
+  assert.equal((await prisma.ticket.findFirst()).priority, "CRITICAL")
+})
+
+/** Asked for feedback, then answered. Returns the stored feedback id. */
+async function answered(text: string) {
+  const { reservation } = await asked()
+  await tap("fb_share", "SM-share")
+  modelAnswer = () => verdict()
+  const reply = await say(text, "SM-first")
+  await L.process.processFeedback(reply!.feedbackId!, later(0.1))
+  return { id: reply!.feedbackId!, reservation }
+}
+
+test("follow-up: 'my bag was stolen' hours later raises the same ticket and alerts again, once", { skip }, async () => {
+  const { id } = await answered("The sheets were stained")
+  assert.equal((await prisma.ticket.findFirst()).priority, "HIGH")
+  const before = emails.length
+  modelAnswer = () => verdict({ issueTypes: ["OTHER"], summary: "A bag was stolen." })
+  const reply = await L.inbound.handleFeedbackInbound({ from: "+919876543210", text: "my bag was stolen", messageSid: "SM-f1", now: later(5) })
+  assert.equal(reply!.reply, L.inbound.REPLIES.urgent)
+  await L.process.processFeedback(id, later(5))
+  // The same words again change nothing.
+  await L.inbound.handleFeedbackInbound({ from: "+919876543210", text: "my bag was stolen", messageSid: "SM-f2", now: later(5.1) })
+  await L.process.processPending(later(6))
+  const ticket = await prisma.ticket.findFirst()
+  assert.equal(await prisma.ticket.count(), 1)
+  assert.equal(ticket.priority, "CRITICAL")
+  assert.match(ticket.description, /stolen/)
+  assert.equal(emails.length, before + 1)
+  assert.equal((await prisma.feedback.findUnique({ where: { id } })).text, "The sheets were stained\nmy bag was stolen")
+})
+
+test("follow-up: a resolved complaint is reopened by an urgent message, not by an ordinary one", { skip }, async () => {
+  await answered("The sheets were stained")
+  await prisma.ticket.updateMany({ data: { status: "RESOLVED" } })
+  assert.equal(await L.inbound.handleFeedbackInbound({ from: "+919876543210", text: "also the soap was missing", messageSid: "SM-f1", now: later(5) }), null)
+  await L.inbound.handleFeedbackInbound({ from: "+919876543210", text: "my wallet was stolen there", messageSid: "SM-f2", now: later(6) })
+  assert.equal((await prisma.ticket.findFirst()).status, "REOPENED")
+})
+
+test("follow-up: during a new stay an urgent message goes to the live chat instead", { skip }, async () => {
+  const { reservation } = await answered("The sheets were stained")
+  await prisma.reservation.create({
+    data: { guestId: reservation.guestId, unitId: "u1", propertyId: "p1", status: "CHECKED_IN", source: "DIRECT", totalAmount: 1, checkIn: later(1), checkOut: later(48) },
+  })
+  assert.equal(await L.inbound.handleFeedbackInbound({ from: "+919876543210", text: "my bag was stolen", messageSid: "SM-f1", now: later(5) }), null)
+})
+
+test("opt-out after Share Feedback stops reminders and is not stored as feedback", { skip }, async () => {
+  await asked()
+  await tap("fb_share", "SM-share")
+  const reply = await say("Never remind me please", "SM-no")
+  assert.equal(reply!.reply, L.inbound.REPLIES.optedOut)
+  assert.equal(await prisma.feedback.count(), 0)
+  assert.equal((await prisma.guestMessagingPreference.findFirst()).feedbackOptOut, true)
+  assert.equal((await prisma.feedbackRequest.findFirst()).status, "OPTED_OUT")
+})
+
+test("opt-out with a complaint does both", { skip }, async () => {
+  await asked()
+  await tap("fb_share", "SM-share")
+  const reply = await say("The bathroom was filthy. Don't message me again.", "SM-both")
+  assert.ok(reply!.feedbackId)
+  assert.equal((await prisma.feedback.findFirst()).text, "The bathroom was filthy.")
+  assert.equal((await prisma.guestMessagingPreference.findFirst()).feedbackOptOut, true)
+})
+
+async function breakFeedbackInserts() {
+  await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION w8_nosave() RETURNS trigger AS $f$ BEGIN RAISE EXCEPTION 'disk full'; END $f$ LANGUAGE plpgsql`)
+  await prisma.$executeRawUnsafe(`CREATE TRIGGER w8_nosave BEFORE INSERT ON "Feedback" FOR EACH ROW EXECUTE FUNCTION w8_nosave()`)
+  return () => prisma.$executeRawUnsafe(`DROP TRIGGER w8_nosave ON "Feedback"`)
+}
+
+/** A guest who has been asked and tapped Share, with the request dated to the real clock the webhook uses. */
+async function ready() {
+  const { requestId } = await asked()
+  await prisma.feedbackRequest.update({ where: { id: requestId }, data: { shareRequestedAt: new Date(), lastSentAt: new Date(), createdAt: new Date() } })
+}
+
+test("save failure: the text is kept, the guest is told, and it is saved once", { skip }, async () => {
+  await ready()
+  const { POST } = await import("../app/api/whatsapp/webhook/route")
+  const { retryUnsaved } = await import("../lib/feedback/retry")
+  const repair = await breakFeedbackInserts()
+  const fields = { From: "whatsapp:+919876543210", Body: "The shower was broken", MessageSid: "SM-save-1" }
+  try {
+    const res = await POST(webhook(fields))
+    assert.match(await res.text(), /save it shortly/)
+    assert.equal(aiChats.length, 0, "not handed to the chat AI")
+    let row = await prisma.twilioInboundEvent.findUnique({ where: { messageSid: "SM-save-1" } })
+    assert.deepEqual([row.status, row.text], ["RETRY", "The shower was broken"])
+    assert.equal(await retryUnsaved(new Date(Date.now() + 3 * 60000)), 0, "still failing: kept for later")
+    row = await prisma.twilioInboundEvent.findUnique({ where: { messageSid: "SM-save-1" } })
+    assert.deepEqual([row.status, row.retryTries, row.text], ["RETRY", 1, "The shower was broken"])
+  } finally {
+    await repair()
+  }
+  const at = new Date(Date.now() + 60 * 60000)
+  await Promise.all([retryUnsaved(at), retryUnsaved(at)])
+  await POST(webhook(fields))
+  assert.equal(await prisma.feedback.count(), 1)
+  assert.equal((await prisma.feedback.findFirst()).text, "The shower was broken")
+  const row = await prisma.twilioInboundEvent.findUnique({ where: { messageSid: "SM-save-1" } })
+  assert.deepEqual([row.status, row.text, row.fromPhone], ["DONE", null, null])
+})
+
+test("save failure: after the last try the text is kept and a person is told", { skip }, async () => {
+  await ready()
+  const { POST } = await import("../app/api/whatsapp/webhook/route")
+  const { retryUnsaved, MAX_SAVE_TRIES } = await import("../lib/feedback/retry")
+  const repair = await breakFeedbackInserts()
+  try {
+    await POST(webhook({ From: "whatsapp:+919876543210", Body: "The shower was broken", MessageSid: "SM-save-2" }))
+    for (let i = 1; i <= MAX_SAVE_TRIES + 2; i++) await retryUnsaved(new Date(Date.now() + i * 24 * 3600000))
+    const row = await prisma.twilioInboundEvent.findUnique({ where: { messageSid: "SM-save-2" } })
+    assert.deepEqual([row.status, row.retryTries, row.text], ["RETRY_FAILED", MAX_SAVE_TRIES, "The shower was broken"])
+    assert.equal(await prisma.adminNotification.count({ where: { type: "FEEDBACK_SAVE_FAILED" } }), 1)
+  } finally {
+    await repair()
+  }
+})
+
+test("portal: a failed save stores nothing and a second try saves once", { skip }, async () => {
+  const r = await stay()
+  const repair = await breakFeedbackInserts()
+  try {
+    await assert.rejects(L.portal.submitPortalFeedback(r.id, { text: "Dirty room" }, NOON))
+  } finally {
+    await repair()
+  }
+  assert.equal((await L.portal.submitPortalFeedback(r.id, { text: "Dirty room" }, NOON)).ok, true)
+  assert.equal((await L.portal.submitPortalFeedback(r.id, { text: "Dirty room" }, NOON)).ok, false)
+  assert.equal(await prisma.feedback.count(), 1)
+})
+
+test("delivery: an undelivered message is not shown as waiting for the guest", { skip }, async () => {
+  const { recordDeliveryStatus, requestDisplayStatus } = await import("../lib/feedback/delivery")
+  const { requestId } = await asked()
+  const load = () => prisma.feedbackRequest.findUnique({ where: { id: requestId }, include: { sends: true } })
+  let request = await load()
+  const { providerSid, id: sendId } = request.sends[0]
+  assert.equal(requestDisplayStatus(request), "UNCONFIRMED")
+
+  await recordDeliveryStatus({ messageSid: providerSid, status: "sent", sendId }, later(0.1))
+  await recordDeliveryStatus({ messageSid: providerSid, status: "undelivered", errorCode: "63016", sendId }, later(0.2))
+  // A late, older callback does not undo it.
+  assert.equal(await recordDeliveryStatus({ messageSid: providerSid, status: "sent", sendId }, later(0.3)), "ignored")
+  request = await load()
+  assert.equal(request.status, "FAILED")
+  assert.match(request.statusReason, /63016/)
+  assert.deepEqual([request.sends[0].status, request.sends[0].deliveryStatus, request.sends[0].deliveryErrorCode], ["FAILED", "undelivered", "63016"])
+  assert.equal((await prisma.whatsAppMessage.findFirst({ where: { providerMessageId: providerSid } })).status, "UNDELIVERED")
+  await L.requests.sendAllDue(later(48))
+  assert.equal(sends.length, 1, "not resent on its own")
+
+  // Proof of delivery outranks the earlier failure.
+  await recordDeliveryStatus({ messageSid: providerSid, status: "delivered", sendId }, later(1))
+  request = await load()
+  assert.equal(requestDisplayStatus(request), "AWAITING")
+})
+
+test("delivery: a callback finds a send whose SID was never stored, and ignores strangers", { skip }, async () => {
+  const { recordDeliveryStatus } = await import("../lib/feedback/delivery")
+  sendOutcome = "unknown"
+  await asked()
+  const send = await prisma.feedbackSend.findFirst()
+  assert.equal(send.providerSid, null)
+  assert.equal(await recordDeliveryStatus({ messageSid: "SM-late", status: "delivered", sendId: send.id }), "updated")
+  assert.equal((await prisma.feedbackSend.findFirst()).providerSid, "SM-late")
+  assert.equal(await recordDeliveryStatus({ messageSid: "SM-other", status: "failed", sendId: send.id }), "ignored")
+  assert.equal(await recordDeliveryStatus({ messageSid: "SM-unrelated", status: "delivered" }), "unknown")
+})
+
+test("portal chat and board: an internal complaint ticket is never the one reopened", { skip }, async () => {
+  const r = await stay()
+  const mine = (over: object) => ({ propertyId: "p1", guestId: r.guestId, reporterId: r.guestId, reporterType: "GUEST", priority: "MEDIUM", status: "RESOLVED", slaDeadline: later(1), ...over })
+  const towel = await prisma.ticket.create({ data: mine({ category: "HOUSEKEEPING", description: "towels" }) })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const complaint = await prisma.ticket.create({ data: mine({ category: "GUEST_COMPLAINT", description: "internal" }) })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const relabelled = await prisma.ticket.create({ data: mine({ category: "MAINTENANCE", subcategory: "FEEDBACK: ROOM", description: "internal" }) })
+  const { isInternalTicket } = await import("../lib/tickets/guest-visibility")
+  const closed = await prisma.ticket.findMany({ where: { guestId: r.guestId, status: { in: ["RESOLVED", "CLOSED"] } }, orderBy: { updatedAt: "desc" } })
+  assert.deepEqual(closed.map((t: any) => t.id), [relabelled.id, complaint.id, towel.id])
+  assert.equal(closed.find((t: any) => !isInternalTicket(t)).id, towel.id)
 })

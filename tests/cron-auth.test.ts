@@ -184,6 +184,7 @@ const INTENTIONALLY_PUBLIC: Record<string, string> = {
   "app/api/stay/[id]/membership/join/route.ts": "guest portal",
   "app/api/stay/[id]/tickets/route.ts": "guest portal",
   "app/api/whatsapp/webhook/route.ts": "Twilio inbound webhook: verifies X-Twilio-Signature; rejects in enforce mode (tests/whatsapp-webhook-route.test.ts)",
+  "app/api/whatsapp/status/route.ts": "Twilio delivery status callback: refuses anything without a valid X-Twilio-Signature (tests/week8-fixes.test.ts)",
   "app/api/whatsapp/meta-audit/route.ts": "Read-only Meta audit: 404 unless VERCEL_ENV=preview and ?key matches META_AUDIT_KEY (tests/meta-audit.test.ts)",
   "app/api/whatsapp/meta-webhook/route.ts": "Meta inbound webhook: verifies X-Hub-Signature-256 itself and fails closed without META_APP_SECRET (tests/meta-whatsapp-route.test.ts)",
   "app/api/instagram/webhook/route.ts": "Instagram DM webhook: verifies X-Hub-Signature-256 itself and fails closed without an app secret and verify token (tests/instagram-inbox.test.ts)",
