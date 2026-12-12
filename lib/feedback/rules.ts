@@ -34,7 +34,7 @@ export function checkoutTime(checkOut: Date): Date {
 
 /** E.164 form of a guest's number, or null when it cannot be a real WhatsApp number. */
 export function feedbackPhone(raw: string | null | undefined): string | null {
-  const phone = normalizePhoneNumber((raw || "").replace(/^whatsapp:/i, ""))
+  const phone = normalizePhoneNumber(raw)
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) return null
   if (phone.startsWith("+91") && !/^\+91[6-9]\d{9}$/.test(phone)) return null
   return phone
