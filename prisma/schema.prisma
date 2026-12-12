@@ -103,6 +103,8 @@ model Property {
   inboxConversations InboxConversation[]
   longStayBookings LongStayBooking[]
   pointTransactions PointTransaction[]
+  feedbackRequests FeedbackRequest[]
+  feedbacks        Feedback[]
 }
 
 model Unit {
@@ -156,6 +158,8 @@ model Guest {
   tickets      Ticket[]
   membership   Membership?
   inboxConversations InboxConversation[]
+  feedbackRequests FeedbackRequest[]
+  feedbacks        Feedback[]
 
   @@index([phone])
   @@index([email])
@@ -189,6 +193,8 @@ model Reservation {
   property Property @relation(fields: [propertyId], references: [id])
   inboxConversations InboxConversation[]
   pointTransactions  PointTransaction[]
+  feedbackRequest FeedbackRequest?
+  feedback        Feedback?
 
   @@index([propertyId])
   @@index([guestId])
@@ -250,6 +256,7 @@ model Ticket {
   inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id])
   assignedTo TeamMember? @relation("AssignedTickets", fields: [assignedToId], references: [id])
   auditLogs TicketAuditLog[]
+  feedback Feedback?
 
   @@index([propertyId])
   @@index([inventoryItemId])
@@ -1069,4 +1076,151 @@ model HostexCalendarDay {
   @@id([hostexPropertyId, date])
   @@index([unitId, date])
   @@index([date])
+}
+
+// ---------------------------------------------------------------------------
+// Week 8: post-checkout feedback and complaints (lib/feedback, prisma/sql/2026-12-13_guest_feedback.sql)
+// ---------------------------------------------------------------------------
+
+enum FeedbackRequestStatus {
+  SCHEDULED // a send is due at nextSendAt
+  AWAITING // sent, waiting for the guest
+  SUBMITTED
+  OPTED_OUT
+  SUPPRESSED // the phone had already opted out when this stay ended
+  EXHAUSTED // both reminders used
+  CANCELLED
+  FAILED
+}
+
+enum FeedbackSendStatus {
+  CLAIMED // reserved before calling Twilio; stays like this only if the process died mid-send
+  SENT // accepted by Twilio
+  FAILED
+}
+
+enum FeedbackSource {
+  WHATSAPP
+  PORTAL
+}
+
+enum FeedbackSentiment {
+  POSITIVE
+  NEUTRAL
+  NEGATIVE
+}
+
+enum FeedbackClassification {
+  PENDING
+  DONE
+  FAILED // gave up after retries; needs a person
+}
+
+// Global "never remind me". Keyed by phone on purpose (no link to Guest: phones are not unique there and guest
+// rows can be re-created by booking syncs). Never deleted by cleanup jobs.
+model GuestMessagingPreference {
+  phone            String    @id // E.164
+  feedbackOptOut   Boolean   @default(false)
+  optedOutAt       DateTime?
+  optOutSource     String? // BUTTON | TEXT
+  optOutMessageSid String?
+  optedInAt        DateTime? // lifted by an admin only
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model FeedbackRequest {
+  id               String                @id @default(cuid())
+  reservationId    String                @unique
+  guestId          String
+  propertyId       String
+  phone            String
+  status           FeedbackRequestStatus @default(SCHEDULED)
+  statusReason     String?
+  remindersSent    Int                   @default(0) // 0..2 (CHECK constraint)
+  nextSendAt       DateTime?
+  lastSentAt       DateTime?
+  shareRequestedAt DateTime? // guest tapped "Share Feedback"
+  submittedAt      DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  reservation Reservation    @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  guest       Guest          @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  property    Property       @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  sends       FeedbackSend[]
+  feedbacks   Feedback[]
+
+  @@index([status, nextSendAt])
+  @@index([phone, status])
+}
+
+model FeedbackSend {
+  id          String             @id @default(cuid())
+  requestId   String
+  sequence    Int // 0 = first request, 1 and 2 = reminders
+  status      FeedbackSendStatus @default(CLAIMED)
+  attempts    Int                @default(1)
+  providerSid String?            @unique
+  error       String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  request FeedbackRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, sequence])
+}
+
+model Feedback {
+  id            String         @id @default(cuid())
+  source        FeedbackSource
+  externalId    String // Twilio MessageSid, or "portal:<reservationId>"
+  requestId     String?
+  reservationId String?        @unique // one feedback per booking
+  guestId       String?
+  propertyId    String
+  text          String         @db.Text
+  rating        Int?
+
+  sentiment      FeedbackSentiment?
+  issueTypes     String[]               @default([])
+  isComplaint    Boolean?
+  summary        String? // safe summary for tickets and email: no names or contact details
+  suggestedReply String?                @db.Text // shown to staff, never sent automatically
+  classifyStatus FeedbackClassification @default(PENDING)
+  classifyTries  Int                    @default(0)
+  classifyError  String?
+  nextClassifyAt DateTime?
+  lockedUntil    DateTime?
+
+  ticketId          String?   @unique // one complaint ticket per feedback
+  bellNotifiedAt    DateTime?
+  teamEmailedAt     DateTime?
+  teamEmailAttempts Int       @default(0)
+  nextEmailAt       DateTime?
+  emailError        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  request     FeedbackRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  reservation Reservation?     @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  guest       Guest?           @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  property    Property         @relation(fields: [propertyId], references: [id])
+  ticket      Ticket?          @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@unique([source, externalId])
+  @@index([propertyId, createdAt])
+  @@index([classifyStatus, nextClassifyAt])
+}
+
+// One row per inbound Twilio message, so a retried webhook is processed once. Pruned after 30 days.
+model TwilioInboundEvent {
+  messageSid  String    @id
+  signature   String // VALID | INVALID | MISSING | UNCONFIGURED
+  status      String    @default("RECEIVED") // RECEIVED | DONE | FAILED
+  receivedAt  DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([receivedAt])
 }
