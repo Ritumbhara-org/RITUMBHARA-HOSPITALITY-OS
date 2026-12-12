@@ -9,6 +9,7 @@ import { EARLY_CHECKIN_LATEST } from "@/lib/inbox/policies";
 import { belongsToStay } from "@/lib/tickets/ownership";
 import { resolveGuestIdentity, isEntryOpen } from "@/lib/guests/identity";
 import { accessReply, parseAccessItems } from "@/lib/guests/access";
+import { basicStayInfo, notYetReply } from "@/lib/guests/basic-info";
 import { raiseIdentityCheck } from "@/lib/guests/staff-check";
 
 const REOPEN_REFUSED =
@@ -25,6 +26,8 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
   const identity = await resolveGuestIdentity(cleanedPhone);
   const isGuest = identity.kind !== "UNKNOWN";
   const verified = identity.kind === "VERIFIED" ? identity : null;
+  // A future booking that the number points to without doubt.
+  const upcoming = identity.kind === "UNVERIFIED" && identity.reason === "NO_ACTIVE_STAY" ? identity.filing : null;
 
   // Only active team members count as staff.
   const teamMembers = await prisma.teamMember.findMany({ where: { isActive: true }, include: { property: true } });
@@ -41,22 +44,11 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
 
   if (verified) {
     const { stay } = verified;
-    const unit = stay.unit;
-    const property = unit.property;
-    const mapsUrl = unit.googleMapsUrl || property.googleMapsUrl || "";
-
-    const contextParts: string[] = [
-      `GUEST & BOOKING DETAILS:`,
-      `- Guest Name: ${verified.guestName}`,
-      `- Reservation Status: ${stay.status}`,
-      `- Dates: Check-in ${stay.checkIn.toLocaleDateString()}, Check-out ${stay.checkOut.toLocaleDateString()}`,
-      `- Property: ${property.name} (${property.city})`,
-      `- Assigned Unit: ${unit.name} (Floor: ${unit.floor || 'N/A'}, Type: ${unit.type})`
-    ];
-    if (mapsUrl) contextParts.push(`- Google Maps Link: ${mapsUrl}`);
-    contextParts.push(`\nEMERGENCY & ON-DUTY CONTACTS:`);
-    contextParts.push(unit.emergencyContacts || "Support / Front Desk: 9503002629");
-    contextStr = contextParts.join("\n");
+    contextStr = [
+      basicStayInfo(stay, verified.guestName),
+      `\nEMERGENCY & ON-DUTY CONTACTS:`,
+      stay.unit.emergencyContacts || "Support / Front Desk: 9503002629"
+    ].join("\n");
 
     // Recent tickets for this booking only. Complaint tickets are left out: their text is internal.
     const recentTickets = (await prisma.ticket.findMany({
@@ -71,6 +63,9 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
     if (recentTickets.length > 0) {
       contextStr += `\nRecent Tickets for this booking:\n` + recentTickets.map(t => `- ID: ${t.id} | Status: ${t.status} | Issue: ${t.description}`).join('\n');
     }
+  } else if (upcoming) {
+    // One booking, not yet in its access window: basic facts only, no contacts, tickets or guides.
+    contextStr = `${basicStayInfo(upcoming, upcoming.guest.name)}\nSupport: 9503002629\nWi-Fi and access details are not available yet.`;
   } else if (isGuest) {
     contextStr = `User Type: Guest, not matched to one current booking. You have no booking, property or room details. Do not state or guess any. If they ask about their booking or the property, use intent "ESCALATE_ISSUE" with escalationCategory "GUEST_REQUEST".`;
   } else if (teamMember) {
@@ -154,6 +149,8 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
         parsed.replyText = accessReply(verified.stay.unit, items, isEntryOpen(verified.stay, new Date()));
       } else if (verified) {
         parsed.replyText = "Which do you need: Wi-Fi, entry details or check-out instructions?";
+      } else if (upcoming) {
+        parsed.replyText = notYetReply(upcoming, items);
       } else {
         const told = await raiseIdentityCheck(cleanedPhone, identity.kind === "UNVERIFIED" ? identity.candidates : [], "Asked for room or Wi-Fi access details.", true);
         parsed.replyText = `For your security I can't share room or Wi-Fi details here, because I couldn't match this number to one current booking.${told ? " Our team has been asked to check." : ""} If it's urgent, please call 9503002629.`;

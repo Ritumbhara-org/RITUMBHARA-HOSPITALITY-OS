@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/auth/guard";
 import { prisma } from "@/lib/prisma";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { resolveGuestIdentity } from "@/lib/guests/identity";
+import { arrivalWifi } from "@/lib/guests/arrival-wifi";
 
 export async function getWhatsAppConversations() {
   await requireAdmin()
@@ -212,12 +213,13 @@ export async function sendTemplateMessage(phone: string, templateName: string, v
       };
       contentText = `Hi ${variables['1']},\n\nThanks for booking ${variables['2']}! We are thrilled to host you and aim to deliver a seamless 5-star experience.\n\nQuick Details:\nCheck-in: After 1PM ${variables['3']}\nCheck-out: Before 10AM ${variables['4']}\nDirections to the Studio : ${variables['5']}\nAddress: ${variables['6']}\n\nAction Required: To ensure an uninterrupted check-in, please fill out our Guest Form here:\nhttps://forms.gle/NnCHqpCz1aj6c9T26\n\nManage Your Stay:\nAccess your directions, Wi-Fi password, AI support, and housekeeping requests at your personalized Guest Portal:\n${variables['7']}\n\nIf you have any questions or need recommendations, just send us a message. We're here to help!\n\nBest, Ritumbhara Hospitality`;
     } else if (templateName === 'pre_arrival_instructions' && reservation) {
+      const wifi = await arrivalWifi(reservation.id, cleanedPhone);
       variables = {
         '1': guest.name,
         '2': reservation.unit.name,
         '3': reservation.checkIn.toLocaleDateString(),
-        '4': reservation.unit?.wifiNetwork || reservation.property?.wifiNetwork || 'N/A',
-        '5': reservation.unit?.wifiPassword || reservation.property?.wifiPassword || 'N/A',
+        '4': wifi.network,
+        '5': wifi.password,
         '6': reservation.property?.address || 'Ritumbhara Property',
         '7': reservation.unit?.googleMapsUrl || reservation.property?.googleMapsUrl || 'https://maps.app.goo.gl',
         '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${reservation.id}`

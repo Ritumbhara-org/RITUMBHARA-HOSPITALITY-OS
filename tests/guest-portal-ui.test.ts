@@ -10,7 +10,7 @@ mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh: ()
 const stay: PortalStay = {
   id: "r1", checkIn: new Date("2030-01-10T08:30:00Z"), checkOut: new Date("2030-01-12T05:30:00Z"), guestFirstName: "Asha",
   unitName: "Room 101", propertyName: "Villa 65", mapsUrl: "https://maps.example.com/x", wifi: { network: "net", password: "secret-pass" },
-  membership: { tier: "STAR", points: 120, referralCode: "REF123", transactions: [{ id: "t1", amount: 120, description: "Stay points", createdAt: new Date("2030-01-01T00:00:00Z") }] },
+  membership: { signedIn: true, tier: "STAR", points: 120, referralCode: "REF123", transactions: [{ id: "t1", amount: 120, description: "Stay points", createdAt: new Date("2030-01-01T00:00:00Z") }] },
 }
 
 test("the portal page shows the stay, directions, WhatsApp link and membership", async () => {
@@ -24,4 +24,8 @@ test("the portal page shows the stay, directions, WhatsApp link and membership",
 
   const out = renderToStaticMarkup(createElement(GuestPortalClient, { stay: { ...stay, wifi: null, membership: null }, whatsappNumber: "10000000000" }))
   assert.ok(out.includes("Join for Free"))
+
+  const locked = renderToStaticMarkup(createElement(GuestPortalClient, { stay: { ...stay, membership: { signedIn: false } }, whatsappNumber: "10000000000" }))
+  assert.ok(locked.includes('href="/member"'))
+  assert.ok(!locked.includes("REF123") && !locked.includes("120") && !locked.includes("Join for Free"))
 })

@@ -332,7 +332,16 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
         {/* Membership Section */}
         <motion.div variants={itemVariants}>
           <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-3">Ritumbhara Rewards</h3>
-          {membership ? (
+          {membership && !membership.signedIn ? (
+            <motion.div className="bg-gradient-to-br from-[#5c0a20] to-[#3a0312] rounded-3xl p-6 text-white shadow-lg">
+              <div className="flex items-center gap-2 mb-2">
+                <Crown className="w-5 h-5 text-yellow-400" />
+                <span className="font-bold tracking-widest uppercase text-yellow-400 text-sm">Member</span>
+              </div>
+              <p className="text-sm text-gray-300">Sign in with your mobile number to see your points and referral code. We&apos;ll send a code on WhatsApp.</p>
+              <a href="/member" className="mt-4 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 py-2 font-semibold text-white transition-colors">Sign in</a>
+            </motion.div>
+          ) : membership ? (
             <motion.div 
               className="bg-gradient-to-br from-[#5c0a20] to-[#3a0312] rounded-3xl p-6 text-white shadow-lg relative overflow-hidden flex flex-col gap-6"
             >

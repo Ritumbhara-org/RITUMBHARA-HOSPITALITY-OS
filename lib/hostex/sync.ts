@@ -23,6 +23,7 @@ import {
   updateAvailability,
   type HostexReservation,
 } from "./client"
+import { sameName } from "./guest-audit"
 import { hostexAmounts, hostexNotes, hostexSourceName, istDateTime, istDay, mapHostexChannel, mapHostexStatus } from "./map"
 
 export const HOSTEX_THREAD_PREFIX = "hostex:"
@@ -32,8 +33,6 @@ const CHECKOUT_TIME = () => process.env.HOSTEX_CHECKOUT_TIME || "11:00"
 export type UpsertOutcome = "created" | "updated" | "linked" | "unchanged" | "skipped_unmapped" | "skipped_pending"
 
 // ---------------------------------------------------------------- reservations
-
-const sameName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ")
 
 async function upsertGuest(r: HostexReservation) {
   const name = (r.guest_name || "").trim() || "Hostex Guest"

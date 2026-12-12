@@ -3,6 +3,7 @@ import { sendWhatsAppMessage } from "./client";
 import { prisma } from "@/lib/prisma";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { feedbackConfig } from "@/lib/feedback/config";
+import { arrivalWifi } from "@/lib/guests/arrival-wifi";
 
 export function initWhatsAppListeners() {
   // 1. Booking Confirmation / Pre-arrival
@@ -93,8 +94,7 @@ export function initWhatsAppListeners() {
       });
       if (!guest?.phone) return;
 
-      const wifiNetwork = unit?.unit?.wifiNetwork || unit?.property?.wifiNetwork || 'N/A';
-      const wifiPassword = unit?.unit?.wifiPassword || unit?.property?.wifiPassword || 'N/A';
+      const { network: wifiNetwork, password: wifiPassword } = await arrivalWifi(payload.reservationId, guest.phone);
 
       const messageContent = `Hi ${guest.name},\n\nYour stay at ${unit?.unit?.name || 'our property'} is coming up!\nCheck-in: anytime after 1PM on ${payload.checkIn.toLocaleDateString()}.\n\nWifi:\nNetwork: ${wifiNetwork}\nPassword: ${wifiPassword}\n\nAction Required: Please share photos of IDs for all guests in this chat. This is required by local regulations to complete your registration.\n\nGood to know:\nHousekeeping: Complimentary, available in designated time slot on request.\n\nFriendly House Rules:\nQuiet Hours: 10PM - 8AM\nSmoking: Strictly NO smoking indoors\nEnergy: Please turn off AC/lights when leaving\nVisitors: Only registered guests allowed overnight\nDelivery: For safety, delivery persons are not allowed inside. Please self-pick up orders from the Gate.\n\nSupport: If you need anything, message us or use the call button!\n\nBest, Ritumbhara Hospitality`;
 
@@ -140,8 +140,7 @@ export function initWhatsAppListeners() {
       });
       if (!guest?.phone) return;
 
-      const wifiNetwork = unit?.unit?.wifiNetwork || unit?.property?.wifiNetwork || 'N/A';
-      const wifiPassword = unit?.unit?.wifiPassword || unit?.property?.wifiPassword || 'N/A';
+      const { network: wifiNetwork, password: wifiPassword } = await arrivalWifi(payload.reservationId, guest.phone);
 
       const messageContent = `Hi ${guest.name},\n\nYour stay at ${unit?.unit?.name || 'our property'} is coming up!\nCheck-in: anytime after 1PM on ${payload.checkIn.toLocaleDateString()}.\n\nWifi:\nNetwork: ${wifiNetwork}\nPassword: ${wifiPassword}\n\nAction Required: Please share photos of IDs for all guests in this chat. This is required by local regulations to complete your registration.\n\nGood to know:\nHousekeeping: Complimentary, available in designated time slot on request.\n\nFriendly House Rules:\nQuiet Hours: 10PM - 8AM\nSmoking: Strictly NO smoking indoors\nEnergy: Please turn off AC/lights when leaving\nVisitors: Only registered guests allowed overnight\nDelivery: For safety, delivery persons are not allowed inside. Please self-pick up orders from the Gate.\n\nSupport: If you need anything, message us or use the call button!\n\nBest, Ritumbhara Hospitality`;
 
