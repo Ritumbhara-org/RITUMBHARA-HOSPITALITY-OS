@@ -210,3 +210,21 @@ test("invalid payload: no admin notification", async () => {
   await POST(twilioRequest("From=whatsapp%3A%2B919000000001&NumMedia=1"));
   assert.equal(state.notified.length, 0);
 });
+
+// ---------- Week 8: signature enforcement ----------
+
+test("enforce mode: an unsigned or forged request is refused before anything is logged or routed", async () => {
+  reset();
+  process.env.TWILIO_SIGNATURE_MODE = "enforce";
+  try {
+    const { POST } = await loadRoute();
+    for (const signature of [null, "forged"]) {
+      const res = await POST(twilioRequest(BODY, signature));
+      assert.equal(res.status, 403);
+    }
+    assert.equal(state.inbound, 0);
+    assert.equal(state.guestCalls.length + state.routerCalls.length + state.aiCalls.length + state.notified.length, 0);
+  } finally {
+    delete process.env.TWILIO_SIGNATURE_MODE;
+  }
+});
