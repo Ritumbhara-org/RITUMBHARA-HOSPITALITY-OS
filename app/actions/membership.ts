@@ -30,7 +30,8 @@ export async function joinMembership(reservationId: string, referralCode?: strin
       return { success: false, error: "Already a member." };
     }
     revalidatePath(`/stay/${reservationId}`);
-    return { success: true, membershipNumber: membership.membershipNumber, warning };
+    // No membership number: with a shared mobile the membership found may be somebody else's.
+    return { success: true, warning };
   } catch (error) {
     console.error("[Join Membership Error]", error);
     return { success: false, error: "Failed to join membership." };

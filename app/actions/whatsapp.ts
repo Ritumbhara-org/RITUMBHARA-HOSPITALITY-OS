@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/auth/guard";
 
 import { prisma } from "@/lib/prisma";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { resolveGuestIdentity } from "@/lib/guests/identity";
 
 export async function getWhatsAppConversations() {
   await requireAdmin()
@@ -187,15 +188,17 @@ export async function sendTemplateMessage(phone: string, templateName: string, v
   const { normalizePhoneNumber } = await import("@/lib/utils/phone");
   
   const cleanedPhone = normalizePhoneNumber(phone);
-  const guests = await prisma.guest.findMany();
-  const guest = guests.find(g => g.phone && normalizePhoneNumber(g.phone) === cleanedPhone);
+  // These templates carry booking or Wi-Fi details, so the number must point to one guest name and one room.
+  const identity = await resolveGuestIdentity(cleanedPhone);
 
-  if (guest) {
-    const reservation = await prisma.reservation.findFirst({
-      where: { guestId: guest.id },
-      orderBy: { checkIn: 'desc' },
-      include: { unit: { include: { property: true } }, property: true }
-    });
+  if (identity.kind !== "UNKNOWN") {
+    const booking = identity.filing;
+    const needsBooking = ['booking_confirmation', 'booking_confirmation_v2', 'pre_arrival_instructions'].includes(templateName);
+    if (needsBooking && !booking) {
+      return { success: false, error: "Not sent: this number has no single upcoming booking. Check the guest and reservation first." };
+    }
+    const guest = { name: booking?.guest.name ?? (identity.kind === "UNVERIFIED" ? identity.guestName : null) ?? "Guest" };
+    const reservation = booking && { ...booking, property: booking.unit.property };
 
     if ((templateName === 'booking_confirmation' || templateName === 'booking_confirmation_v2') && reservation) {
       variables = {
@@ -213,8 +216,8 @@ export async function sendTemplateMessage(phone: string, templateName: string, v
         '1': guest.name,
         '2': reservation.unit.name,
         '3': reservation.checkIn.toLocaleDateString(),
-        '4': reservation.unit?.wifiNetwork || reservation.property?.wifiNetwork || 'Ritumbhara_Guest',
-        '5': reservation.unit?.wifiPassword || reservation.property?.wifiPassword || 'Ritumbhara@123',
+        '4': reservation.unit?.wifiNetwork || reservation.property?.wifiNetwork || 'N/A',
+        '5': reservation.unit?.wifiPassword || reservation.property?.wifiPassword || 'N/A',
         '6': reservation.property?.address || 'Ritumbhara Property',
         '7': reservation.unit?.googleMapsUrl || reservation.property?.googleMapsUrl || 'https://maps.app.goo.gl',
         '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${reservation.id}`

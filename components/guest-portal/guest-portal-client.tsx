@@ -23,8 +23,9 @@ import {
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FeedbackCard } from "./feedback-card";
+import type { PortalStay } from "@/lib/guests/portal";
 
-export function GuestPortalClient({ reservation, whatsappNumber, feedback = "closed" }: { reservation: any, whatsappNumber: string, feedback?: "open" | "submitted" | "closed" }) {
+export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }: { stay: PortalStay, whatsappNumber: string, feedback?: "open" | "submitted" | "closed" }) {
   const router = useRouter();
   const [isHousekeepingOpen, setIsHousekeepingOpen] = useState(false);
   const [isIssueOpen, setIsIssueOpen] = useState(false);
@@ -34,17 +35,17 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
   
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([
-    { role: "assistant", content: `Hi ${reservation.guest.name.split(' ')[0]}! I'm your AI assistant. How can I help you today?` }
+    { role: "assistant", content: `Hi ${stay.guestFirstName}! I'm your AI assistant. How can I help you today?` }
   ]);
   const [chatInput, setChatInput] = useState("");
   const [isChatLoading, setIsChatLoading] = useState(false);
 
-  const membership = reservation.guest.membership;
+  const membership = stay.membership;
 
   const handleJoinMembership = async () => {
     setIsJoining(true);
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/membership/join`, {
+      const res = await fetch(`/api/stay/${stay.id}/membership/join`, {
         method: "POST"
       });
       if (res.ok) {
@@ -70,7 +71,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
     setIsChatLoading(true);
     
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/chat`, {
+      const res = await fetch(`/api/stay/${stay.id}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: newMessages })
@@ -94,7 +95,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
   const handleHousekeeping = async () => {
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/tickets`, {
+      const res = await fetch(`/api/stay/${stay.id}/tickets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -121,7 +122,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
     if (!issueDesc.trim()) return;
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/tickets`, {
+      const res = await fetch(`/api/stay/${stay.id}/tickets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -196,7 +197,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
             transition={{ delay: 0.4 }}
             className="text-3xl font-bold mb-6"
           >
-            Welcome, {reservation.guest.name.split(' ')[0]}!
+            Welcome, {stay.guestFirstName}!
           </motion.h1>
           
           <motion.div 
@@ -207,20 +208,20 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
           >
             <h2 className="font-semibold text-lg flex items-center gap-2">
               <MapPin className="w-5 h-5 text-rose-400" />
-              {reservation.unit.name}
+              {stay.unitName}
             </h2>
-            <p className="text-gray-300 text-sm mt-1 mb-4">{reservation.unit.property?.name}</p>
+            <p className="text-gray-300 text-sm mt-1 mb-4">{stay.propertyName}</p>
             
             <div className="flex items-center justify-between border-t border-white/10 pt-4 mt-2">
               <div>
                 <p className="text-xs text-gray-400 uppercase tracking-wider">Check-in</p>
-                <p className="font-medium mt-0.5">{format(new Date(reservation.checkIn), "MMM d, yyyy")}</p>
+                <p className="font-medium mt-0.5">{format(new Date(stay.checkIn), "MMM d, yyyy")}</p>
                 <p className="text-sm text-gray-300">After 1:00 PM</p>
               </div>
               <div className="h-10 w-px bg-white/20 mx-4"></div>
               <div className="text-right">
                 <p className="text-xs text-gray-400 uppercase tracking-wider">Check-out</p>
-                <p className="font-medium mt-0.5">{format(new Date(reservation.checkOut), "MMM d, yyyy")}</p>
+                <p className="font-medium mt-0.5">{format(new Date(stay.checkOut), "MMM d, yyyy")}</p>
                 <p className="text-sm text-gray-300">Before 10:00 AM</p>
               </div>
             </div>
@@ -234,7 +235,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
         animate="show"
         className="px-6 mt-8 max-w-md mx-auto space-y-6"
       >
-        {feedback !== "closed" && <FeedbackCard reservationId={reservation.id} initialState={feedback} />}
+        {feedback !== "closed" && <FeedbackCard reservationId={stay.id} initialState={feedback} />}
 
         
         {/* At a glance section */}
@@ -242,7 +243,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
           <motion.a 
             whileHover={{ scale: 1.05, y: -5 }}
             whileTap={{ scale: 0.95 }}
-            href={reservation.unit.property?.googleMapsUrl || "#"} 
+            href={stay.mapsUrl || "#"} 
             target="_blank" 
             rel="noreferrer"
             className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-2 hover:shadow-lg transition-all"
@@ -256,9 +257,9 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
             whileHover={{ scale: 1.05, y: -5 }}
             whileTap={{ scale: 0.95 }}
             onClick={() => {
-              const wifiNetwork = reservation.unit.wifiNetwork || reservation.unit.property?.wifiNetwork || 'N/A';
-              const wifiPassword = reservation.unit.wifiPassword || reservation.unit.property?.wifiPassword || 'N/A';
-              alert(`Network: ${wifiNetwork}\nPassword: ${wifiPassword}`);
+              alert(stay.wifi
+                ? `Network: ${stay.wifi.network}\nPassword: ${stay.wifi.password}`
+                : "Wi-Fi details are shown here from the day before check-in until check-out.");
             }}
             className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-2 hover:shadow-lg transition-all"
           >
@@ -308,7 +309,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
             </button>
 
             <a 
-              href={`https://wa.me/${whatsappNumber}?text=Hi, I am staying at ${reservation.unit.name} (Booking ${reservation.id}). I have a question.`}
+              href={`https://wa.me/${whatsappNumber}?text=Hi, I am staying at ${stay.unitName} (Booking ${stay.id}). I have a question.`}
               target="_blank"
               rel="noreferrer"
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors text-left group"
@@ -379,7 +380,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
                 <div>
                   <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Recent Transactions</h4>
                   <div className="space-y-3 max-h-48 overflow-y-auto pr-2" style={{ scrollbarWidth: 'thin' }}>
-                    {membership.transactions?.map((tx: any) => (
+                    {membership.transactions.map((tx) => (
                       <div key={tx.id} className="flex items-center justify-between">
                         <div className="flex-1">
                           <p className="text-sm font-medium">{tx.description}</p>
@@ -420,7 +421,7 @@ export function GuestPortalClient({ reservation, whatsappNumber, feedback = "clo
                     const form = new FormData(e.currentTarget);
                     const refCode = form.get("referralCode") as string;
                     const { joinMembership } = await import("@/app/actions/membership");
-                    const res = await joinMembership(reservation.id, refCode);
+                    const res = await joinMembership(stay.id, refCode);
                     setIsJoining(false);
                     if (res.success) {
                       toast.success("Welcome to Ritumbhara Rewards!");

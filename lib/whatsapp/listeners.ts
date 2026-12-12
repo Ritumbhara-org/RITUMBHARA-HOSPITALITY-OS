@@ -214,7 +214,8 @@ export function initWhatsAppListeners() {
         include: { unit: { include: { property: true } } }
       });
       
-      if (!teamMember?.whatsappNumber || !ticket) return;
+      // Someone who has left must not keep receiving guest requests.
+      if (!teamMember?.isActive || !teamMember.whatsappNumber || !ticket) return;
 
       // MUST EXACTLY MATCH TEMPLATE 4
       const locationName = ticket.unit ? `${ticket.unit.name} - ${ticket.unit.property?.name || ''}`.trim().replace(/ -$/, '') : 'Property';
@@ -247,7 +248,7 @@ export function initWhatsAppListeners() {
           include: { unit: { include: { property: true } }, assignedTo: true }
         });
         
-        if (!ticket || !ticket.assignedTo?.whatsappNumber) return;
+        if (!ticket || !ticket.assignedTo?.isActive || !ticket.assignedTo.whatsappNumber) return;
 
         // MUST EXACTLY MATCH TEMPLATE 4 (since we reuse ticket assignment/update template)
         // Or if we don't have a template, send a text message or reuse ticket_assigned
@@ -330,7 +331,7 @@ export function initWhatsAppListeners() {
           ticket.id,
           templateVariables
         );
-        console.log(`[WhatsApp Listener] Sent ticket resolution notification to guest ${ticket.guest.name} for ticket ${ticket.id}`);
+        console.log(`[WhatsApp Listener] Sent ticket resolution notification for ticket ${ticket.id}`);
       }
     } catch (error) {
       console.error("[WhatsApp Listener Error - TICKET_RESOLVED]", error);

@@ -21,7 +21,10 @@ export async function POST(request: Request) {
   const existing = await prisma.membership.findUnique({ where: { phone } })
   let membership = existing
   if (!membership) {
-    const guest = await prisma.guest.findFirst({ where: { phone }, orderBy: { createdAt: "asc" } })
+    // Link a guest record only when every record with this number is the same name. Never just the first one.
+    const records = await prisma.guest.findMany({ where: { phone }, orderBy: { createdAt: "asc" } })
+    const oneName = new Set(records.map((g) => g.name.trim().toLowerCase().replace(/\s+/g, " "))).size === 1
+    const guest = oneName ? records[0] : undefined
     const name = typeof body.name === "string" ? body.name : guest?.name
     membership = await ensureMembership({ phone, name, guestId: guest?.id })
   }

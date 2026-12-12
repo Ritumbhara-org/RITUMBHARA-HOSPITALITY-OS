@@ -105,7 +105,7 @@ export async function assignTicketRoundRobin(ticketId: string, excludeMemberId?:
     // Notify original assignee if it's an escalation
     if (excludeMemberId) {
       const oldAssignee = await prisma.teamMember.findUnique({ where: { id: excludeMemberId } });
-      if (oldAssignee) {
+      if (oldAssignee?.isActive) {
          await sendWhatsAppMessage(
             oldAssignee.whatsappNumber,
             'text',

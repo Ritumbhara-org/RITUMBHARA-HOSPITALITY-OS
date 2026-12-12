@@ -62,7 +62,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       description: ticket.description
     });
 
-    return NextResponse.json({ success: true, ticket });
+    // Only the new ID goes back: the row holds internal fields.
+    return NextResponse.json({ success: true, ticketId: ticket.id });
   } catch (error: any) {
     console.error("[Guest Ticket Error]", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });

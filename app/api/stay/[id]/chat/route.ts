@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { ai } from "@/lib/ai/groq";
 import { eventBus } from "@/lib/events/bus";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
+import { isActiveStay } from "@/lib/guests/identity";
+import { wifiReply } from "@/lib/guests/access";
 import { FINISHED_STATUSES, belongsToStay, isAlreadyReopened, isCurrentStay } from "@/lib/tickets/ownership";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -32,9 +34,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 You are speaking with ${reservation.guest.name}, who is staying at ${reservation.unit.name} in ${property.name}.
 Check-in: ${new Date(reservation.checkIn).toLocaleString()}
 Check-out: ${new Date(reservation.checkOut).toLocaleString()}
-Wi-Fi: ${property.wifiNetwork || 'N/A'}, Password: ${property.wifiPassword || 'N/A'}
 Address: ${property.address || 'N/A'}
 House Rules: Quiet hours 10PM-8AM, No smoking, No outside visitors overnight.
+You do not have the Wi-Fi password or any access code. Never guess one. If the guest asks for Wi-Fi details, use the share_wifi tool.
 
 Your job is to answer questions politely and concisely. 
 If the guest requests housekeeping (cleaning, new towels, restocking), or reports a maintenance issue (AC broken, plumbing, wifi down), you MUST use the provided tool to create a ticket.
@@ -42,10 +44,21 @@ Do NOT just say you will do it—you must actually call the tool.`;
 
     const groqMessages: any[] = [
       { role: "system", content: systemPrompt },
-      ...messages.map((m: any) => ({ role: m.role, content: m.content }))
+      // Only the two sides of the conversation: a caller must not be able to add instructions of its own.
+      ...messages
+        .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string")
+        .map((m: any) => ({ role: m.role, content: m.content }))
     ];
 
     const tools = [
+      {
+        type: "function",
+        function: {
+          name: "share_wifi",
+          description: "Shows the guest the Wi-Fi network and password. Only when they ask for them.",
+          parameters: { type: "object", properties: {} }
+        }
+      },
       {
         type: "function",
         function: {
@@ -104,6 +117,15 @@ Do NOT just say you will do it—you must actually call the tool.`;
     // Handle tool calls
     if (responseMessage?.tool_calls) {
       for (const toolCall of responseMessage.tool_calls) {
+        if (toolCall.function.name === "share_wifi") {
+          // Answered here, so the password never goes to the model.
+          return NextResponse.json({
+            reply: isActiveStay(reservation, new Date())
+              ? wifiReply(reservation.unit)
+              : "Wi-Fi details are available from the day before check-in until check-out.",
+            ticketCreated: false
+          });
+        }
         if (toolCall.function.name === "create_ticket") {
           const args = JSON.parse(toolCall.function.arguments);
           

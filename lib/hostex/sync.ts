@@ -33,17 +33,19 @@ export type UpsertOutcome = "created" | "updated" | "linked" | "unchanged" | "sk
 
 // ---------------------------------------------------------------- reservations
 
+const sameName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ")
+
 async function upsertGuest(r: HostexReservation) {
   const name = (r.guest_name || "").trim() || "Hostex Guest"
   const phone = r.guest_phone ? normalizePhoneNumber(r.guest_phone) : ""
   const email = (r.guest_email || "").trim() || null
   const or = [...(phone ? [{ phone }] : []), ...(email ? [{ email }] : [])]
-  const existing = or.length ? await prisma.guest.findFirst({ where: { OR: or } }) : null
+  // A shared number or email is not proof of the same person, so a record is reused only when the name agrees too, and
+  // on the booking's number (or its email when it has no number). Otherwise the booking gets its own record.
+  const matches = or.length && name !== "Hostex Guest" ? await prisma.guest.findMany({ where: { OR: or }, orderBy: { createdAt: "asc" } }) : []
+  const existing = matches.find((g) => sameName(g.name) === sameName(name) && (phone ? g.phone === phone : g.email === email))
   if (existing) {
-    return prisma.guest.update({
-      where: { id: existing.id },
-      data: { name: existing.name === "Hostex Guest" || !existing.name ? name : existing.name, ...(email && !existing.email ? { email } : {}) },
-    })
+    return email && !existing.email ? prisma.guest.update({ where: { id: existing.id }, data: { email } }) : existing
   }
   return prisma.guest.create({ data: { name, phone, email } })
 }

@@ -43,7 +43,8 @@ export async function sendWhatsAppMessage(
 
   try {
     if (!accountSid || !authToken || !fromNumber) {
-      console.log(`[WhatsApp Sandbox Fallback] Missing Twilio credentials. Mock sending to ${toPhone}: ${content}`);
+      // Never the text: it can hold Wi-Fi passwords and names.
+      console.log(`[WhatsApp Sandbox Fallback] Missing Twilio credentials. Mock sending to ***${toPhone.slice(-4)}`);
       deliveryStatus = 'SANDBOX_DELIVERED';
     } else {
       const client = twilio(accountSid, authToken);
