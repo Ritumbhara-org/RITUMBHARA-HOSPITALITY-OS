@@ -170,3 +170,28 @@ export function syncFailed(error: string | null | undefined): NotificationDraft 
     groupKey: "sync-failed",
   }
 }
+
+/** A complaint raised from post-stay feedback. No guest name or phone in the alert. */
+export function complaintFeedback(t: { ticketId: string; priority: string; summary?: string | null; propertyName: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_COMPLAINT",
+    severity: t.priority === "CRITICAL" ? "CRITICAL" : "ACTION",
+    title: `Guest complaint · ${t.propertyName} · ${t.priority.toLowerCase()} priority`,
+    body: clip(t.summary, 200) || "Open the ticket for details.",
+    href: `/operations?ticket=${encodeURIComponent(t.ticketId)}`,
+    groupKey: `ticket:${t.ticketId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
+export function complaintEmailFailed(t: { ticketId: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_EMAIL_FAILED",
+    severity: "CRITICAL",
+    title: "Complaint email could not be sent",
+    body: "Check the email settings. The ticket is on the Operations board.",
+    href: `/operations?ticket=${encodeURIComponent(t.ticketId)}`,
+    groupKey: `feedback-email:${t.ticketId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}

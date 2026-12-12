@@ -12,6 +12,8 @@ export interface EmailReply {
   subject: string;
   text: string;
   inReplyTo?: string | null;
+  /** Resend ignores a repeat of the same key, so a retry after a timeout cannot send twice. */
+  idempotencyKey?: string;
 }
 
 export type EmailSendResult = { ok: true; id: string | null } | { ok: false; error: string };
@@ -65,7 +67,11 @@ export async function sendEmailReply(reply: EmailReply, fetchImpl: typeof fetch 
   try {
     const res = await fetchImpl("https://api.resend.com/emails", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        ...(reply.idempotencyKey ? { "Idempotency-Key": reply.idempotencyKey } : {}),
+      },
       body: JSON.stringify({ from, to: [reply.to], subject: reply.subject, text: reply.text, headers }),
     });
     const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string };

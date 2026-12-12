@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleWhatsAppAction } from "@/lib/whatsapp/action-handler";
 import { handleGuestAIChat } from "@/lib/whatsapp/ai-handler";
@@ -6,12 +6,45 @@ import { defaultLeadRouterDeps, routeToWebsiteLeadBot } from "@/lib/whatsapp/web
 import { defaultGuestMessagesRouterDeps, routeToGuestMessages } from "@/lib/whatsapp/guest-messages-router";
 import { notifyAdmin } from "@/lib/notifications/service";
 import { whatsappMessage } from "@/lib/notifications/builders";
+import { signatureMode, verifyTwilioSignature } from "@/lib/twilio/signature";
+import { claimInbound, finishInbound } from "@/lib/twilio/inbound-events";
+import { feedbackButton, handleFeedbackInbound, type FeedbackReply } from "@/lib/feedback/inbound";
+import { processFeedback } from "@/lib/feedback/process";
+
+export const maxDuration = 60;
+
+const EMPTY_TWIML = "<Response></Response>";
+
+function xml(body: string, status = 200) {
+  return new NextResponse(body, { status, headers: { "Content-Type": "text/xml" } });
+}
+
+function escapeXml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Work that should not delay Twilio's reply. Outside a request (tests) after() is not available.
+function runAfterResponse(task: () => Promise<void>) {
+  try {
+    after(task);
+  } catch {
+    void task();
+  }
+}
 
 export async function POST(req: Request) {
+  let claimedSid: string | null = null;
   try {
     // Twilio sends data as application/x-www-form-urlencoded
     const text = await req.text();
     const params = new URLSearchParams(text);
+
+    // Nothing is read, stored or acted on before the request is checked.
+    const signature = verifyTwilioSignature({ signature: req.headers.get("x-twilio-signature"), params });
+    if (signature !== "VALID") {
+      console.warn(`[Twilio Webhook] signature ${signature} (mode ${signatureMode()})`);
+      if (signatureMode() === "enforce") return new NextResponse("Forbidden", { status: 403 });
+    }
 
     // Extract crucial Twilio webhook fields
     const from = params.get("From"); // e.g., "whatsapp:+918260057716"
@@ -26,7 +59,14 @@ export async function POST(req: Request) {
     const originalText = body.trim();
     const commandText = originalText.toUpperCase();
 
-    console.log(`[Twilio Webhook] Received message from ${senderPhone}: ${originalText}`);
+    console.log(`[Twilio Webhook] Received message from ***${senderPhone.slice(-4)}`);
+
+    // One MessageSid is processed once. Only feedback buttons (safe to repeat) may re-run a failed delivery.
+    const messageSid = params.get("MessageSid");
+    const buttonPayload = params.get("ButtonPayload");
+    const claim = await claimInbound(messageSid, signature, { reclaimFailed: signature === "VALID" && !!feedbackButton(buttonPayload) });
+    if (claim === "DUPLICATE") return xml(EMPTY_TWIML);
+    if (claim === "NEW") claimedSid = messageSid;
 
     // Log the inbound message
     await prisma.whatsAppMessage.create({
@@ -42,6 +82,43 @@ export async function POST(req: Request) {
 
     const numMedia = parseInt(params.get("NumMedia") || "0", 10);
     const mediaUrl = numMedia > 0 ? params.get("MediaUrl0") : null;
+
+    // Feedback buttons and replies. Needs a verified signature and a claimed message, in every mode.
+    if (signature === "VALID" && claimedSid) {
+      let feedback: FeedbackReply | null = null;
+      try {
+        feedback = await handleFeedbackInbound({
+          from: senderPhone,
+          text: originalText,
+          buttonPayload,
+          repliedToSid: params.get("OriginalRepliedMessageSid"),
+          messageSid: claimedSid,
+        });
+      } catch (error) {
+        // A button must not be lost or handed to the chat AI; plain text carries on to the normal flow.
+        if (feedbackButton(buttonPayload)) throw error;
+        console.error("[Twilio Webhook] feedback check failed:", (error as Error)?.name);
+      }
+      if (feedback) {
+        if (feedback.feedbackId) {
+          const feedbackId = feedback.feedbackId;
+          runAfterResponse(() => processFeedback(feedbackId));
+        }
+        await prisma.whatsAppMessage.create({
+          data: {
+            direction: 'OUTBOUND',
+            from: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
+            to: from,
+            messageType: 'text',
+            content: feedback.reply,
+            status: 'DELIVERED',
+            relatedEntityType: 'FEEDBACK',
+          }
+        });
+        await finishInbound(claimedSid, true);
+        return xml(`<Response><Message>${escapeXml(feedback.reply)}</Message></Response>`);
+      }
+    }
 
     // Process the action (ACCEPT, START, COMPLETE)
     const responseMessage = await handleWhatsAppAction(senderPhone, commandText, mediaUrl);
@@ -59,6 +136,7 @@ export async function POST(req: Request) {
         defaultGuestMessagesRouterDeps()
       );
       if (guestReply !== null) {
+        await finishInbound(claimedSid, true);
         return new NextResponse(guestReply, {
           status: 200,
           headers: { "Content-Type": "text/xml" },
@@ -72,6 +150,7 @@ export async function POST(req: Request) {
         defaultLeadRouterDeps()
       );
       if (leadBotReply !== null) {
+        await finishInbound(claimedSid, true);
         return new NextResponse(leadBotReply, {
           status: 200,
           headers: { "Content-Type": "text/xml" },
@@ -79,6 +158,7 @@ export async function POST(req: Request) {
       }
 
       await handleGuestAIChat(senderPhone, originalText);
+      await finishInbound(claimedSid, true);
       return new NextResponse("<Response></Response>", {
         status: 200,
         headers: { "Content-Type": "text/xml" },
@@ -104,6 +184,7 @@ export async function POST(req: Request) {
       }
     });
 
+    await finishInbound(claimedSid, true);
     return new NextResponse(twimlResponse, {
       status: 200,
       headers: {
@@ -112,6 +193,7 @@ export async function POST(req: Request) {
     });
   } catch (error: any) {
     console.error("[Twilio Webhook Error]", error);
+    await finishInbound(claimedSid, false);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }

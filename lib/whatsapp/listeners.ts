@@ -1,6 +1,8 @@
 import { eventBus, BookingEventPayload, TicketEventPayload } from "@/lib/events/bus";
 import { sendWhatsAppMessage } from "./client";
 import { prisma } from "@/lib/prisma";
+import { isInternalTicket } from "@/lib/tickets/guest-visibility";
+import { feedbackConfig } from "@/lib/feedback/config";
 
 export function initWhatsAppListeners() {
   // 1. Booking Confirmation / Pre-arrival
@@ -42,6 +44,15 @@ export function initWhatsAppListeners() {
   // 3. Post-stay / Review
   eventBus.on<BookingEventPayload>('GUEST_CHECKED_OUT', async (payload) => {
     try {
+      // With post-checkout feedback on, the feedback request replaces this thank-you (lib/feedback).
+      if (feedbackConfig().enabled) return;
+
+      // A repeated "checked out" click must not thank the guest twice.
+      const alreadyThanked = await prisma.whatsAppMessage.findFirst({
+        where: { templateName: 'post_stay_thank_you', relatedEntityId: payload.reservationId, status: { not: 'FAILED' } }
+      });
+      if (alreadyThanked) return;
+
       const guest = await prisma.guest.findUnique({ where: { id: payload.guestId } });
       if (!guest?.phone) return;
 
@@ -269,6 +280,9 @@ export function initWhatsAppListeners() {
         where: { id: payload.ticketId },
         include: { guest: true }
       });
+
+      // Complaints hold internal notes: resolving one never messages the guest.
+      if (ticket && isInternalTicket(ticket)) return;
 
       // Only notify if the ticket was raised by a GUEST and we have their phone
       if (ticket?.reporterType === 'GUEST' && ticket.guest?.phone) {

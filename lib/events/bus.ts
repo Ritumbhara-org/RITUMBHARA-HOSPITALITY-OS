@@ -82,7 +82,8 @@ class EventBus {
         import('../whatsapp/listeners').then(m => m.initWhatsAppListeners()),
         import('../housekeeping/listeners').then(m => m.initHousekeepingListeners()),
         import('../notifications/listeners').then(m => m.initNotificationListeners()),
-        import('../loyalty/listeners').then(m => m.initLoyaltyListeners())
+        import('../loyalty/listeners').then(m => m.initLoyaltyListeners()),
+        import('../feedback/listeners').then(m => m.initFeedbackListeners())
       ]).then(() => {
         this.isInitialized = true;
       }).catch(console.error);

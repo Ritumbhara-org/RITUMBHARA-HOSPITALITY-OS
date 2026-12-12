@@ -27,6 +27,11 @@ export interface NotificationItem {
 const READ_RETENTION_DAYS = 30
 
 export async function notifyAdmin(draft: NotificationDraft): Promise<void> {
+  await recordNotification(draft)
+}
+
+/** Same as notifyAdmin, but resolves false when the alert could not be stored, for callers that retry. */
+export async function recordNotification(draft: NotificationDraft): Promise<boolean> {
   try {
     const title = clip(draft.title, 140)
     const body = draft.body ? clip(draft.body, 300) : null
@@ -54,7 +59,7 @@ export async function notifyAdmin(draft: NotificationDraft): Promise<void> {
           },
         })
         await alertPhones()
-        return
+        return true
       }
     }
 
@@ -70,8 +75,10 @@ export async function notifyAdmin(draft: NotificationDraft): Promise<void> {
       },
     })
     await alertPhones()
+    return true
   } catch (err) {
     console.error("[Notifications] could not record", draft.type, err)
+    return false
   }
 }
 
