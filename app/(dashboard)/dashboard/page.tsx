@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { DashboardClient } from "@/components/dashboard/dashboard-client"
 import { requireAdminPage } from "@/lib/auth/guard"
 import { getTranslator } from "@/lib/i18n/server"
+import Link from "next/link"
 
 // Only the fields the dashboard and its detail panels show. Unit door/Wi-Fi codes and guest ID numbers stay on the server.
 const guestFields = { select: { id: true, name: true, phone: true, email: true } } as const
@@ -26,7 +27,8 @@ export default async function DashboardPage() {
     yesterdayArrivalsCount,
     todayDepartures,
     units,
-    lowInventoryItems
+    lowInventoryItems,
+    openComplaints
   ] = await Promise.all([
     prisma.reservation.findMany({
       where: { status: 'CHECKED_IN' },
@@ -88,7 +90,11 @@ export default async function DashboardPage() {
         property: propertyFields
       },
       take: 5
-    })
+    }),
+    // Zero (and no banner) until the feedback tables exist and a complaint is open.
+    prisma.feedback
+      .count({ where: { isComplaint: true, ticket: { status: { notIn: ['RESOLVED', 'VERIFIED', 'CLOSED'] } } } })
+      .catch(() => 0)
   ])
 
   // Unit totals come from the one unit list above, which also feeds the unit detail panels.
@@ -123,5 +129,14 @@ export default async function DashboardPage() {
     lowInventory: lowInventoryItems
   }
 
-  return <DashboardClient data={dashboardData} />
+  return (
+    <>
+      {openComplaints > 0 && (
+        <Link href="/feedback?complaint=yes" className="mb-4 block rounded-xl border border-red-500/40 bg-red-50 p-3 text-sm font-medium text-red-700 dark:bg-red-500/10 dark:text-red-400">
+          {tr("Open guest complaints from feedback: {n}", { n: openComplaints })}
+        </Link>
+      )}
+      <DashboardClient data={dashboardData} />
+    </>
+  )
 }

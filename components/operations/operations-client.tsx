@@ -86,7 +86,14 @@ function OperationsClientContent({
       if (guestId) setDefaultGuestId(guestId)
       router.replace("/operations")
     }
-  }, [searchParams, router])
+    // Links from alerts, emails and the Feedback page open one ticket.
+    const ticketId = searchParams.get("ticket")
+    if (ticketId) {
+      const found = initialData.find((t) => t.id === ticketId)
+      if (found) setSelectedTicket(found)
+      router.replace("/operations")
+    }
+  }, [searchParams, router, initialData])
 
   const filteredData = initialData.filter((ticket: any) => {
     // Search
@@ -279,7 +286,7 @@ function OperationsClientContent({
                         <SelectItem value="MAINTENANCE">{tr("Maintenance")}</SelectItem>
                         <SelectItem value="HOUSEKEEPING">{tr("Housekeeping")}</SelectItem>
                         <SelectItem value="GUEST_REQUEST">{tr("Guest Request")}</SelectItem>
-                        <SelectItem value="COMPLAINT">{tr("Complaint")}</SelectItem>
+                        <SelectItem value="GUEST_COMPLAINT">{tr("Complaint")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -399,7 +406,7 @@ function OperationsClientContent({
                         <SelectItem value="MAINTENANCE">{tr("Maintenance")}</SelectItem>
                         <SelectItem value="HOUSEKEEPING">{tr("Housekeeping")}</SelectItem>
                         <SelectItem value="GUEST_REQUEST">{tr("Guest Request")}</SelectItem>
-                        <SelectItem value="COMPLAINT">{tr("Complaint")}</SelectItem>
+                        <SelectItem value="GUEST_COMPLAINT">{tr("Complaint")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
