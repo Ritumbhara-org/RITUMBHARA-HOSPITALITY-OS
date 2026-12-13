@@ -9,11 +9,14 @@ import { EARLY_CHECKIN_LATEST } from "@/lib/inbox/policies";
 import { belongsToStay } from "@/lib/tickets/ownership";
 import { resolveGuestIdentity, isEntryOpen } from "@/lib/guests/identity";
 import { accessReply, parseAccessItems } from "@/lib/guests/access";
+import { answerReference, expectReference, referenceConfirmed } from "@/lib/guests/access-check";
 import { basicStayInfo, notYetReply } from "@/lib/guests/basic-info";
 import { raiseIdentityCheck } from "@/lib/guests/staff-check";
 
 const REOPEN_REFUSED =
   "I couldn't reopen that request from here. Your message has reached our team. If it's urgent, please call 9503002629.";
+// What the message log keeps in place of a reply that carries passwords or codes.
+const HIDDEN = "[Access details sent to guest. Hidden from the log.]";
 const REOPEN_REFUSED_STAFF = "I couldn't reopen that ticket from chat. Please use the Operations board.";
 
 export async function handleGuestAIChat(senderPhone: string, messageText: string): Promise<void> {
@@ -37,6 +40,15 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
   if (!isGuest && !teamMember) {
     console.log(`[AI Handler] Sender ***${cleanedPhone.slice(-4)} is not a registered guest or active team member.`);
     return;
+  }
+
+  // A booking reference is checked here and never reaches the model.
+  if (verified) {
+    const answer = await answerReference(verified.stay, cleanedPhone, messageText);
+    if (answer) {
+      await reply(senderPhone, answer.reply, answer.secret);
+      return;
+    }
   }
 
   // Nothing secret goes in here: Wi-Fi passwords, gate and door codes and check-in notes stay out of the prompt.
@@ -125,6 +137,7 @@ CRITICAL CATEGORIZATION RULES FOR ESCALATION_CATEGORY:
 If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user that the team has been notified and will check into it.
 `;
 
+  let secretReply = false;
   try {
     const chatCompletion = await ai.chat.completions.create({
       messages: [
@@ -146,7 +159,12 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
     if (parsed.intent === "SHARE_ACCESS" && isGuest) {
       const items = parseAccessItems(parsed.accessItems);
       if (verified && items.length) {
-        parsed.replyText = accessReply(verified.stay.unit, items, isEntryOpen(verified.stay, new Date()));
+        const open = isEntryOpen(verified.stay, new Date());
+        const wantsEntry = items.includes("ENTRY") && open;
+        const confirmed = wantsEntry && (await referenceConfirmed(verified.stay.id, cleanedPhone));
+        if (wantsEntry && !confirmed) await expectReference(verified.stay.id, cleanedPhone);
+        parsed.replyText = accessReply(verified.stay.unit, items, open, confirmed);
+        secretReply = items.includes("WIFI") || confirmed;
       } else if (verified) {
         parsed.replyText = "Which do you need: Wi-Fi, entry details or check-out instructions?";
       } else if (upcoming) {
@@ -260,13 +278,7 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
        }
     }
 
-    if (parsed.replyText) {
-      await sendWhatsAppMessage(
-         senderPhone,
-         'text',
-         parsed.replyText
-      );
-    }
+    if (parsed.replyText) await reply(senderPhone, parsed.replyText, secretReply);
   } catch (error: any) {
     console.error("[AI Chat Handler Error]", error.message);
     
@@ -277,4 +289,8 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
        "Hello! I am your AI assistant. (Note: My AI brain is currently disconnected due to an API key restriction, but our human team is here for you!)"
     );
   }
+}
+
+async function reply(to: string, text: string, secret: boolean): Promise<void> {
+  await sendWhatsAppMessage(to, "text", text, undefined, undefined, undefined, undefined, secret ? { logContent: HIDDEN } : undefined);
 }

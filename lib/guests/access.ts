@@ -36,13 +36,17 @@ function entryReply(room: Room): string {
   return lines.join("\n")
 }
 
-/** Only the items asked for. Entry details wait until the room is the guest's to enter. */
-export function accessReply(room: Room, items: AccessItem[], entryOpen: boolean): string {
+export const ASK_REFERENCE =
+  "To get gate and door details, reply with your booking reference (the confirmation code from your booking, or the one our team gave you)."
+
+/** Only the items asked for. Entry details need both: the room is the guest's to enter, and the booking reference. */
+export function accessReply(room: Room, items: AccessItem[], entryOpen: boolean, referenceConfirmed: boolean): string {
   return items
     .map((item) => {
       if (item === "WIFI") return wifiReply(room)
       if (item === "CHECKOUT") return room.checkOutGuide ? `Check-out\n${room.checkOutGuide}` : "Check-out: standard. Please return keys to reception."
-      return entryOpen ? entryReply(room) : `I can share gate and door details from 2 hours before check-in. If you need them sooner, ${HELP}.`
+      if (!entryOpen) return `I can share gate and door details from 2 hours before check-in. If you need them sooner, ${HELP}.`
+      return referenceConfirmed ? entryReply(room) : ASK_REFERENCE
     })
     .join("\n\n")
 }

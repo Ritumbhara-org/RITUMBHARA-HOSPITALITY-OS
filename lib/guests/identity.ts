@@ -82,11 +82,15 @@ export async function resolveGuestIdentity(senderPhone: string, now: Date = new 
 
   if (active.length) {
     if (!oneNameOneRoom(active)) return { kind: "UNVERIFIED", reason: "AMBIGUOUS", guestName: null, filing: null, candidates: active }
-    // Back-to-back bookings of the same room by the same guest: the one already running.
-    const stay = active.find((s) => checkinTime(s.checkIn) <= now) ?? active[0]
+    // Back-to-back bookings of the same room by the same guest: the one already running. Never just the first:
+    // with two running, or two that have not started, staff decide.
+    const running = active.filter((s) => checkinTime(s.checkIn) <= now)
+    const stay = running.length === 1 ? running[0] : active.length === 1 ? active[0] : null
+    if (!stay) return { kind: "UNVERIFIED", reason: "AMBIGUOUS", guestName: null, filing: null, candidates: active }
     return { kind: "VERIFIED", guestName: stay.guest.name, stay, filing: stay, candidates: active }
   }
 
-  const filing = open.length && oneNameOneRoom(open) ? open[0] : null
-  return { kind: "UNVERIFIED", reason: "NO_ACTIVE_STAY", guestName, filing, candidates: open }
+  // Several upcoming bookings: none is picked, even for the same guest and room.
+  if (open.length > 1) return { kind: "UNVERIFIED", reason: "AMBIGUOUS", guestName: null, filing: null, candidates: open }
+  return { kind: "UNVERIFIED", reason: "NO_ACTIVE_STAY", guestName, filing: open[0] ?? null, candidates: open }
 }

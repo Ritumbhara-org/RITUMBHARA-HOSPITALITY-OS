@@ -195,6 +195,8 @@ model Reservation {
   pointTransactions  PointTransaction[]
   feedbackRequest FeedbackRequest?
   feedback        Feedback?
+  accessChecks    BookingAccessCheck[]
+  arrivalWifiSend ArrivalWifiSend?
 
   @@index([propertyId])
   @@index([guestId])
@@ -1240,4 +1242,39 @@ model TwilioInboundEvent {
 
   @@index([receivedAt])
   @@index([status, nextRetryAt])
+}
+
+// A sender who quoted (or is being asked for) a booking's reference before gate and door codes (lib/guests/access-check).
+model BookingAccessCheck {
+  id             String    @id @default(cuid())
+  reservationId  String
+  phone          String
+  failedAttempts Int       @default(0)
+  verifiedAt     DateTime?
+  lockedAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@unique([reservationId, phone])
+}
+
+// One arrival-day Wi-Fi message per booking (lib/guests/arrival-wifi-job). No credential is stored here.
+model ArrivalWifiSend {
+  id             String    @id @default(cuid())
+  reservationId  String    @unique
+  status         String // CLAIMED, SENT, REJECTED (retried), UNKNOWN, UNDELIVERED
+  attempts       Int       @default(0)
+  providerSid    String?
+  deliveryStatus String?
+  error          String?
+  claimedAt      DateTime?
+  sentAt         DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@index([providerSid])
 }

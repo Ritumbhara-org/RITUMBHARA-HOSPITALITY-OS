@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { eventBus } from "@/lib/events/bus";
 import { TicketCategory, TicketPriority } from "@prisma/client";
+import { isPortalOpen } from "@/lib/guests/portal-auth";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -9,7 +10,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const body = await request.json();
     const { category, description, priority } = body;
 
-    if (!category || !description) {
+    if (!category || !description || typeof description !== "string" || description.length > 1000
+      || !Object.values(TicketCategory).includes(category) || (priority && !Object.values(TicketPriority).includes(priority))) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
@@ -18,7 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       include: { unit: true }
     });
 
-    if (!reservation) {
+    if (!reservation || !isPortalOpen(reservation)) {
       return NextResponse.json({ error: "Stay not found" }, { status: 404 });
     }
 

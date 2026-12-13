@@ -1,5 +1,5 @@
 import { getPortalStay } from "@/lib/guests/portal";
-import { getMemberSession } from "@/lib/loyalty/member-session";
+import { stayViewer } from "@/lib/guests/portal-auth";
 import { systemWhatsAppNumber } from "@/lib/whatsapp/meta/config";
 import { notFound } from "next/navigation";
 import { GuestPortalClient } from "@/components/guest-portal/guest-portal-client";
@@ -10,9 +10,9 @@ export const dynamic = "force-dynamic";
 export default async function StayPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   // Only the fields the page shows reach the browser: see lib/guests/portal.ts.
-  // Loyalty details show only to someone signed in as that member; the booking link alone is not enough.
-  const member = await getMemberSession().catch(() => null);
-  const stay = await getPortalStay(id, member?.id ?? null);
+  // Wi-Fi and loyalty details need proof of the booking's phone; the booking link alone is not enough.
+  const viewer = await stayViewer(id).catch(() => null);
+  const stay = await getPortalStay(id, viewer);
 
   if (!stay) {
     notFound();

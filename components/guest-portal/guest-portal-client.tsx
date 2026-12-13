@@ -23,6 +23,7 @@ import {
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FeedbackCard } from "./feedback-card";
+import { VerifyCard } from "./verify-card";
 import type { PortalStay } from "@/lib/guests/portal";
 
 export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }: { stay: PortalStay, whatsappNumber: string, feedback?: "open" | "submitted" | "closed" }) {
@@ -236,6 +237,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
         className="px-6 mt-8 max-w-md mx-auto space-y-6"
       >
         {feedback !== "closed" && <FeedbackCard reservationId={stay.id} initialState={feedback} />}
+        {!stay.verified && <VerifyCard reservationId={stay.id} />}
 
         
         {/* At a glance section */}
@@ -259,7 +261,9 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
             onClick={() => {
               alert(stay.wifi
                 ? `Network: ${stay.wifi.network}\nPassword: ${stay.wifi.password}`
-                : "Wi-Fi details are shown here from the day before check-in until check-out.");
+                : !stay.verified
+                  ? "Please verify your number on this page to see Wi-Fi details."
+                  : "Wi-Fi details are shown here from the day before check-in until check-out. If you are staying now, please ask our team.");
             }}
             className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-2 hover:shadow-lg transition-all"
           >
@@ -332,7 +336,11 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
         {/* Membership Section */}
         <motion.div variants={itemVariants}>
           <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-3">Ritumbhara Rewards</h3>
-          {membership && !membership.signedIn ? (
+          {!stay.verified ? (
+            <p className="bg-white rounded-2xl p-5 border border-gray-100 text-sm text-gray-600">
+              <a href="#verify" className="font-semibold underline">Verify your number</a> to see or join Ritumbhara Rewards.
+            </p>
+          ) : membership && !membership.signedIn ? (
             <motion.div className="bg-gradient-to-br from-[#5c0a20] to-[#3a0312] rounded-3xl p-6 text-white shadow-lg">
               <div className="flex items-center gap-2 mb-2">
                 <Crown className="w-5 h-5 text-yellow-400" />

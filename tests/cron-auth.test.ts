@@ -180,6 +180,8 @@ function routeFiles(dir: string): string[] {
 // Routes that are public on purpose, and why. Anything not listed must be admin-only or cron-only.
 const INTENTIONALLY_PUBLIC: Record<string, string> = {
   "app/api/stay/[id]/chat/route.ts": "guest portal",
+  "app/api/stay/[id]/verify/request/route.ts": "guest portal: WhatsApp code to the booking's own number (rate-limited per number and IP)",
+  "app/api/stay/[id]/verify/confirm/route.ts": "guest portal: checks that code (3 wrong tries lock it) and sets the stay session",
   "app/api/stay/[id]/feedback/route.ts": "guest portal: one post-checkout feedback per booking, within 30 days (tests/feedback-db.test.ts)",
   "app/api/stay/[id]/membership/join/route.ts": "guest portal",
   "app/api/stay/[id]/tickets/route.ts": "guest portal",

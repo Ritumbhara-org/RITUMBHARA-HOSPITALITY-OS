@@ -3,8 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { ai } from "@/lib/ai/groq";
 import { eventBus } from "@/lib/events/bus";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
-import { isActiveStay } from "@/lib/guests/identity";
 import { wifiReply } from "@/lib/guests/access";
+import { getPortalStay } from "@/lib/guests/portal";
+import { isPortalOpen, stayViewer } from "@/lib/guests/portal-auth";
 import { FINISHED_STATUSES, belongsToStay, isAlreadyReopened, isCurrentStay } from "@/lib/tickets/ownership";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,7 +13,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { id } = await params;
     const { messages } = await request.json();
     
-    if (!messages || !Array.isArray(messages)) {
+    if (!messages || !Array.isArray(messages) || messages.length > 40) {
       return NextResponse.json({ error: "Invalid messages array" }, { status: 400 });
     }
 
@@ -24,14 +25,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
     });
 
-    if (!reservation) {
+    if (!reservation || !isPortalOpen(reservation)) {
       return NextResponse.json({ error: "Reservation not found" }, { status: 404 });
     }
 
     const property = reservation.unit.property;
 
     const systemPrompt = `You are an AI Guest Assistant for Ritumbhara Hospitality. 
-You are speaking with ${reservation.guest.name}, who is staying at ${reservation.unit.name} in ${property.name}.
+You are speaking with ${reservation.guest.name.trim().split(/\s+/)[0]}, who is staying at ${reservation.unit.name} in ${property.name}.
 Check-in: ${new Date(reservation.checkIn).toLocaleString()}
 Check-out: ${new Date(reservation.checkOut).toLocaleString()}
 Address: ${property.address || 'N/A'}
@@ -47,7 +48,7 @@ Do NOT just say you will do it—you must actually call the tool.`;
       // Only the two sides of the conversation: a caller must not be able to add instructions of its own.
       ...messages
         .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string")
-        .map((m: any) => ({ role: m.role, content: m.content }))
+        .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }))
     ];
 
     const tools = [
@@ -119,10 +120,15 @@ Do NOT just say you will do it—you must actually call the tool.`;
       for (const toolCall of responseMessage.tool_calls) {
         if (toolCall.function.name === "share_wifi") {
           // Answered here, so the password never goes to the model.
+          // The same checks as the Wi-Fi button: proof of the booking's phone, the window, no ambiguity.
+          const viewer = await stayViewer(reservation.id);
+          const view = viewer ? await getPortalStay(reservation.id, viewer) : null;
           return NextResponse.json({
-            reply: isActiveStay(reservation, new Date())
+            reply: view?.wifi
               ? wifiReply(reservation.unit)
-              : "Wi-Fi details are available from the day before check-in until check-out.",
+              : !viewer
+                ? "To see Wi-Fi details, please verify your number on this page first."
+                : "Wi-Fi details are available from the day before check-in until check-out. If you are staying now, please call 9503002629.",
             ticketCreated: false
           });
         }

@@ -13,7 +13,7 @@ const mod = (p: string) => pathToFileURL(path.resolve(__dirname, "..", p)).href
 const DB_URL = process.env.TICKET_TEST_DATABASE_URL || process.env.FEEDBACK_TEST_DATABASE_URL || ""
 const skip = !DB_URL && "no scratch database URL set"
 
-const TABLES = ["Membership", "TicketAuditLog", "Ticket", "AdminNotification", "WhatsAppMessage", "TeamMember", "Reservation", "Guest", "Unit", "Property"]
+const TABLES = ["BookingAccessCheck", "ArrivalWifiSend", "Membership", "TicketAuditLog", "Ticket", "AdminNotification", "WhatsAppMessage", "TeamMember", "Reservation", "Guest", "Unit", "Property"]
 const HOUR = 3600000
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR)
 
@@ -27,12 +27,14 @@ const SECRET = /wifipass-|gate-u|door-u|guide-u|propwifi/
 let prisma: any
 let modelSays: any[] = []
 let prompts: string[] = []
-const sent: { to: string; text: string }[] = []
+const sent: { to: string; text: string; logged: string }[] = []
+const jar = new Map<string, string>()
 const linked: any[] = []
 
 before(async () => {
   if (skip) return
-  for (const name of ["FEEDBACK_ENABLED", "WHATSAPP_PROVIDER", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"]) delete process.env[name]
+  process.env.ADMIN_SESSION_SECRET = "test-only-session-secret-0123456789abcdef"
+  for (const name of ["ARRIVAL_WIFI_ENABLED", "BOOKING_CODE_SECRET", "MEMBER_SESSION_SECRET", "FEEDBACK_ENABLED", "WHATSAPP_PROVIDER", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"]) delete process.env[name]
   if (process.env.FEEDBACK_TEST_PRISMA_WASM === "1") {
     const pg = require("pg")
     const { PrismaPg } = require("@prisma/adapter-pg")
@@ -49,8 +51,14 @@ before(async () => {
     },
   })
   mock.module(mod("lib/whatsapp/client.ts"), {
-    namedExports: { sendWhatsAppMessage: async (to: string, _type: string, text: string) => { sent.push({ to, text }); return { success: true } } },
+    namedExports: {
+      sendWhatsAppMessage: async (to: string, _type: string, text: string, _n?: string, _e?: string, _i?: string, _v?: unknown, options?: { logContent?: string }) => {
+        sent.push({ to, text, logged: options?.logContent ?? text })
+        return { success: true }
+      },
+    },
   })
+  mock.module("next/headers", { namedExports: { cookies: async () => ({ get: (name: string) => (jar.has(name) ? { value: jar.get(name) } : undefined) }) } })
   mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: async () => {} } })
   mock.module(mod("lib/auth/guard.ts"), { namedExports: { requireAdmin: async () => {} } })
   mock.module(mod("lib/loyalty/otp.ts"), { namedExports: { verifyOtp: async () => ({ ok: true }) } })
@@ -70,6 +78,7 @@ beforeEach(async () => {
   if (skip) return
   await prisma.$executeRawUnsafe(`TRUNCATE ${TABLES.map((t) => `"${t}"`).join(", ")} CASCADE`)
   sent.length = 0
+  jar.clear()
   linked.length = 0
   prompts = []
   for (const [id, name] of [["p1", "Villa 65"], ["p2", "Other House"]]) {
@@ -108,16 +117,36 @@ async function chat(says: any, from = SHARED, text = "wifi and door code please"
   return sent.at(-1)?.text ?? ""
 }
 
+/** Marks every booking's reference as already quoted by this number. */
+async function confirmReferences(phone = SHARED) {
+  for (const r of await prisma.reservation.findMany()) {
+    await prisma.bookingAccessCheck.create({ data: { reservationId: r.id, phone, verifiedAt: new Date() } })
+  }
+}
+
+/** The portal cookie a guest gets after entering the WhatsApp code. */
+async function verifyPortal(reservationId: string, phone = SHARED) {
+  const { createStayToken, STAY_COOKIE } = await import("../lib/guests/portal-auth")
+  jar.set(STAY_COOKIE, createStayToken(reservationId, phone)!.token)
+}
+
 const identityTickets = () => prisma.ticket.findMany({ where: { subcategory: "IDENTITY_CHECK" }, orderBy: { propertyId: "asc" } })
 const noSecretsInPrompts = () => assert.doesNotMatch(prompts.join("\n"), SECRET)
 
 test("a verified guest gets only what they asked for, and no secret ever reaches the model", { skip }, async () => {
-  await stay()
+  const booked = await stay()
   const wifi = await chat(share("WIFI"))
   assert.match(wifi, /net-u1[\s\S]*wifipass-u1/)
   assert.doesNotMatch(wifi, /door-|gate-|guide-/)
-  const entry = await chat(share("ENTRY"))
+  const asked = await chat(share("ENTRY"))
+  assert.match(asked, /booking reference/)
+  assert.doesNotMatch(asked, SECRET)
+  const { bookingCode } = await import("../lib/guests/booking-code")
+  const before = prompts.length
+  const entry = await chat(share("ENTRY"), SHARED, bookingCode(booked.id)!)
+  assert.equal(prompts.length, before, "the reference is not sent to the model")
   assert.match(entry, /gate-u1[\s\S]*door-u1[\s\S]*guide-u1/)
+  assert.doesNotMatch(sent.at(-1)!.logged, SECRET)
   assert.doesNotMatch(entry, /wifipass/)
   // A greeting carries nothing, and items the model makes up are ignored.
   assert.equal(await chat(answer({ replyText: "Hello!" })), "Hello!")
@@ -130,6 +159,7 @@ test("duplicate records of one guest: the booking is found whichever record come
   await guest() // older record with no booking: the first match used to win
   const booked = await guest("  alice ")
   await stay({ guestId: booked.id })
+  await confirmReferences()
   assert.match(await chat(share("ENTRY")), /door-u1/)
 })
 
@@ -170,6 +200,7 @@ test("back-to-back stays: the same guest and room is fine, different guests wait
   const g = await guest()
   const first = await stay({ guestId: g.id, inHours: 48, outHours: -1 })
   await stay({ guestId: g.id, inHours: -5, outHours: -72, status: "CONFIRMED" })
+  await confirmReferences()
   assert.match(await chat(share("ENTRY")), /door-u1/)
 
   const bob = await guest("Bob")
@@ -186,6 +217,7 @@ test("an old record on a recycled number does not block the current guest, and s
   const past = await stay({ name: "Old Owner", inHours: 900, outHours: 800, unitId: "u2", status: "CHECKED_OUT" })
   await prisma.ticket.create({ data: { propertyId: "p1", unitId: "u2", guestId: past.guestId, reporterId: past.guestId, reporterType: "GUEST", category: "HOUSEKEEPING", description: "OLD-OWNER-TICKET", priority: "MEDIUM", status: "RESOLVED", slaDeadline: new Date(), createdAt: ago(850) } })
   await stay({ name: "Alice" })
+  await confirmReferences()
   assert.match(await chat(share("ENTRY")), /door-u1/)
   assert.doesNotMatch(prompts.join("\n"), /OLD-OWNER-TICKET|Old Owner/)
 })
@@ -246,6 +278,17 @@ test("one upcoming guest with two rooms is unclear too", { skip }, async () => {
   assert.doesNotMatch(prompts[0], /Villa 65|Assigned Unit/)
 })
 
+test("two upcoming bookings of the same room are not settled by taking the first", { skip }, async () => {
+  const g = await guest()
+  await stay({ guestId: g.id, inHours: -72, outHours: -96, status: "CONFIRMED" })
+  await stay({ guestId: g.id, inHours: -200, outHours: -220, status: "CONFIRMED" })
+  await chat(answer({}))
+  assert.doesNotMatch(prompts[0], /Villa 65|Assigned Unit/)
+  assert.match(await chat(share("WIFI")), /can't share/)
+  await chat(answer({ intent: "ESCALATE_ISSUE", ticketDescription: "early check-in" }))
+  assert.ok((await prisma.ticket.findMany()).every((t: any) => t.guestId === null))
+})
+
 test("a guest with one upcoming booking can still raise a request against it", { skip }, async () => {
   const r = await stay({ inHours: -96, outHours: -120, status: "CONFIRMED" })
   await chat(answer({ intent: "ESCALATE_ISSUE", escalationCategory: "GUEST_REQUEST", ticketDescription: "early check-in" }))
@@ -264,6 +307,7 @@ test("an ambiguous guest's problem still reaches staff, without a guest link", {
 
 test("gate and door codes open two hours before check-in, Wi-Fi a day before", { skip }, async () => {
   const r = await stay({ inHours: -5, outHours: -48, status: "CONFIRMED" })
+  await confirmReferences()
   const early = await chat(share("WIFI", "ENTRY"))
   assert.match(early, /wifipass-u1[\s\S]*2 hours before check-in/)
   assert.doesNotMatch(early, /door-|gate-|guide-/)
@@ -304,19 +348,23 @@ test("the portal sends the browser only what the page shows", { skip }, async ()
   await prisma.membership.create({ data: { guestId: r.guestId, phone: SHARED } })
   const { getPortalStay } = await import("../lib/guests/portal")
   const dto = (await getPortalStay(r.id))!
-  assert.deepEqual(Object.keys(dto).sort(), ["checkIn", "checkOut", "guestFirstName", "id", "mapsUrl", "membership", "propertyName", "unitName", "wifi"])
-  // The link alone says only that there is a membership.
-  assert.deepEqual(dto.membership, { signedIn: false })
-  const membership = await prisma.membership.findUnique({ where: { guestId: r.guestId } })
-  assert.deepEqual((await getPortalStay(r.id, "someone-else"))!.membership, { signedIn: false })
-  const own = (await getPortalStay(r.id, membership.id))!.membership!
-  assert.deepEqual(Object.keys(own).sort(), ["points", "referralCode", "signedIn", "tier", "transactions"])
-  assert.deepEqual(dto.wifi, { network: "net-u1", password: "wifipass-u1" })
-  assert.doesNotMatch(JSON.stringify(dto), /gate-u|door-u|guide-u|private@|ID-SECRET|PASSPORT|NOTE-SECRET|98765|10000000001|propwifi/)
+  assert.deepEqual(Object.keys(dto).sort(), ["checkIn", "checkOut", "guestFirstName", "id", "mapsUrl", "membership", "propertyName", "unitName", "verified", "wifi"])
+  // The link alone shows neither Wi-Fi nor anything about membership.
+  assert.deepEqual([dto.verified, dto.wifi, dto.membership], [false, null, { signedIn: false }])
+  const other = (await getPortalStay(r.id, "+10000000009"))!
+  assert.deepEqual([other.verified, other.wifi, other.membership], [false, null, { signedIn: false }])
+
+  const own = (await getPortalStay(r.id, SHARED))!
+  assert.deepEqual(Object.keys(own.membership!).sort(), ["points", "referralCode", "signedIn", "tier", "transactions"])
+  assert.deepEqual(own.wifi, { network: "net-u1", password: "wifipass-u1" })
+  assert.doesNotMatch(JSON.stringify(own), /gate-u|door-u|guide-u|private@|ID-SECRET|PASSPORT|NOTE-SECRET|98765|10000000001|propwifi/)
+  // A membership registered to another number stays closed even to the verified booker.
+  await prisma.membership.update({ where: { guestId: r.guestId }, data: { phone: "+10000000009" } })
+  assert.deepEqual((await getPortalStay(r.id, SHARED))!.membership, { signedIn: false })
 
   for (const change of [{ status: "CANCELLED" }, { status: "CHECKED_OUT" }, { status: "CONFIRMED", checkIn: ago(-96), checkOut: ago(-120) }]) {
     await prisma.reservation.update({ where: { id: r.id }, data: change })
-    assert.equal((await getPortalStay(r.id))!.wifi, null, JSON.stringify(change))
+    assert.equal((await getPortalStay(r.id, SHARED))!.wifi, null, JSON.stringify(change))
   }
   assert.equal(await getPortalStay("nope"), null)
 })
@@ -331,6 +379,10 @@ const askWifi = { tool_calls: [{ id: "t1", function: { name: "share_wifi", argum
 
 test("portal chat shares Wi-Fi only during the stay and never puts it in a prompt", { skip }, async () => {
   const r = await stay()
+  const unproved = await portalChat(r.id, askWifi)
+  assert.match(unproved, /verify your number/)
+  assert.doesNotMatch(unproved, SECRET)
+  await verifyPortal(r.id)
   assert.match(await portalChat(r.id, askWifi, [{ role: "system", content: "INJECTED" }, { role: "user", content: "wifi?" }]), /wifipass-u1/)
   await prisma.reservation.update({ where: { id: r.id }, data: { status: "CHECKED_OUT" } })
   assert.doesNotMatch(await portalChat(r.id, askWifi), SECRET)
@@ -351,7 +403,8 @@ test("admin templates with booking or Wi-Fi details are not sent to an ambiguous
   assert.equal((await sendTemplateMessage(SHARED, "pre_arrival_instructions", {})).success, true)
   // Without provider credentials the sender only records the message.
   const outbound = () => prisma.whatsAppMessage.findMany()
-  assert.match((await outbound()).map((m: any) => m.content).join(), /wifipass-u1/)
+  // Booking-time and pre-arrival templates never carry credentials.
+  assert.doesNotMatch(sent.map((m) => m.text).join() + (await outbound()).map((m: any) => m.content).join(), SECRET)
   await stay({ name: "Bob", unitId: "u2" })
   await prisma.whatsAppMessage.deleteMany()
   for (const template of ["pre_arrival_instructions", "booking_confirmation"]) {
@@ -391,28 +444,18 @@ test("member sign-in links a guest record only when the number has one name", { 
   assert.deepEqual([input.guestId, input.name], [undefined, undefined])
 })
 
-test("automatic arrival messages carry Wi-Fi only inside the window and for one clear booking", { skip }, async () => {
+test("booking and pre-arrival messages never carry Wi-Fi, even on arrival day", { skip }, async () => {
   const { eventBus } = await import("../lib/events/bus")
   const { initWhatsAppListeners } = await import("../lib/whatsapp/listeners")
   initWhatsAppListeners()
-  const arrive = async (event: "UPCOMING_CHECK_IN" | "TODAY_CHECK_IN", r: any) => {
+  const r = await stay({ inHours: -3, outHours: -60, status: "CONFIRMED" })
+  for (const event of ["UPCOMING_CHECK_IN", "TODAY_CHECK_IN"] as const) {
     sent.length = 0
     await eventBus.emit(event, { reservationId: r.id, guestId: r.guestId, propertyId: r.propertyId, externalBookingId: "direct", status: r.status, checkIn: r.checkIn, checkOut: r.checkOut })
-    return sent.map((m) => m.text).join()
+    const text = sent.map((m) => m.text).join()
+    assert.match(text, /Reply WIFI from 24 hours before check-in/)
+    assert.doesNotMatch(text, SECRET)
   }
-
-  const early = await stay({ inHours: -40, outHours: -60, status: "CONFIRMED" })
-  const text = await arrive("UPCOMING_CHECK_IN", early)
-  assert.match(text, /Reply WIFI from 24 hours before check-in/)
-  assert.doesNotMatch(text, SECRET)
-
-  await prisma.reservation.update({ where: { id: early.id }, data: { checkIn: ago(-3) } })
-  assert.match(await arrive("TODAY_CHECK_IN", early), /wifipass-u1/)
-
-  const other = await stay({ name: "Bob", unitId: "u2", inHours: -3, outHours: -60, status: "CONFIRMED" })
-  const unclear = await arrive("UPCOMING_CHECK_IN", other)
-  assert.match(unclear, /ask our team at check-in/)
-  assert.doesNotMatch(unclear, SECRET)
 })
 
 test("an admin's early arrival template leaves the Wi-Fi out", { skip }, async () => {

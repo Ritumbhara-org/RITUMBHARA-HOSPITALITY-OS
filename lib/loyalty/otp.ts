@@ -12,7 +12,7 @@ export const OTP_MAX_PER_15_MIN = 3
 export const OTP_MAX_PER_DAY = 10
 export const OTP_MAX_PER_IP_15_MIN = 10
 
-export type OtpPurpose = "LOGIN" | "REDEMPTION"
+export type OtpPurpose = "LOGIN" | "REDEMPTION" | "STAY" // STAY: guest portal verification
 
 function secret(): string {
   const s = process.env.LOYALTY_OTP_SECRET || process.env.ADMIN_SESSION_SECRET || ""
@@ -41,7 +41,7 @@ export async function issueOtp(input: { purpose: OtpPurpose; phone: string; rede
     prisma.loyaltyOtp.findFirst({ where, orderBy: { createdAt: "desc" } }),
     prisma.loyaltyOtp.count({ where: { ...where, createdAt: { gte: since15 } } }),
     prisma.loyaltyOtp.count({ where: { ...where, createdAt: { gte: sinceDay } } }),
-    input.ip && input.purpose === "LOGIN" ? prisma.loyaltyOtp.count({ where: { ip: input.ip, purpose: "LOGIN", createdAt: { gte: since15 } } }) : Promise.resolve(0),
+    input.ip && input.purpose !== "REDEMPTION" ? prisma.loyaltyOtp.count({ where: { ip: input.ip, purpose: input.purpose, createdAt: { gte: since15 } } }) : Promise.resolve(0),
   ])
   if (last && nowMs - last.createdAt.getTime() < OTP_RESEND_GAP_MS) {
     const wait = Math.ceil((OTP_RESEND_GAP_MS - (nowMs - last.createdAt.getTime())) / 1000)

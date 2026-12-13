@@ -3,6 +3,7 @@
 
 import { NextResponse } from "next/server"
 import { recordDeliveryStatus, statusCallbackUrl } from "@/lib/feedback/delivery"
+import { recordArrivalDelivery } from "@/lib/guests/arrival-wifi-job"
 import { verifyTwilioSignature } from "@/lib/twilio/signature"
 
 export const dynamic = "force-dynamic"
@@ -24,7 +25,9 @@ export async function POST(req: Request) {
   if (!messageSid || !status) return new NextResponse("Bad request", { status: 400 })
 
   try {
-    await recordDeliveryStatus({ messageSid, status, errorCode: params.get("ErrorCode"), sendId: new URL(req.url).searchParams.get("send") })
+    const sendId = new URL(req.url).searchParams.get("send")
+    const result = await recordDeliveryStatus({ messageSid, status, errorCode: params.get("ErrorCode"), sendId })
+    if (result === "unknown") await recordArrivalDelivery({ messageSid, status, sendId })
   } catch {
     console.error("[Twilio Status] could not record a delivery status")
     return new NextResponse("Error", { status: 500 })
