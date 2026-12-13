@@ -1,6 +1,7 @@
-// Everything the guest portal (/stay/<booking id>) sends to the browser. Anyone with the link sees it, so this is
-// an explicit list: no phone, email, ID document, amounts, notes, gate or door codes. Add a field here only if the
-// page shows it. Wi-Fi and membership also need proof of the booking's phone (lib/guests/portal-auth).
+// Everything the guest portal (/stay/<booking id>) sends to the browser. An explicit list: no phone, email, ID
+// document, amounts, notes, gate or door codes. Add a field here only if the page shows it. The link alone gets the
+// property name and directions; everything about the guest and booking needs proof of the booking's phone
+// (lib/guests/portal-auth).
 
 import { prisma } from "@/lib/prisma"
 import { normalizePhoneNumber } from "@/lib/utils/phone"
@@ -8,10 +9,11 @@ import { isActiveStay, resolveGuestIdentity } from "./identity"
 
 export interface PortalStay {
   id: string
-  checkIn: Date
-  checkOut: Date
-  guestFirstName: string
-  unitName: string
+  /** Null until verified, like the name and room. */
+  checkIn: Date | null
+  checkOut: Date | null
+  guestFirstName: string | null
+  unitName: string | null
   propertyName: string
   mapsUrl: string | null
   /** True once this viewer has proved they hold the booking's phone. */
@@ -72,10 +74,10 @@ export async function getPortalStay(id: string, viewerPhone: string | null = nul
     ({ signedIn: true as const, tier, points, referralCode, transactions })
   return {
     id: r.id,
-    checkIn: r.checkIn,
-    checkOut: r.checkOut,
-    guestFirstName: guest.name.trim().split(/\s+/)[0] ?? "",
-    unitName: unit.name,
+    checkIn: verified ? r.checkIn : null,
+    checkOut: verified ? r.checkOut : null,
+    guestFirstName: verified ? (guest.name.trim().split(/\s+/)[0] ?? "") : null,
+    unitName: verified ? unit.name : null,
     propertyName: unit.property.name,
     mapsUrl: unit.property.googleMapsUrl,
     verified,

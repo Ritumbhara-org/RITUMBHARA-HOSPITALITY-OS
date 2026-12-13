@@ -32,23 +32,25 @@ export async function answerReference(stay: GuestStay, phone: string, message: s
   if (row?.verifiedAt) return null
   const right = referenceMatches(stay, message)
   if (!right && (!row || !looksLikeReference(message))) return null
-  if (row?.lockedAt) return { reply: LOCKED, secret: false }
+  // Every try is counted before it is judged, so messages sent together cannot get extra guesses.
+  if (!row) {
+    await expectReference(stay.id, phone).catch((error) => {
+      if ((error as { code?: string }).code !== "P2002") throw error // another message just made the row
+    })
+  }
+  const counted = await prisma.bookingAccessCheck.updateMany({
+    where: { reservationId: stay.id, phone, lockedAt: null, failedAttempts: { lt: MAX_REFERENCE_TRIES } },
+    data: { failedAttempts: { increment: 1 } },
+  })
+  if (counted.count === 0) return { reply: LOCKED, secret: false }
 
   if (right) {
-    await prisma.bookingAccessCheck.upsert({
-      where: key(stay.id, phone),
-      create: { reservationId: stay.id, phone, verifiedAt: now },
-      update: { verifiedAt: now },
-    })
+    const confirmed = await prisma.bookingAccessCheck.updateMany({ where: { reservationId: stay.id, phone, lockedAt: null }, data: { verifiedAt: now } })
+    if (confirmed.count === 0) return { reply: LOCKED, secret: false }
     const open = isEntryOpen(stay, now)
     return { reply: `Thanks, your booking is confirmed.\n\n${accessReply(stay.unit, ["ENTRY"], open, true)}`, secret: open }
   }
 
-  // The condition keeps parallel messages from going past the limit.
-  await prisma.bookingAccessCheck.updateMany({
-    where: { reservationId: stay.id, phone, lockedAt: null, failedAttempts: { lt: MAX_REFERENCE_TRIES } },
-    data: { failedAttempts: { increment: 1 } },
-  })
   const tries = (await prisma.bookingAccessCheck.findUnique({ where: key(stay.id, phone) }))?.failedAttempts ?? MAX_REFERENCE_TRIES
   if (tries >= MAX_REFERENCE_TRIES) {
     await prisma.bookingAccessCheck.updateMany({ where: { reservationId: stay.id, phone, lockedAt: null }, data: { lockedAt: now } })

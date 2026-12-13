@@ -36,6 +36,12 @@ export async function GET(req: Request) {
 
     for (const ticket of overdueTickets) {
       if (ticket.assignedToId) {
+        // Restarts the ten minutes; a run that started at the same time finds the row already taken.
+        const claimed = await prisma.ticket.updateMany({
+          where: { id: ticket.id, status: 'ASSIGNED', updatedAt: ticket.updatedAt },
+          data: { updatedAt: new Date() }
+        });
+        if (claimed.count !== 1) continue;
         const result = await assignTicketRoundRobin(ticket.id, ticket.assignedToId);
         if (result.success) {
           escalatedCount++;

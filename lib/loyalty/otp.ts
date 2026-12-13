@@ -37,28 +37,33 @@ export async function issueOtp(input: { purpose: OtpPurpose; phone: string; rede
   const since15 = new Date(nowMs - 15 * 60 * 1000)
   const sinceDay = new Date(nowMs - 24 * 60 * 60 * 1000)
   const where = { phone: input.phone, purpose: input.purpose }
-  const [last, recent, daily, byIp] = await Promise.all([
-    prisma.loyaltyOtp.findFirst({ where, orderBy: { createdAt: "desc" } }),
-    prisma.loyaltyOtp.count({ where: { ...where, createdAt: { gte: since15 } } }),
-    prisma.loyaltyOtp.count({ where: { ...where, createdAt: { gte: sinceDay } } }),
-    input.ip && input.purpose !== "REDEMPTION" ? prisma.loyaltyOtp.count({ where: { ip: input.ip, purpose: input.purpose, createdAt: { gte: since15 } } }) : Promise.resolve(0),
-  ])
-  if (last && nowMs - last.createdAt.getTime() < OTP_RESEND_GAP_MS) {
-    const wait = Math.ceil((OTP_RESEND_GAP_MS - (nowMs - last.createdAt.getTime())) / 1000)
-    return { ok: false, status: 429, error: `Please wait ${wait} seconds before requesting another code.`, retryAfter: wait }
-  }
-  if (recent >= OTP_MAX_PER_15_MIN || daily >= OTP_MAX_PER_DAY || byIp >= OTP_MAX_PER_IP_15_MIN) {
-    return { ok: false, status: 429, error: "Too many codes requested. Please try again later." }
-  }
-  const now = new Date(nowMs)
-  // Only the newest code is usable.
-  await prisma.loyaltyOtp.updateMany({ where: { ...where, consumedAt: null, ...(input.redemptionId ? { redemptionId: input.redemptionId } : {}) }, data: { consumedAt: now } })
-  const id = randomUUID()
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0")
-  await prisma.loyaltyOtp.create({
-    data: { id, purpose: input.purpose, phone: input.phone, redemptionId: input.redemptionId ?? null, codeHash: hashCode(id, code), expiresAt: new Date(nowMs + OTP_TTL_MS), ip: input.ip ?? null, createdAt: now },
+  // Requests for one number (and from one address) take turns, so the limits hold when they arrive together.
+  return prisma.$transaction(async (tx): Promise<OtpResult> => {
+    if (input.ip && input.purpose !== "REDEMPTION") await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"otp-ip:" + input.ip}))`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"otp:" + input.purpose + ":" + input.phone}))`
+    const [last, recent, daily, byIp] = await Promise.all([
+      tx.loyaltyOtp.findFirst({ where, orderBy: { createdAt: "desc" } }),
+      tx.loyaltyOtp.count({ where: { ...where, createdAt: { gte: since15 } } }),
+      tx.loyaltyOtp.count({ where: { ...where, createdAt: { gte: sinceDay } } }),
+      input.ip && input.purpose !== "REDEMPTION" ? tx.loyaltyOtp.count({ where: { ip: input.ip, purpose: input.purpose, createdAt: { gte: since15 } } }) : Promise.resolve(0),
+    ])
+    if (last && nowMs - last.createdAt.getTime() < OTP_RESEND_GAP_MS) {
+      const wait = Math.ceil((OTP_RESEND_GAP_MS - (nowMs - last.createdAt.getTime())) / 1000)
+      return { ok: false, status: 429, error: `Please wait ${wait} seconds before requesting another code.`, retryAfter: wait }
+    }
+    if (recent >= OTP_MAX_PER_15_MIN || daily >= OTP_MAX_PER_DAY || byIp >= OTP_MAX_PER_IP_15_MIN) {
+      return { ok: false, status: 429, error: "Too many codes requested. Please try again later." }
+    }
+    const now = new Date(nowMs)
+    // Only the newest code is usable.
+    await tx.loyaltyOtp.updateMany({ where: { ...where, consumedAt: null, ...(input.redemptionId ? { redemptionId: input.redemptionId } : {}) }, data: { consumedAt: now } })
+    const id = randomUUID()
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0")
+    await tx.loyaltyOtp.create({
+      data: { id, purpose: input.purpose, phone: input.phone, redemptionId: input.redemptionId ?? null, codeHash: hashCode(id, code), expiresAt: new Date(nowMs + OTP_TTL_MS), ip: input.ip ?? null, createdAt: now },
+    })
+    return { ok: true, otpId: id, code }
   })
-  return { ok: true, otpId: id, code }
 }
 
 export type VerifyResult = { ok: true; otpId: string } | { ok: false; status: number; error: string; attemptsLeft?: number; locked?: boolean }
@@ -73,17 +78,24 @@ export async function verifyOtp(input: { purpose: OtpPurpose; phone: string; cod
   if (otp.lockedAt) return { ok: false, status: 423, error: "Too many wrong codes. Please request a new code.", locked: true }
   if (otp.expiresAt.getTime() <= nowMs) return { ok: false, status: 400, error: "This code has expired. Please request a new one." }
 
+  // Every try is counted before the code is compared, so tries sent together cannot exceed the limit.
+  const counted = await prisma.loyaltyOtp.updateMany({
+    where: { id: otp.id, consumedAt: null, lockedAt: null, attempts: { lt: OTP_MAX_ATTEMPTS } },
+    data: { attempts: { increment: 1 } },
+  })
+  if (counted.count === 0) return { ok: false, status: 423, error: "Too many wrong codes. Please request a new code.", locked: true }
+
   if (!codeMatches(otp.id, code, otp.codeHash)) {
-    const updated = await prisma.loyaltyOtp.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } })
+    const updated = await prisma.loyaltyOtp.findUniqueOrThrow({ where: { id: otp.id } })
     if (updated.attempts >= OTP_MAX_ATTEMPTS) {
       await prisma.loyaltyOtp.update({ where: { id: otp.id }, data: { lockedAt: new Date(nowMs) } })
       return { ok: false, status: 423, error: "Too many wrong codes. Please request a new code.", locked: true, attemptsLeft: 0 }
     }
-    const left = OTP_MAX_ATTEMPTS - updated.attempts
+    const left = Math.max(0, OTP_MAX_ATTEMPTS - updated.attempts)
     return { ok: false, status: 400, error: `Wrong code. ${left} ${left === 1 ? "try" : "tries"} left.`, attemptsLeft: left }
   }
   // Single use: only one caller can consume the code.
-  const claimed = await prisma.loyaltyOtp.updateMany({ where: { id: otp.id, consumedAt: null, lockedAt: null, attempts: { lt: OTP_MAX_ATTEMPTS } }, data: { consumedAt: new Date(nowMs) } })
+  const claimed = await prisma.loyaltyOtp.updateMany({ where: { id: otp.id, consumedAt: null, lockedAt: null }, data: { consumedAt: new Date(nowMs) } })
   if (claimed.count === 0) return { ok: false, status: 400, error: "This code has already been used. Please request a new one." }
   return { ok: true, otpId: otp.id }
 }

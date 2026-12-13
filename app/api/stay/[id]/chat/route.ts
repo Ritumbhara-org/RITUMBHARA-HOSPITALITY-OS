@@ -4,6 +4,7 @@ import { ai } from "@/lib/ai/groq";
 import { eventBus } from "@/lib/events/bus";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { wifiReply } from "@/lib/guests/access";
+import { roomSecrets, withoutSecrets } from "@/lib/guests/redact";
 import { getPortalStay } from "@/lib/guests/portal";
 import { isPortalOpen, stayViewer } from "@/lib/guests/portal-auth";
 import { FINISHED_STATUSES, belongsToStay, isAlreadyReopened, isCurrentStay } from "@/lib/tickets/ownership";
@@ -30,12 +31,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const property = reservation.unit.property;
+    // Null when the link holder has not proved the booking's phone: then nothing about the guest or booking is used.
+    const viewer = await stayViewer(reservation.id).catch(() => null);
 
     const systemPrompt = `You are an AI Guest Assistant for Ritumbhara Hospitality. 
-You are speaking with ${reservation.guest.name.trim().split(/\s+/)[0]}, who is staying at ${reservation.unit.name} in ${property.name}.
+${viewer
+  ? `You are speaking with ${reservation.guest.name.trim().split(/\s+/)[0]}, who is staying at ${reservation.unit.name} in ${property.name}.
 Check-in: ${new Date(reservation.checkIn).toLocaleString()}
 Check-out: ${new Date(reservation.checkOut).toLocaleString()}
-Address: ${property.address || 'N/A'}
+Address: ${withoutSecrets(property.address, roomSecrets(reservation.unit)) || 'N/A'}`
+  : `You are speaking with a visitor to a booking page at ${property.name} whose identity is not verified. You do not know their name, room or dates, and must not guess them. For those, ask them to verify their number on the page.`}
 House Rules: Quiet hours 10PM-8AM, No smoking, No outside visitors overnight.
 You do not have the Wi-Fi password or any access code. Never guess one. If the guest asks for Wi-Fi details, use the share_wifi tool.
 
@@ -121,7 +126,6 @@ Do NOT just say you will do it—you must actually call the tool.`;
         if (toolCall.function.name === "share_wifi") {
           // Answered here, so the password never goes to the model.
           // The same checks as the Wi-Fi button: proof of the booking's phone, the window, no ambiguity.
-          const viewer = await stayViewer(reservation.id);
           const view = viewer ? await getPortalStay(reservation.id, viewer) : null;
           return NextResponse.json({
             reply: view?.wifi

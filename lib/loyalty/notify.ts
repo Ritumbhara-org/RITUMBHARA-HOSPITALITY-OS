@@ -229,7 +229,11 @@ export async function retryFailedNotifications(now = new Date()): Promise<number
     orderBy: { createdAt: "asc" },
   })
   let sent = 0
-  for (const r of rows) if (await deliverRow(r).catch(() => false)) sent++
+  for (const r of rows) {
+    // Taken by moving updatedAt: a run that read the same row at the same time matches nothing.
+    const claimed = await prisma.loyaltyNotification.updateMany({ where: { id: r.id, status: "FAILED", updatedAt: r.updatedAt }, data: { updatedAt: now } })
+    if (claimed.count === 1 && (await deliverRow(r).catch(() => false))) sent++
+  }
   return sent
 }
 

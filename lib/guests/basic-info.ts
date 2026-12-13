@@ -4,6 +4,7 @@
 
 import { EARLY_CHECKIN_LATEST } from "@/lib/inbox/policies"
 import type { GuestStay } from "./identity"
+import { roomSecrets, withoutCredentials, withoutSecrets } from "./redact"
 
 export const STANDARD_TIMES = "Check-in is from 1 PM and check-out is by 10 AM."
 
@@ -12,8 +13,11 @@ const day = (d: Date) => d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata
 export function basicStayInfo(stay: GuestStay, guestName: string): string {
   const unit = stay.unit
   const property = unit.property
-  const mapsUrl = unit.googleMapsUrl || property.googleMapsUrl
-  const amenities = Array.isArray(unit.amenities) ? unit.amenities.filter((a): a is string => typeof a === "string") : []
+  const secrets = roomSecrets(unit)
+  const mapsUrl = withoutSecrets(unit.googleMapsUrl || property.googleMapsUrl, secrets)
+  const amenities = Array.isArray(unit.amenities)
+    ? unit.amenities.filter((a): a is string => typeof a === "string" && !!withoutCredentials(a, secrets))
+    : []
 
   return [
     `GUEST & BOOKING DETAILS:`,
@@ -21,7 +25,7 @@ export function basicStayInfo(stay: GuestStay, guestName: string): string {
     `- Reservation Status: ${stay.status}`,
     `- Dates: Check-in ${day(stay.checkIn)}, Check-out ${day(stay.checkOut)}`,
     `- Property: ${property.name} (${property.city})`,
-    `- Address: ${property.address}`,
+    `- Address: ${withoutSecrets(property.address, secrets) || "Ask our team"}`,
     ...(mapsUrl ? [`- Google Maps Link: ${mapsUrl}`] : []),
     `- Assigned Unit: ${unit.name} (Floor: ${unit.floor || "N/A"}, Type: ${unit.type}, sleeps ${unit.capacity})`,
     ...(amenities.length ? [`- Amenities: ${amenities.join(", ")}`] : []),

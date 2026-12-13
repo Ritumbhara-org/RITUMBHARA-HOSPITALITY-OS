@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { resolveGuestIdentity } from "@/lib/guests/identity";
 import { arrivalWifiPlaceholder } from "@/lib/guests/arrival-wifi";
+import { holdsCredential, roomSecrets, withoutCredentials } from "@/lib/guests/redact";
 
 export async function getWhatsAppConversations() {
   await requireAdmin()
@@ -108,6 +109,13 @@ export async function sendBroadcast(campaignName: string, audience: string, mess
 
   // Deduplicate
   targetPhones = Array.from(new Set(targetPhones));
+
+  if (audience !== "ALL_TEAM") {
+    const units = await prisma.unit.findMany({ include: { property: true } });
+    if (holdsCredential(messageContent, roomSecrets(...units))) {
+      return { success: false, error: "This message has a password or entry code in it, so it was not sent. Remove it and try again." };
+    }
+  }
 
   if (targetPhones.length === 0) {
     return { success: false, error: "No audience found for this selection." };
@@ -255,8 +263,10 @@ export async function generateDraftResponse(phone: string) {
 
   // Reverse to chronological order
   messages.reverse();
+  // Older logs and staff replies can hold codes. They stay out of the AI prompt.
+  const secrets = roomSecrets(...(await prisma.unit.findMany({ include: { property: true } })));
   
-  const conversationContext = messages.map((m: any) => `${m.direction === 'INBOUND' ? 'Guest' : 'Agent'}: ${m.content || m.templateName}`).join('\n');
+  const conversationContext = messages.map((m: any) => `${m.direction === 'INBOUND' ? 'Guest' : 'Agent'}: ${withoutCredentials(m.content, secrets) || m.templateName || '(removed)'}`).join('\n');
   
   const { ai } = await import("@/lib/ai/groq");
 

@@ -11,6 +11,7 @@ import { resolveGuestIdentity, isEntryOpen } from "@/lib/guests/identity";
 import { accessReply, parseAccessItems } from "@/lib/guests/access";
 import { answerReference, expectReference, referenceConfirmed } from "@/lib/guests/access-check";
 import { basicStayInfo, notYetReply } from "@/lib/guests/basic-info";
+import { roomSecrets, withoutCredentials } from "@/lib/guests/redact";
 import { raiseIdentityCheck } from "@/lib/guests/staff-check";
 
 const REOPEN_REFUSED =
@@ -59,7 +60,7 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
     contextStr = [
       basicStayInfo(stay, verified.guestName),
       `\nEMERGENCY & ON-DUTY CONTACTS:`,
-      stay.unit.emergencyContacts || "Support / Front Desk: 9503002629"
+      withoutCredentials(stay.unit.emergencyContacts, roomSecrets(stay.unit)) || "Support / Front Desk: 9503002629"
     ].join("\n");
 
     // Recent tickets for this booking only. Complaint tickets are left out: their text is internal.
@@ -73,7 +74,7 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
     })).filter(t => !isInternalTicket(t) && belongsToStay(t, stay)).slice(0, 3);
 
     if (recentTickets.length > 0) {
-      contextStr += `\nRecent Tickets for this booking:\n` + recentTickets.map(t => `- ID: ${t.id} | Status: ${t.status} | Issue: ${t.description}`).join('\n');
+      contextStr += `\nRecent Tickets for this booking:\n` + recentTickets.map(t => `- ID: ${t.id} | Status: ${t.status} | Issue: ${withoutCredentials(t.description, roomSecrets(stay.unit)) || "(details with our team)"}`).join('\n');
     }
   } else if (upcoming) {
     // One booking, not yet in its access window: basic facts only, no contacts, tickets or guides.

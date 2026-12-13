@@ -71,7 +71,7 @@ before(async () => {
     },
   })
   mock.module(mod("lib/auth/guard.ts"), {
-    namedExports: { requireAdmin: async () => { if (!admin) throw new Error("unauthorized") } },
+    namedExports: { requireAdmin: async () => { if (!admin) throw new Error("unauthorized"); return { u: "desk" } } },
   })
 })
 
@@ -110,16 +110,16 @@ async function chat(text: string, items: string[] = ["ENTRY"]) {
 
 // ---------- booking reference before gate and door codes ----------
 
-test("the reference accepts the OS code or the channel code, and nothing shorter or different", { skip }, async () => {
+test("the reference accepts the OS code or the whole channel code, and no part of it", { skip }, async () => {
   const { bookingCode, referenceMatches, looksLikeReference } = await import("../lib/guests/booking-code")
   const booking = { id: "r1", hostexReservationCode: "0-HMTEST1234-abc" }
   const code = bookingCode("r1")!
   assert.match(code, /^RB-[A-Z2-9]{8}$/)
   assert.notEqual(code, bookingCode("r2"))
-  for (const right of [code, code.toLowerCase(), `my booking reference is ${code}.`, "HMTEST1234", "Ref: hmtest1234", "0-HMTEST1234-abc"]) {
+  for (const right of [code, code.toLowerCase(), `my booking reference is ${code}.`, "0-HMTEST1234-abc", "Ref: 0-hmtest1234-abc"]) {
     assert.ok(referenceMatches(booking, right), right)
   }
-  for (const wrong of ["abc", "0", "HMTEST123", bookingCode("r2")!, "RB-", ""]) assert.ok(!referenceMatches(booking, wrong), wrong)
+  for (const wrong of ["abc", "0", "HMTEST123", "HMTEST1234", bookingCode("r2")!, "RB-", ""]) assert.ok(!referenceMatches(booking, wrong), wrong)
   assert.ok(looksLikeReference("HM99999999"))
   for (const chatter of ["AC in room 101 is broken", "thanks", "wifi", "call me"]) assert.ok(!looksLikeReference(chatter), chatter)
   assert.equal(bookingCode("r1", { ADMIN_SESSION_SECRET: "short" }), null)

@@ -49,3 +49,10 @@ Also needed: the existing Twilio variables, `TWILIO_WEBHOOK_URL` or `TWILIO_STAT
 ## Hostex guest mismatches
 
 Guests → Check Hostex guests. Opening the page changes nothing. A correction moves one booking to a new guest record.
+
+## Portal, free text and repeated sends
+
+- The booking link alone shows the property and directions. Name, room and dates need the code sent to the booking's phone. Raising a request does not.
+- Entry codes belong in the gate, door and Wi-Fi fields. Lines with a code are removed from check-out replies, ticket resolution messages and AI prompts, and broadcasts to guests that carry one are refused. The check is pattern based and can miss unusual wording.
+- Booking references: the OS code or the whole Hostex reservation code.
+- Automated booking and resolution messages are claimed in `MessageClaim` before sending (`prisma/sql/2026-12-15_message_claims.sql`). Apply that file before deploying.

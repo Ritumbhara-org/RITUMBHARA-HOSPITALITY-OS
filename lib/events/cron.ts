@@ -117,19 +117,19 @@ export async function checkSlaBreaches() {
     console.log(`[Cron] Found ${breachedTickets.length} breached tickets`);
 
     for (const ticket of breachedTickets) {
-      await prisma.ticket.update({
-        where: { id: ticket.id },
+      const claimed = await prisma.ticket.updateMany({
+        where: { id: ticket.id, status: ticket.status },
+        data: { status: "ESCALATED" }
+      });
+      if (claimed.count !== 1) continue;
+      await prisma.ticketAuditLog.create({
         data: {
-          status: "ESCALATED",
-          auditLogs: {
-            create: {
-              action: "TICKET_ESCALATED",
-              actorId: "system",
-              actorType: "MANAGEMENT",
-              toStatus: "ESCALATED",
-              notes: "Automated SLA breach escalation"
-            }
-          }
+          ticketId: ticket.id,
+          action: "TICKET_ESCALATED",
+          actorId: "system",
+          actorType: "MANAGEMENT",
+          toStatus: "ESCALATED",
+          notes: "Automated SLA breach escalation"
         }
       });
 

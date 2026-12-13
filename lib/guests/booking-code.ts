@@ -34,7 +34,9 @@ export function referenceMatches(booking: { id: string; hostexReservationCode: s
   if (given.length < 6) return false
   const accepted = [bookingCode(booking.id)]
   const channel = booking.hostexReservationCode
-  if (channel) accepted.push(channel, ...channel.split("-").filter((part) => part.length >= 8))
+  // The whole code as Hostex sends it. Which part of it an Airbnb or Booking.com guest sees has not been confirmed
+  // against a real booking, so no part is accepted on its own.
+  if (channel) accepted.push(channel)
   return accepted.some((code) => !!code && clean(code).length >= 6 && clean(code) === given)
 }
 

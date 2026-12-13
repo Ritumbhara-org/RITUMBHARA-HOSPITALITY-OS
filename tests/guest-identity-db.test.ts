@@ -351,6 +351,7 @@ test("the portal sends the browser only what the page shows", { skip }, async ()
   assert.deepEqual(Object.keys(dto).sort(), ["checkIn", "checkOut", "guestFirstName", "id", "mapsUrl", "membership", "propertyName", "unitName", "verified", "wifi"])
   // The link alone shows neither Wi-Fi nor anything about membership.
   assert.deepEqual([dto.verified, dto.wifi, dto.membership], [false, null, { signedIn: false }])
+  assert.deepEqual([dto.guestFirstName, dto.unitName, dto.checkIn, dto.checkOut], [null, null, null, null])
   const other = (await getPortalStay(r.id, "+10000000009"))!
   assert.deepEqual([other.verified, other.wifi, other.membership], [false, null, { signedIn: false }])
 
@@ -451,6 +452,7 @@ test("booking and pre-arrival messages never carry Wi-Fi, even on arrival day", 
   const r = await stay({ inHours: -3, outHours: -60, status: "CONFIRMED" })
   for (const event of ["UPCOMING_CHECK_IN", "TODAY_CHECK_IN"] as const) {
     sent.length = 0
+    await prisma.messageClaim.deleteMany() // one of the two per booking: clear it to see both texts
     await eventBus.emit(event, { reservationId: r.id, guestId: r.guestId, propertyId: r.propertyId, externalBookingId: "direct", status: r.status, checkIn: r.checkIn, checkOut: r.checkOut })
     const text = sent.map((m) => m.text).join()
     assert.match(text, /Reply WIFI from 24 hours before check-in/)

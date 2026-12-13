@@ -46,7 +46,8 @@ export async function loadGuestLinkReview(now: Date = new Date()): Promise<{ row
 
 export type FixResult = { ok: true } | { ok: false; reason: "not_found" | "no_longer_differs" | "no_name" | "changed" }
 
-export async function giveBookingItsOwnGuest(reservationId: string): Promise<FixResult> {
+/** `seen` is what the admin was shown from Hostex ("name|phone"). If Hostex now says otherwise, nothing changes. */
+export async function giveBookingItsOwnGuest(reservationId: string, actor = "admin", seen?: string): Promise<FixResult> {
   const booking = await prisma.reservation.findUnique({ where: { id: reservationId }, select: bookingSelect })
   if (!booking?.hostexReservationCode) return { ok: false, reason: "not_found" }
   // Read again from Hostex: the page the admin saw may be old.
@@ -54,6 +55,7 @@ export async function giveBookingItsOwnGuest(reservationId: string): Promise<Fix
   if (!source || source.reservation_code !== booking.hostexReservationCode) return { ok: false, reason: "not_found" }
   if (!auditGuestLinks([booking], [source]).suspects.length) return { ok: false, reason: "no_longer_differs" }
   const name = (source.guest_name || "").trim()
+  if (seen !== undefined && seen !== `${name}|${source.guest_phone || ""}`) return { ok: false, reason: "changed" }
   if (!name || name === "Hostex Guest") return { ok: false, reason: "no_name" }
   // No number from Hostex stays blank: keeping the old one would put this person's name on someone else's phone.
   const phone = source.guest_phone ? normalizePhoneNumber(source.guest_phone) : ""
@@ -69,6 +71,10 @@ export async function giveBookingItsOwnGuest(reservationId: string): Promise<Fix
       data: { status: "CANCELLED", statusReason: "Booking moved to the correct guest", nextSendAt: null },
     })
     await tx.bookingAccessCheck.deleteMany({ where: { reservationId: booking.id } })
+    // Who moved what, kept with the change itself. Record ids only: no names or numbers.
+    await tx.loyaltyAuditLog.create({
+      data: { actor, action: "BOOKING_GUEST_CORRECTED", details: { reservationId: booking.id, fromGuestId: booking.guestId, toGuestId: guest.id } },
+    })
     return true
   }).catch((error) => {
     if (error instanceof Changed) return false

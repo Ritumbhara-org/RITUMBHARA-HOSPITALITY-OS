@@ -36,7 +36,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
   
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([
-    { role: "assistant", content: `Hi ${stay.guestFirstName}! I'm your AI assistant. How can I help you today?` }
+    { role: "assistant", content: `Hi ${stay.guestFirstName ?? "there"}! I'm your AI assistant. How can I help you today?` }
   ]);
   const [chatInput, setChatInput] = useState("");
   const [isChatLoading, setIsChatLoading] = useState(false);
@@ -198,7 +198,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
             transition={{ delay: 0.4 }}
             className="text-3xl font-bold mb-6"
           >
-            Welcome, {stay.guestFirstName}!
+            {stay.guestFirstName ? `Welcome, ${stay.guestFirstName}!` : "Welcome!"}
           </motion.h1>
           
           <motion.div 
@@ -209,23 +209,27 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
           >
             <h2 className="font-semibold text-lg flex items-center gap-2">
               <MapPin className="w-5 h-5 text-rose-400" />
-              {stay.unitName}
+              {stay.unitName ?? stay.propertyName}
             </h2>
-            <p className="text-gray-300 text-sm mt-1 mb-4">{stay.propertyName}</p>
+            {stay.unitName && <p className="text-gray-300 text-sm mt-1 mb-4">{stay.propertyName}</p>}
             
-            <div className="flex items-center justify-between border-t border-white/10 pt-4 mt-2">
-              <div>
-                <p className="text-xs text-gray-400 uppercase tracking-wider">Check-in</p>
-                <p className="font-medium mt-0.5">{format(new Date(stay.checkIn), "MMM d, yyyy")}</p>
-                <p className="text-sm text-gray-300">After 1:00 PM</p>
+            {stay.checkIn && stay.checkOut ? (
+              <div className="flex items-center justify-between border-t border-white/10 pt-4 mt-2">
+                <div>
+                  <p className="text-xs text-gray-400 uppercase tracking-wider">Check-in</p>
+                  <p className="font-medium mt-0.5">{format(new Date(stay.checkIn!), "MMM d, yyyy")}</p>
+                  <p className="text-sm text-gray-300">After 1:00 PM</p>
+                </div>
+                <div className="h-10 w-px bg-white/20 mx-4"></div>
+                <div className="text-right">
+                  <p className="text-xs text-gray-400 uppercase tracking-wider">Check-out</p>
+                  <p className="font-medium mt-0.5">{format(new Date(stay.checkOut!), "MMM d, yyyy")}</p>
+                  <p className="text-sm text-gray-300">Before 10:00 AM</p>
+                </div>
               </div>
-              <div className="h-10 w-px bg-white/20 mx-4"></div>
-              <div className="text-right">
-                <p className="text-xs text-gray-400 uppercase tracking-wider">Check-out</p>
-                <p className="font-medium mt-0.5">{format(new Date(stay.checkOut), "MMM d, yyyy")}</p>
-                <p className="text-sm text-gray-300">Before 10:00 AM</p>
-              </div>
-            </div>
+            ) : (
+              <p className="text-sm text-gray-300 mt-3">Verify your number below to see your booking details.</p>
+            )}
           </motion.div>
         </div>
       </motion.div>
@@ -313,7 +317,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
             </button>
 
             <a 
-              href={`https://wa.me/${whatsappNumber}?text=Hi, I am staying at ${stay.unitName} (Booking ${stay.id}). I have a question.`}
+              href={`https://wa.me/${whatsappNumber}?text=Hi, I have a question about my booking (${stay.id}).`}
               target="_blank"
               rel="noreferrer"
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors text-left group"

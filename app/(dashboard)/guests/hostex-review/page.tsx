@@ -55,6 +55,7 @@ export default async function HostexReviewPage({ searchParams }: { searchParams:
                 </dl>
                 <form action={correctGuestLinkAction} className="mt-3 flex flex-wrap items-center gap-3">
                   <input type="hidden" name="reservationId" value={row.reservationId} />
+                  <input type="hidden" name="seen" value={`${row.hostex.name}|${row.hostex.phone}`} />
                   <label className="flex items-center gap-2">
                     <input type="checkbox" name="confirmed" required /> I checked: Hostex is right
                   </label>

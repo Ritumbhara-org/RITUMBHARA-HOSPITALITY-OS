@@ -1278,3 +1278,9 @@ model ArrivalWifiSend {
 
   @@index([providerSid])
 }
+
+// One automated message per event (lib/whatsapp/send-once.ts).
+model MessageClaim {
+  key       String   @id
+  createdAt DateTime @default(now())
+}

@@ -1,6 +1,8 @@
 // Builds the only replies that carry access details. The values come from the database and are sent as they are:
 // they are never put into an AI prompt, so no message can talk a model into repeating or inventing them.
 
+import { roomSecrets, withoutCredentials } from "./redact"
+
 export const ACCESS_ITEMS = ["WIFI", "ENTRY", "CHECKOUT"] as const
 export type AccessItem = (typeof ACCESS_ITEMS)[number]
 
@@ -44,7 +46,11 @@ export function accessReply(room: Room, items: AccessItem[], entryOpen: boolean,
   return items
     .map((item) => {
       if (item === "WIFI") return wifiReply(room)
-      if (item === "CHECKOUT") return room.checkOutGuide ? `Check-out\n${room.checkOutGuide}` : "Check-out: standard. Please return keys to reception."
+      if (item === "CHECKOUT") {
+        // Sent without the booking reference, so it must not carry entry codes.
+        const guide = withoutCredentials(room.checkOutGuide, roomSecrets(room))
+        return guide ? `Check-out\n${guide}` : "Check-out: standard. Please return keys to reception."
+      }
       if (!entryOpen) return `I can share gate and door details from 2 hours before check-in. If you need them sooner, ${HELP}.`
       return referenceConfirmed ? entryReply(room) : ASK_REFERENCE
     })
