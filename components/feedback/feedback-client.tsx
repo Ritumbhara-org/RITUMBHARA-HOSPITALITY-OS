@@ -128,6 +128,7 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
                 {f.isComplaint && <Badge tone={TONE.NEGATIVE}>{tr("Complaint")}</Badge>}
                 {f.rating && <Badge>{f.rating}/5</Badge>}
                 {f.reviewReasons.length > 0 && !f.reviewedAt && <Badge tone={TONE.NEGATIVE}>{tr("Needs review")}</Badge>}
+                {f.updates.length > 0 && <Badge>+{f.updates.length} {tr("later")}</Badge>}
                 <span className="ml-auto text-[11px] text-muted-foreground">{when(f.createdAt)}</span>
               </div>
               <p className="mt-2 line-clamp-2 text-sm">{f.text}</p>
@@ -148,7 +149,26 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
                 {tr("Stay")}: {when(s.reservation?.checkIn)} → {when(s.reservation?.checkOut)} · {tr(s.source === "PORTAL" ? "Guest portal" : "WhatsApp")} · {when(s.createdAt)}
               </div>
             </div>
-            <p className="whitespace-pre-wrap rounded-lg bg-muted/50 p-3 text-sm">{s.text}</p>
+            <div>
+              <div className="mb-1 text-xs font-semibold text-muted-foreground">
+                1 · {tr("Original")} · {when(s.createdAt)} · {tr(s.source === "PORTAL" ? "Guest portal" : "WhatsApp")} · {tr(s.source === "WHATSAPP" || s.senderVerified ? "Number verified" : "Not verified")}
+                {s.repeats > 0 && ` · ${tr("Sent again")} ×${s.repeats}`}
+              </div>
+              <p className="whitespace-pre-wrap rounded-lg bg-muted/50 p-3 text-sm">{s.text}</p>
+            </div>
+            {s.updates.map((u) => (
+              <div key={u.id} className="border-l-2 border-amber-500/50 pl-3">
+                <div className="mb-1 text-xs font-semibold text-muted-foreground">
+                  {u.sequence} · {tr(u.kind === "CORRECTION" ? "Correction" : "Addition")} · {when(u.createdAt)} · {tr(u.source === "PORTAL" ? "Guest portal" : "WhatsApp")} · {tr(u.senderVerified ? "Number verified" : "Not verified")}
+                  {u.rating ? ` · ${u.rating}/5` : ""}
+                  {u.repeats > 0 && ` · ${tr("Sent again")} ×${u.repeats}`}
+                </div>
+                <p className="whitespace-pre-wrap rounded-lg bg-muted/50 p-3 text-sm">{u.text}</p>
+                {u.flags.length > 0 && (
+                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{u.flags.map((r) => tr(REVIEW_REASONS[r as ReviewReason] ?? r)).join(" · ")}</p>
+                )}
+              </div>
+            ))}
             <div className="flex flex-wrap gap-1.5">
               {s.sentiment && <Badge tone={TONE[s.sentiment]}>{t(s.sentiment)}</Badge>}
               {s.isComplaint && <Badge tone={TONE.NEGATIVE}>{tr("Complaint")}</Badge>}
@@ -156,7 +176,6 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
               {s.issueTypes.map((i) => <Badge key={i}>{t(i)}</Badge>)}
             </div>
 
-            {s.senderVerified === false && <p className="text-xs text-muted-foreground">{tr("Sent from the booking link without a WhatsApp code.")}</p>}
             {s.reviewReasons.length > 0 && (
               <div className="space-y-2 rounded-lg border border-amber-500/40 p-3 text-sm">
                 <div className="font-semibold">{tr("Check before acting")}</div>

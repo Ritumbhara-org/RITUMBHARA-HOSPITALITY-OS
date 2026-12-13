@@ -137,9 +137,20 @@ FEEDBACK_TEST_DATABASE_URL=postgresql://... npm test
 
 - Open when `FEEDBACK_ENABLED=true` and `FEEDBACK_START_AT` is set. It does not need Twilio or the message templates.
 - Open for `CHECKED_OUT` stays, and for `CHECKED_IN` or `CONFIRMED` stays past checkout time, for 30 days. `CONFIRMED` ones are flagged, because nobody marked the stay.
-- One feedback per booking. A different second message is flagged; a safety or theft report is added to the first and raises the ticket.
-- 20 tries per address and 10 per booking each hour. Slots are kept in `MessageClaim` (hashed) and cleared daily. If that table cannot be reached, the form stays open without the limit.
+- One `Feedback` per booking. Anything sent later is kept as a `FeedbackUpdate` (see below).
+- 20 tries per address and 10 per booking each hour (a sender who verified has a separate booking allowance). Slots are kept in `MessageClaim` (hashed) and cleared daily. If that table cannot be reached, the form stays open without the limit.
 - The reply says only that it was received, or why not. Nothing is sent to the guest.
 - Flags (link, payment details, asking for codes, repeated text, unclear identity, second attempt, rating against words, not classified) show as **Needs review** on the Feedback page. A flag never holds a complaint back.
-- Apply `prisma/sql/2026-12-16_feedback_review.sql` before deploying.
+- Apply `prisma/sql/2026-12-16_feedback_review.sql` and `2026-12-17_feedback_updates.sql` before deploying.
+
+## Later messages (`lib/feedback/updates.ts`)
+
+Someone else with the booking link may write first, so nothing later is refused or edited into the original.
+
+- The first message stays as written. Later ones, from the web or WhatsApp, are numbered rows marked addition or correction, with their source and whether the number was verified.
+- The same words again are counted ("sent again"), not stored twice.
+- One ticket per stay. A later problem goes on it, or creates it. A later message can raise priority or reopen for safety or theft. It cannot lower priority, close a ticket or withdraw a complaint.
+- Every new message puts the stay back in **Needs review**. Disagreement with the first message, mixed verified and unverified senders, corrections, links and payment details are marked.
+- The team is emailed again for urgent messages, a higher priority, and the first three later problems.
+- On WhatsApp a later message counts when it answers our message, follows a new **Share Feedback** tap, arrives within 30 minutes of the first WhatsApp one, or within 72 hours after a web one. Others go to the normal chat. Safety reports are always taken, unless the guest is in a new stay.
 

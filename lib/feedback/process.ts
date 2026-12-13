@@ -9,9 +9,12 @@ import { complaintTicketFailed } from "@/lib/notifications/builders"
 import { resendConfigured } from "@/lib/inbox/email-send"
 import { classifyFeedback, clearlyPositive, redact } from "./classify"
 import { feedbackConfig } from "./config"
-import { ensureComplaintTicket, isUrgent, refreshTicket } from "./tickets"
+import { complaintPriority, ensureComplaintTicket, escalateTicket, isUrgent, refreshTicket, ticketDescription } from "./tickets"
 import { MAX_BELL_TRIES, MAX_EMAIL_ATTEMPTS, emailTeam, notifyBell } from "./notify"
-import { flagForReview } from "./review"
+import { alertReview, flagForReview, submissionReasons } from "./review"
+import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
+import { lockKey, type Tx } from "./store"
+import { originalVerified } from "./updates"
 import { holdsCredential, roomSecrets } from "@/lib/guests/redact"
 
 export const MAX_CLASSIFY_TRIES = 5
@@ -21,6 +24,14 @@ export const FALLBACK_REPLY =
   "Thank you for taking the time to share your feedback about your stay. We have noted it and our team will look into it."
 
 const PENDING_SUMMARY = "A guest may have reported a problem. It has not been classified yet, so please read the feedback."
+
+type Room = Parameters<typeof roomSecrets>[0]
+
+/** A summary goes into tickets, alerts and email: never with a name, a code or a password in it. */
+function safeSummary(summary: string, guestName: string | undefined, room: Room): string {
+  const clean = redact(summary, guestName).slice(0, 400)
+  return holdsCredential(clean, roomSecrets(room)) ? "See the feedback record." : clean
+}
 
 /** Marks a feedback as a complaint without waiting for the model. Does nothing once it has been classified. */
 async function raiseWithoutModel(feedbackId: string): Promise<void> {
@@ -48,22 +59,24 @@ async function classify(feedbackId: string, now: Date): Promise<void> {
   const where = { id: feedbackId, text: f.text }
   try {
     const c = await classifyFeedback(f.text, f.rating)
-    // The summary goes into tickets, alerts and email: never with a code or password in it.
-    const summary = redact(c.summary, f.guest?.name).slice(0, 400)
-    const safe = holdsCredential(summary, roomSecrets(f.reservation?.unit)) ? "See the feedback record." : summary
-    await prisma.feedback.updateMany({
-      where,
-      data: {
-        sentiment: c.sentiment,
-        issueTypes: c.issueTypes,
-        isComplaint: c.isComplaint || (f.rating !== null && f.rating <= 2) || isUrgent(f.text) || !!f.ticketId,
-        summary: safe,
-        suggestedReply: c.suggestedReply,
-        classifyStatus: "DONE",
-        classifyError: null,
-        nextClassifyAt: null,
-        lockedUntil: null,
-      },
+    await prisma.$transaction(async (tx: Tx) => {
+      await lockKey(tx, "feedback-ticket:" + feedbackId)
+      // A later message that reports a problem keeps this a complaint, whatever the first one said.
+      const laterProblems = await tx.feedbackUpdate.count({ where: { feedbackId, isComplaint: true } })
+      await tx.feedback.updateMany({
+        where,
+        data: {
+          sentiment: c.sentiment,
+          issueTypes: c.issueTypes,
+          isComplaint: c.isComplaint || (f.rating !== null && f.rating <= 2) || isUrgent(f.text) || !!f.ticketId || laterProblems > 0,
+          summary: safeSummary(c.summary, f.guest?.name, f.reservation?.unit),
+          suggestedReply: c.suggestedReply,
+          classifyStatus: "DONE",
+          classifyError: null,
+          nextClassifyAt: null,
+          lockedUntil: null,
+        },
+      })
     })
     const mismatch = f.rating !== null && ((f.rating >= 4 && c.sentiment === "NEGATIVE") || (f.rating <= 2 && c.sentiment === "POSITIVE"))
     if (mismatch) await flagForReview(feedbackId, ["RATING_MISMATCH"])
@@ -132,6 +145,102 @@ export async function processFeedback(feedbackId: string, now: Date = new Date()
     await isolated("ticket update", feedbackId, () => refreshTicket(feedbackId, now))
     await followUp(feedbackId, now)
   })
+  await isolated("updates", feedbackId, async () => {
+    const waiting: { id: string }[] = await prisma.feedbackUpdate.findMany({ where: { feedbackId, processedAt: null }, select: { id: true }, orderBy: { sequence: "asc" } })
+    for (const u of waiting) await isolated("update", u.id, () => processUpdate(u.id, now))
+  })
+}
+
+// Non-urgent later messages beyond this one are recorded and flagged, but do not email the team again.
+const LAST_ALERTING_MESSAGE = 4
+
+/**
+ * A later message: flags it, and puts a problem on the stay's one ticket. It can raise the priority or the alarm,
+ * never lower it, close the ticket or withdraw the complaint: staff decide that. Safe to repeat.
+ */
+export async function processUpdate(updateId: string, now: Date = new Date()): Promise<void> {
+  const claimed = await prisma.feedbackUpdate.updateMany({
+    where: { id: updateId, processedAt: null, OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
+    data: { lockedUntil: new Date(now.getTime() + 2 * 60 * 1000) },
+  })
+  if (claimed.count !== 1) return
+  const u = await prisma.feedbackUpdate.findUnique({
+    where: { id: updateId },
+    include: { feedback: { include: { guest: true, reservation: { include: { guest: true, unit: { include: { property: true } } } } } } },
+  })
+  if (!u) return
+  const f = u.feedback
+  const hadTicket = !!f.ticketId
+  const urgent = isUrgent(u.text)
+
+  const raise = async () => {
+    await prisma.$transaction(async (tx: Tx) => {
+      await lockKey(tx, "feedback-ticket:" + f.id)
+      await tx.feedbackUpdate.update({ where: { id: u.id }, data: { isComplaint: true } })
+      await tx.feedback.update({ where: { id: f.id }, data: { isComplaint: true } })
+    })
+    return raiseTicket(f.id, now)
+  }
+  // Safety reports and very low ratings do not wait for the model.
+  const serious = urgent || (u.rating !== null && u.rating <= 2)
+  if (serious) await raise()
+
+  let c: Awaited<ReturnType<typeof classifyFeedback>> | null = null
+  try {
+    c = await classifyFeedback(u.text, u.rating)
+  } catch {
+    console.error("[Feedback] classification failed for an update of", f.id)
+  }
+  // Without the model, only plain praise is held back.
+  const praise = c ? c.sentiment === "POSITIVE" && !c.isComplaint : clearlyPositive(u.text, u.rating)
+  const complaint = serious || (c ? c.isComplaint : !praise)
+
+  const flags: ReviewReason[] = f.reservation ? await submissionReasons(u.text, f.reservation, now) : []
+  if (u.kind === "CORRECTION") flags.push("CORRECTION")
+  if (originalVerified(f) !== u.senderVerified) flags.push("SENDER_DIFFERS")
+  const wasPraise = f.sentiment ? f.sentiment === "POSITIVE" : clearlyPositive(f.text, f.rating)
+  const wasBad = f.sentiment === "NEGATIVE" || (f.rating !== null && f.rating <= 2)
+  const ratingsApart = f.rating !== null && u.rating !== null && Math.abs(f.rating - u.rating) >= 2
+  if (ratingsApart || (wasPraise && complaint) || (wasBad && praise)) flags.push("CONFLICT")
+
+  const summary = c ? safeSummary(c.summary, f.guest?.name, f.reservation?.unit) : null
+  await prisma.feedbackUpdate.update({ where: { id: u.id }, data: { sentiment: c?.sentiment ?? null, summary, isComplaint: complaint, flags } })
+  // Every new message reaches a person, whether or not it brings a new reason.
+  if (!(await flagForReview(f.id, flags))) await alertReview(f.id)
+  // If the ticket cannot be made now, the update stays unprocessed and the scheduler comes back to it.
+  if (complaint && !(await raise())) return
+
+  await prisma.$transaction(async (tx: Tx) => {
+    await lockKey(tx, "feedback-ticket:" + f.id)
+    const current = await tx.feedbackUpdate.findUnique({ where: { id: u.id } })
+    if (current.processedAt) return
+    const feedback = await tx.feedback.findUnique({ where: { id: f.id } })
+    const ticket = feedback.ticketId ? await tx.ticket.findUnique({ where: { id: feedback.ticketId } }) : null
+    if (ticket) {
+      const who = u.senderVerified ? "number verified" : "sent without a code"
+      const check = flags.length ? ` Check: ${flags.map((r) => REVIEW_REASONS[r]).join("; ")}.` : ""
+      await tx.ticketAuditLog.create({
+        data: {
+          ticketId: ticket.id,
+          action: "FEEDBACK_UPDATE",
+          actorId: "system",
+          actorType: "MANAGEMENT",
+          notes: `Message ${u.sequence} (${u.kind.toLowerCase()}, ${u.source === "PORTAL" ? "guest portal" : "WhatsApp"}, ${who}) added to feedback ${f.id}.${check}`,
+        },
+      })
+      if (complaint) {
+        await tx.ticket.update({ where: { id: ticket.id }, data: { description: await ticketDescription(tx, feedback) } })
+        const priority = complaintPriority({ text: u.text, rating: u.rating, sentiment: c?.sentiment ?? null })
+        const rank = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+        // An urgent message already raised the alarm when it was stored (updates.ts).
+        if (rank.indexOf(priority) > rank.indexOf(ticket.priority) || (!urgent && hadTicket && u.sequence <= LAST_ALERTING_MESSAGE)) {
+          await escalateTicket(tx, feedback, { priority, reason: `Raised by message ${u.sequence}.`, reopen: urgent }, now)
+        }
+      }
+    }
+    await tx.feedbackUpdate.update({ where: { id: u.id }, data: { processedAt: now, lockedUntil: null } })
+  })
+  if (complaint) await followUp(f.id, now)
 }
 
 // How long feedback may sit unclassified before the scheduler raises it without the model (covers a run that died).
@@ -168,6 +277,22 @@ export async function processPending(now: Date = new Date(), limit = 10): Promis
     18_000,
     (id) => processFeedback(id, now),
   )
+
+  // Later messages whose processing did not finish.
+  await isolated("updates queue", "sweep", async () => {
+    const startedAt = Date.now()
+    const waiting: { id: string; feedbackId: string }[] = await prisma.feedbackUpdate.findMany({
+      where: { processedAt: null, OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
+      select: { id: true, feedbackId: true },
+      orderBy: { createdAt: "asc" },
+      take: limit,
+    })
+    for (const u of waiting) {
+      if (Date.now() - startedAt > 10_000) break
+      touched.add(u.feedbackId)
+      await isolated("update", u.id, () => processUpdate(u.id, now))
+    }
+  })
 
   // Unclassified for too long, or the model already failed: do not wait any longer.
   await isolated("fallback queue", "sweep", async () => {

@@ -35,6 +35,7 @@ const include = {
   property: { select: { name: true } },
   reservation: { select: { id: true, checkIn: true, checkOut: true, unit: { select: { name: true } } } },
   ticket: { select: { id: true, status: true, priority: true } },
+  updates: { orderBy: { sequence: "asc" } },
 } as const
 
 const NEEDS_REVIEW = { reviewReasons: { isEmpty: false }, reviewedAt: null }

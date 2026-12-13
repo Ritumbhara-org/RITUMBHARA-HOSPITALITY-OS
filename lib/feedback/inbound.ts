@@ -8,7 +8,8 @@ import { normalizePhoneNumber } from "@/lib/utils/phone"
 import { feedbackConfig } from "./config"
 import { isFeedbackMessage } from "./classify"
 import { splitOptOut } from "./optout"
-import { escalateTicket, isUrgent } from "./tickets"
+import { isUrgent } from "./tickets"
+import { recordUpdate } from "./updates"
 import { DAY, HOUR, MAX_REMINDERS, REQUEST_LIFETIME_MS, feedbackPhone, nextSendTime } from "./rules"
 import { isOptedOut, isUniqueViolation, lockKey, optOut, type Tx } from "./store"
 
@@ -54,7 +55,9 @@ async function saving<T>(write: () => Promise<T>): Promise<T> {
 }
 
 const STAFF_COMMAND = /^\s*(accept|start|resolve|complete|done|noted)\b/i
+// How long after the first feedback an unprompted message still counts as more of it.
 const APPEND_WINDOW_MS = 30 * 60 * 1000
+const AFTER_PORTAL_WINDOW_MS = 72 * HOUR
 
 export function parseRating(text: string): number | null {
   const m =
@@ -103,7 +106,8 @@ async function onButton(button: FeedbackButton, phone: string, input: InboundFee
   const found = await findRequest(phone, input.repliedToSid)
   if (!found || !feedbackConfig().enabled) return { reply: REPLIES.expired }
   const { request } = found
-  if (request.status === "SUBMITTED") return { reply: REPLIES.alreadySubmitted }
+  // Share still works after a submission: the guest may want to add to it, or someone else wrote it.
+  if (request.status === "SUBMITTED" && button !== "share") return { reply: REPLIES.alreadySubmitted }
   if (now.getTime() - request.createdAt.getTime() > REQUEST_LIFETIME_MS) return { reply: REPLIES.expired }
 
   if (button === "share") {
@@ -139,32 +143,6 @@ async function hasActiveStay(guestId: string, otherThanReservation: string, now:
   return !!current
 }
 
-/** Adds a later message to the feedback already received. An urgent one raises the complaint and re-alerts. */
-export async function appendToFeedback(feedbackId: string, text: string, urgent: boolean, now: Date): Promise<void> {
-  await prisma.$transaction(async (tx: Tx) => {
-    await lockKey(tx, "feedback-ticket:" + feedbackId)
-    const current = await tx.feedback.findUnique({ where: { id: feedbackId } })
-    // The same words again (a resend, or a retry of a save) change nothing and alert nobody.
-    if (current.text === text || current.text.split("\n").includes(text)) return
-    const added = text.slice(0, 2000)
-    await tx.feedback.update({
-      where: { id: feedbackId },
-      data: {
-        // A full record drops the end of the older text, never the new message.
-        text: `${current.text.slice(0, 4000 - added.length - 1)}\n${added}`,
-        classifyStatus: "PENDING",
-        classifyTries: 0,
-        nextClassifyAt: null,
-        lockedUntil: null,
-        ...(urgent ? { isComplaint: true } : {}),
-      },
-    })
-    if (urgent) {
-      await escalateTicket(tx, current, { priority: "CRITICAL", reason: "The guest sent a follow-up reporting a safety or theft problem.", reopen: true }, now)
-    }
-  })
-}
-
 async function onText(phone: string, input: InboundFeedback, now: Date): Promise<FeedbackReply | null> {
   const text = input.text.trim()
   const { optOut: wantsOut, rest } = splitOptOut(text)
@@ -190,14 +168,27 @@ async function onFeedbackText(phone: string, text: string, input: InboundFeedbac
   if (request.status === "SUBMITTED") {
     const recent = await prisma.feedback.findUnique({ where: { reservationId: request.reservationId } })
     if (!recent) return null
+    // The guest answered our message, or tapped Share again: what they send now is about this stay.
+    const tappedSince = !!request.shareRequestedAt && request.shareRequestedAt > recent.createdAt && now.getTime() - request.shareRequestedAt.getTime() < 48 * HOUR
     if (urgent) {
       if ((await isTeamMember(phone)) || (await hasActiveStay(request.guestId, request.reservationId, now))) return null
+    } else if (direct || tappedSince) {
+      if (STAFF_COMMAND.test(text) && (await isTeamMember(phone))) return null
     } else {
-      // A second message shortly after the first belongs to the same feedback.
-      if (recent.source !== "WHATSAPP" || now.getTime() - recent.createdAt.getTime() > APPEND_WINDOW_MS) return null
+      // Unprompted: shortly after their own message, or after one sent on the web (perhaps not by them).
+      const fromPortal = recent.source === "PORTAL"
+      const since = Math.max(recent.createdAt.getTime(), fromPortal ? (request.lastSentAt?.getTime() ?? 0) : 0)
+      if (now.getTime() - since > (fromPortal ? AFTER_PORTAL_WINDOW_MS : APPEND_WINDOW_MS)) return null
+      if (fromPortal && (await hasActiveStay(request.guestId, request.reservationId, now))) return null
       if ((await isTeamMember(phone)) || !(await isFeedbackMessage(text))) return null
     }
-    await saving(() => appendToFeedback(recent.id, text, urgent, now))
+    await saving(() =>
+      recordUpdate(
+        recent.id,
+        { source: "WHATSAPP", externalId: input.messageSid, kind: "ADDITION", text: text.slice(0, 4000), rating: parseRating(text), senderVerified: true },
+        now,
+      ),
+    )
     return { reply: urgent ? REPLIES.urgent : REPLIES.added, feedbackId: recent.id }
   }
 

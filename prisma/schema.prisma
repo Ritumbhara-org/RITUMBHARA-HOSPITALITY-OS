@@ -1216,6 +1216,8 @@ model Feedback {
   reviewReasons  String[]  @default([]) // why a person should look first (lib/feedback/review-reasons.ts)
   reviewedAt     DateTime?
   reviewedBy     String?
+  repeats        Int       @default(0) // the same words sent again
+  lastRepeatAt   DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1225,10 +1227,40 @@ model Feedback {
   guest       Guest?           @relation(fields: [guestId], references: [id], onDelete: SetNull)
   property    Property         @relation(fields: [propertyId], references: [id])
   ticket      Ticket?          @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  updates     FeedbackUpdate[]
 
   @@unique([source, externalId])
   @@index([propertyId, createdAt])
   @@index([classifyStatus, nextClassifyAt])
+}
+
+// Anything sent for a stay after the first feedback. Rows are only added: the original Feedback is never edited.
+model FeedbackUpdate {
+  id             String             @id @default(cuid())
+  feedbackId     String
+  sequence       Int // the original is 1
+  source         FeedbackSource
+  externalId     String?            @unique // Twilio MessageSid
+  kind           String             @default("ADDITION") // ADDITION | CORRECTION (CHECK constraint)
+  text           String             @db.Text
+  rating         Int?
+  senderVerified Boolean
+  contentHash    String
+  repeats        Int                @default(0) // the same words sent again
+  lastRepeatAt   DateTime?
+  flags          String[]           @default([])
+  sentiment      FeedbackSentiment?
+  summary        String?
+  isComplaint    Boolean?
+  lockedUntil    DateTime?
+  processedAt    DateTime?
+  createdAt      DateTime           @default(now())
+
+  feedback Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+
+  @@unique([feedbackId, sequence])
+  @@unique([feedbackId, contentHash])
+  @@index([processedAt, createdAt])
 }
 
 // One row per inbound Twilio message, so a retried webhook is processed once. Pruned after 30 days.

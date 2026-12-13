@@ -15,11 +15,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     const { id } = await params
     if (id.length > 64) return NextResponse.json({ error: "Feedback is not open for this stay." }, { status: 403 })
-    if (!(await allowFeedbackAttempt(clientIp(request), id))) {
+    const verified = Boolean(await stayViewer(id).catch(() => null))
+    if (!(await allowFeedbackAttempt(clientIp(request), id, verified))) {
       return NextResponse.json({ error: "Too many tries. Please wait an hour, or call us on 9503002629." }, { status: 429 })
     }
     const body = await request.json().catch(() => null)
-    const verified = Boolean(await stayViewer(id).catch(() => null))
     const result = await submitPortalFeedback(id, body, new Date(), { verified })
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
     after(() => processFeedback(result.feedbackId))

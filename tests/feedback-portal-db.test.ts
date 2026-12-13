@@ -1,6 +1,6 @@
 // Post-stay feedback from the guest portal, without a WhatsApp code, against a real PostgreSQL database.
 // The AI model, email and Twilio are faked. Needs FEEDBACK_TEST_DATABASE_URL (a scratch database with the OS
-// schema and the prisma/sql files of 2026-12-13 to 2026-12-16). The tests TRUNCATE tables.
+// schema and the prisma/sql files of 2026-12-13 to 2026-12-17). The tests TRUNCATE tables.
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 import { test, mock, before, beforeEach, after } from "node:test"
 import assert from "node:assert/strict"
@@ -13,7 +13,7 @@ const DB_URL = process.env.FEEDBACK_TEST_DATABASE_URL || ""
 const skip = !DB_URL && "FEEDBACK_TEST_DATABASE_URL not set"
 
 const TABLES = [
-  "MessageClaim", "Feedback", "FeedbackSend", "FeedbackRequest", "GuestMessagingPreference", "TicketAuditLog", "Ticket",
+  "MessageClaim", "FeedbackUpdate", "Feedback", "FeedbackSend", "FeedbackRequest", "GuestMessagingPreference", "TicketAuditLog", "Ticket",
   "AdminNotification", "WhatsAppMessage", "Reservation", "Guest", "Unit", "Property",
 ]
 const HOUR = 3_600_000
@@ -198,37 +198,147 @@ test("invalid booking references get one plain answer and store nothing", { skip
   assert.equal(await prisma.ticket.count(), 0)
 })
 
-test("duplicates: resend, double tap and a different second message", { skip }, async () => {
-  const r = await stay()
-  const both = await Promise.all([post(r.id, { text: "Dirty bathroom" }), post(r.id, { text: "Dirty bathroom" })])
-  assert.deepEqual(both.map((b) => b.status).sort(), [200, 409])
-  assert.equal((await post(r.id, { text: "Dirty bathroom" })).status, 409)
-  assert.deepEqual((await one()).reviewReasons, [], "the same words again are not suspicious")
+const updates = () => prisma.feedbackUpdate.findMany({ orderBy: { sequence: "asc" } })
+const ticketNotes = async () => (await prisma.ticketAuditLog.findMany({ orderBy: { createdAt: "asc" } })).map((l: { notes: string }) => l.notes).join("\n")
+const praise = () => verdict({ sentiment: "POSITIVE", isComplaint: false, issueTypes: ["STAFF"], summary: "Liked the stay." })
 
-  const other = await post(r.id, { text: "Actually it was wonderful" })
-  assert.equal(other.status, 409)
-  assert.doesNotMatch(other.body.error, /Dirty|Asha/)
-  const f = await one()
-  assert.deepEqual([f.text, f.reviewReasons], ["Dirty bathroom", ["SECOND_ATTEMPT"]])
+test("concurrent first submissions: one original, the other kept as an update, one ticket", { skip }, async () => {
+  const r = await stay()
+  const both = await Promise.all([post(r.id, { text: "The bathroom was dirty" }), post(r.id, { text: "The geyser did not work" })])
+  assert.deepEqual(both.map((b) => [b.status, b.body]), [[200, { success: true }], [200, { success: true }]])
   assert.equal(await prisma.feedback.count(), 1)
+  const [u] = await updates()
+  assert.deepEqual([u.sequence, u.kind, !!u.processedAt], [2, "ADDITION", true])
+  assert.deepEqual([(await one()).text, u.text].sort(), ["The bathroom was dirty", "The geyser did not work"])
   assert.equal(await prisma.ticket.count(), 1)
-  assert.equal(await prisma.adminNotification.count({ where: { type: "FEEDBACK_REVIEW" } }), 1)
 })
 
-test("a safety report after the first feedback is added and raises the ticket, not dropped", { skip }, async () => {
-  modelAnswer = () => verdict({ sentiment: "POSITIVE", isComplaint: false, summary: "Liked the stay." })
+test("many messages at once are all kept, numbered in order, on one ticket", { skip }, async () => {
+  const r = await stay()
+  await post(r.id, { text: "The room was dirty" })
+  const words = ["no hot water", "fan was broken", "bed was stained", "door did not lock", "very noisy"]
+  await Promise.all(words.map((w) => post(r.id, { text: "Also " + w })))
+  const rows = await updates()
+  assert.deepEqual(rows.map((u: { sequence: number }) => u.sequence), [2, 3, 4, 5, 6])
+  assert.deepEqual(rows.map((u: { text: string }) => u.text).sort(), words.map((w) => "Also " + w).sort())
+  assert.ok(rows.every((u: { processedAt: Date | null }) => u.processedAt))
+  assert.equal(await prisma.ticket.count(), 1)
+  assert.equal(await prisma.ticketAuditLog.count({ where: { action: "FEEDBACK_UPDATE" } }), 5)
+  assert.ok(emails.length <= 4, "later non-urgent messages stop emailing the team: " + emails.length)
+})
+
+test("duplicate submissions are counted, not stored twice and not dropped", { skip }, async () => {
+  const r = await stay()
+  await Promise.all([post(r.id, { text: "Dirty bathroom" }), post(r.id, { text: "Dirty bathroom" })])
+  assert.equal((await post(r.id, { text: "  dirty   BATHROOM " })).status, 200)
+  assert.deepEqual([await prisma.feedback.count(), (await updates()).length, (await one()).repeats], [1, 0, 2])
+  assert.deepEqual((await one()).reviewReasons, [], "the same words again are not suspicious")
+  await Promise.all([post(r.id, { text: "AC was broken too" }), post(r.id, { text: "AC was broken too" })])
+  const rows = await updates()
+  assert.deepEqual([rows.length, rows[0].repeats], [1, 1])
+  assert.equal(await prisma.ticket.count(), 1)
+})
+
+test("a correction is recorded beside the original and cannot withdraw the complaint", { skip }, async () => {
+  const r = await stay()
+  await post(r.id, { text: "The bathroom was filthy", rating: 1 })
+  const original = await one()
+  const ticket = await prisma.ticket.findFirst()
+  await prisma.feedback.updateMany({ data: { reviewedAt: new Date(), reviewedBy: "admin" } })
+  modelAnswer = praise
+  assert.equal((await post(r.id, { text: "Sorry, it was wonderful", rating: 5, kind: "correction" })).status, 200)
+
+  const f = await one()
+  assert.deepEqual([f.text, f.rating, f.senderVerified, f.sentiment, f.summary, f.createdAt], [original.text, 1, false, "NEGATIVE", original.summary, original.createdAt])
+  assert.deepEqual([f.isComplaint, f.reviewedAt], [true, null])
+  for (const reason of ["SECOND_ATTEMPT", "CORRECTION", "CONFLICT"]) assert.ok(f.reviewReasons.includes(reason), reason)
+  const [u] = await updates()
+  assert.deepEqual([u.kind, u.rating, u.isComplaint], ["CORRECTION", 5, false])
+  const after = await prisma.ticket.findFirst()
+  assert.deepEqual([after.status, after.priority, after.description], [ticket.status, ticket.priority, ticket.description])
+  assert.match(await ticketNotes(), /Message 2 \(correction, guest portal, sent without a code\).*disagrees/)
+  assert.equal(await prisma.ticket.count(), 1)
+})
+
+test("someone else wrote praise first: the guest's complaint is kept and raises the stay's one ticket", { skip }, async () => {
+  modelAnswer = praise
+  const r = await stay()
+  await post(r.id, { text: "Lovely stay, all perfect", rating: 5 })
+  assert.equal(await prisma.ticket.count(), 0)
+  viewer = "+919876543201"
+  modelAnswer = () => verdict({ summary: "The geyser did not work." })
+  assert.equal((await post(r.id, { text: "The geyser never worked", rating: 2 })).status, 200)
+
+  const f = await one()
+  assert.deepEqual([f.text, f.sentiment, f.isComplaint], ["Lovely stay, all perfect", "POSITIVE", true])
+  const [u] = await updates()
+  assert.equal(u.senderVerified, true)
+  for (const reason of ["CONFLICT", "SENDER_DIFFERS"]) assert.ok(u.flags.includes(reason), reason)
+  const tickets = await prisma.ticket.findMany()
+  assert.equal(tickets.length, 1)
+  assert.equal(tickets[0].id, f.ticketId)
+  assert.match(tickets[0].description, /Message 2: The geyser did not work/)
+  assert.equal(emails.length, 1)
+  assert.match(emails[0].text, /Later messages: 1/)
+})
+
+test("the same words from a verified sender are kept for staff", { skip }, async () => {
+  const r = await stay()
+  await post(r.id, { text: "The room was dirty" })
+  viewer = "+919876543201"
+  await post(r.id, { text: "The room was dirty" })
+  const [u] = await updates()
+  assert.deepEqual([u.senderVerified, u.flags.includes("SENDER_DIFFERS")], [true, true])
+  assert.equal(await prisma.ticket.count(), 1)
+})
+
+test("a safety report sent later raises the one ticket to critical; a finished ticket reopens only for that", { skip }, async () => {
+  const r = await stay()
+  await post(r.id, { text: "The towels were dirty" })
+  await prisma.ticket.updateMany({ data: { status: "RESOLVED" } })
+  await post(r.id, { text: "The soap was missing as well" })
+  assert.equal((await prisma.ticket.findFirst()).status, "RESOLVED", "staff decide")
+  assert.equal(await prisma.feedbackUpdate.count(), 1)
+  await post(r.id, { text: "My laptop was stolen from the room" })
+  const ticket = await prisma.ticket.findFirst()
+  assert.deepEqual([await prisma.ticket.count(), ticket.status, ticket.priority], [1, "REOPENED", "CRITICAL"])
+})
+
+test("an update is not lost when processing stops or the model is down; the scheduler finishes it once", { skip }, async () => {
+  modelAnswer = praise
   const r = await stay()
   await post(r.id, { text: "Nice place", rating: 5 })
-  assert.equal(await prisma.ticket.count(), 0)
-  modelAnswer = () => verdict({ summary: "Reports a theft." })
-  assert.equal((await post(r.id, { text: "My laptop was stolen from the room" })).status, 200)
   const f = await one()
-  assert.match(f.text, /Nice place\n.*stolen/)
-  assert.equal(f.isComplaint, true)
-  assert.ok(f.reviewReasons.includes("SECOND_ATTEMPT"))
-  assert.equal((await prisma.ticket.findFirst()).priority, "CRITICAL")
+  const { recordUpdate } = await import("../lib/feedback/updates")
+  await recordUpdate(f.id, { source: "PORTAL", kind: "ADDITION", text: "The shower was broken", rating: null, senderVerified: false })
+  assert.ok((await one()).reviewReasons.includes("SECOND_ATTEMPT"), "in the review list before any processing")
+  modelAnswer = () => { throw new Error("groq unavailable") }
+  await Promise.all([L.process.processPending(), L.process.processPending()])
+  await L.process.processPending(new Date(Date.now() + HOUR))
+  assert.equal(await prisma.ticket.count(), 1)
+  assert.equal(await prisma.ticketAuditLog.count({ where: { action: "FEEDBACK_UPDATE" } }), 1)
+  assert.ok((await updates())[0].processedAt)
+})
+
+test("later messages follow the same eligibility and tell the sender nothing", { skip }, async () => {
+  const r = await stay()
+  await post(r.id, { text: "The room was dirty" })
+  const res = await post(r.id, { text: "Something quite different" })
+  assert.deepEqual(res, { status: 200, body: { success: true } })
   await prisma.reservation.update({ where: { id: r.id }, data: { checkOut: ago(24 * 45) } })
-  assert.equal((await post(r.id, { text: "There was a fire in the kitchen" })).status, 409, "not from an old link")
+  assert.equal(await L.portal.portalState(r.id), "closed")
+  assert.equal((await post(r.id, { text: "There was a fire in the kitchen" })).status, 403, "not from an old link")
+  await prisma.reservation.update({ where: { id: r.id }, data: { checkOut: ago(24), status: "CANCELLED" } })
+  assert.equal((await post(r.id, { text: "Another message here" })).status, 403)
+  assert.equal(await prisma.feedbackUpdate.count(), 1)
+})
+
+test("using up the link's allowance does not block a sender who verified", { skip }, async () => {
+  const r = await stay()
+  for (let i = 0; i < 10; i++) assert.equal((await post(r.id, { text: "Dirty room" })).status, 200)
+  assert.equal((await post(r.id, { text: "Dirty room" }, { ip: "192.0.2.20" })).status, 429)
+  viewer = "+919876543201"
+  assert.equal((await post(r.id, { text: "This is my own complaint" }, { ip: "192.0.2.21" })).status, 200)
 })
 
 test("suspicious submissions are kept and flagged for staff, and still ticketed", { skip }, async () => {

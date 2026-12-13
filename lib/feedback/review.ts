@@ -47,7 +47,7 @@ export async function submissionReasons(text: string, booking: Booking, now: Dat
 }
 
 /** Adds reasons and tells the team, once per new reason. Never throws into the caller's work. */
-export async function flagForReview(feedbackId: string, reasons: ReviewReason[]): Promise<void> {
+export async function flagForReview(feedbackId: string, reasons: ReviewReason[]): Promise<boolean> {
   let added = false
   for (const reason of reasons) {
     const result = await prisma.feedback.updateMany({
@@ -56,7 +56,13 @@ export async function flagForReview(feedbackId: string, reasons: ReviewReason[])
     })
     added = added || result.count > 0
   }
-  if (!added) return
+  if (!added) return false
+  await alertReview(feedbackId)
+  return true
+}
+
+/** Puts "Feedback to review" in the admin bell. */
+export async function alertReview(feedbackId: string): Promise<void> {
   const f = await prisma.feedback.findUnique({ where: { id: feedbackId }, select: { propertyId: true, property: { select: { name: true } } } })
   if (f) await notifyAdmin(feedbackNeedsReview({ feedbackId, propertyName: f.property.name, propertyId: f.propertyId }))
 }

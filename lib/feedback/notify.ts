@@ -13,7 +13,7 @@ export const MAX_EMAIL_ATTEMPTS = 5
 async function load(feedbackId: string) {
   return prisma.feedback.findUnique({
     where: { id: feedbackId },
-    include: { ticket: true, property: true, reservation: { include: { unit: true } } },
+    include: { ticket: true, property: true, reservation: { include: { unit: true } }, _count: { select: { updates: true } } },
   })
 }
 
@@ -98,6 +98,7 @@ export async function emailTeam(feedbackId: string, now: Date = new Date(), fetc
         `Priority: ${f.ticket.priority}`,
         `Sentiment: ${f.sentiment ?? "not classified"}`,
         `Summary: ${f.summary ?? "See the feedback record."}`,
+        ...(f._count.updates ? [`Later messages: ${f._count.updates}. Read them on the Feedback page.`] : []),
         ...(f.reviewReasons.length && !f.reviewedAt
           ? [`Check before acting: ${(f.reviewReasons as ReviewReason[]).map((r) => REVIEW_REASONS[r] ?? r).join("; ")}.`]
           : []),

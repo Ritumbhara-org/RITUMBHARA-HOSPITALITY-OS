@@ -15,7 +15,7 @@ const DB_URL = process.env.FEEDBACK_TEST_DATABASE_URL || ""
 const skip = !DB_URL && "FEEDBACK_TEST_DATABASE_URL not set"
 
 const TABLES = [
-  "Feedback", "FeedbackSend", "FeedbackRequest", "GuestMessagingPreference", "TwilioInboundEvent", "TicketAuditLog", "Ticket",
+  "FeedbackUpdate", "Feedback", "FeedbackSend", "FeedbackRequest", "GuestMessagingPreference", "TwilioInboundEvent", "TicketAuditLog", "Ticket",
   "AdminNotification", "WhatsAppMessage", "TeamMember", "Reservation", "Guest", "Unit", "Property",
 ]
 const WEBHOOK = "https://os.example.com/api/whatsapp/webhook"
@@ -264,8 +264,8 @@ test("feedback is stored once, stops reminders, and becomes one ticket, one aler
   await L.requests.sendAllDue(later(1))
   assert.equal(sends.length, 1)
   const second = await L.portal.submitPortalFeedback(reservation.id, { text: "another one" }, NOON)
-  assert.equal(second.ok, false)
-  assert.equal((second as { status: number }).status, 409)
+  assert.equal(second.ok, true)
+  assert.deepEqual([await prisma.feedback.count(), await prisma.feedbackUpdate.count()], [1, 1])
 })
 
 test("a positive review gets a suggested reply and no ticket", { skip }, async () => {
@@ -532,7 +532,9 @@ test("follow-up: 'my bag was stolen' hours later raises the same ticket and aler
   assert.equal(ticket.priority, "CRITICAL")
   assert.match(ticket.description, /stolen/)
   assert.equal(emails.length, before + 1)
-  assert.equal((await prisma.feedback.findUnique({ where: { id } })).text, "The sheets were stained\nmy bag was stolen")
+  assert.equal((await prisma.feedback.findUnique({ where: { id } })).text, "The sheets were stained", "the original is not edited")
+  const later_ = await prisma.feedbackUpdate.findMany()
+  assert.deepEqual(later_.map((u: any) => [u.text, u.source, u.senderVerified, u.repeats]), [["my bag was stolen", "WHATSAPP", true, 1]])
 })
 
 test("follow-up: a resolved complaint is reopened by an urgent message, not by an ordinary one", { skip }, async () => {
@@ -634,8 +636,8 @@ test("portal: a failed save stores nothing and a second try saves once", { skip 
     await repair()
   }
   assert.equal((await L.portal.submitPortalFeedback(r.id, { text: "Dirty room" }, NOON)).ok, true)
-  assert.equal((await L.portal.submitPortalFeedback(r.id, { text: "Dirty room" }, NOON)).ok, false)
-  assert.equal(await prisma.feedback.count(), 1)
+  assert.equal((await L.portal.submitPortalFeedback(r.id, { text: "Dirty room" }, NOON)).ok, true)
+  assert.deepEqual([await prisma.feedback.count(), await prisma.feedbackUpdate.count(), (await prisma.feedback.findFirst()).repeats], [1, 0, 1])
 })
 
 test("delivery: an undelivered message is not shown as waiting for the guest", { skip }, async () => {
@@ -701,3 +703,31 @@ test("ownership: another number's urgent message cannot reach this guest's compl
   }
   assert.equal(await snapshot(), before)
 })
+
+test("WhatsApp after a web submission: the guest's complaint is kept as an update on one ticket", { skip }, async () => {
+  const { reservation } = await asked()
+  modelAnswer = () => verdict({ sentiment: "POSITIVE", isComplaint: false, summary: "Liked the stay." })
+  const first = (await L.portal.submitPortalFeedback(reservation.id, { text: "All good", rating: 5 }, NOON)) as { feedbackId: string }
+  await L.process.processFeedback(first.feedbackId, NOON)
+  assert.equal(await prisma.ticket.count(), 0)
+
+  modelAnswer = () => JSON.stringify({ isFeedback: false })
+  assert.equal(await say("Can I book again next month?", "SM-q", later(1)), null, "a question still goes to the chat")
+
+  assert.equal((await tap("fb_share", "SM-share", later(2)))!.reply, L.inbound.REPLIES.share)
+  modelAnswer = () => verdict({ summary: "The room was dirty." })
+  const reply = await say("The room was dirty when we arrived", "SM-own", later(3))
+  assert.equal(reply!.reply, L.inbound.REPLIES.added)
+  await L.process.processFeedback(reply!.feedbackId!, later(3))
+
+  assert.equal((await prisma.feedback.findFirst()).text, "All good")
+  const [u] = await prisma.feedbackUpdate.findMany()
+  assert.deepEqual([u.source, u.senderVerified, u.flags.includes("CONFLICT")], ["WHATSAPP", true, true])
+  assert.equal(await prisma.ticket.count(), 1)
+
+  // The same provider message delivered again adds nothing.
+  await say("The room was dirty when we arrived", "SM-own", later(3.1))
+  assert.deepEqual([await prisma.feedbackUpdate.count(), (await prisma.feedbackUpdate.findFirst()).repeats], [1, 0])
+  assert.equal(sends.length, 1, "nothing else was sent to the guest")
+})
+

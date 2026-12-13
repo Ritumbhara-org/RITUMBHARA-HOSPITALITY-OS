@@ -31,8 +31,18 @@ function subcategory(issueTypes: string[]): string {
   return [FEEDBACK_SUBCATEGORY, issueTypes.join(", ")].filter(Boolean).join(": ")
 }
 
-function description(summary: string | null): string {
-  return `Guest feedback: ${summary || "See the feedback record for details."}`
+/** The first summary, then any later messages that report a problem. */
+export async function ticketDescription(tx: Tx, feedback: { id: string; summary: string | null }): Promise<string> {
+  const later: { sequence: number; summary: string | null }[] = await tx.feedbackUpdate.findMany({
+    where: { feedbackId: feedback.id, isComplaint: true },
+    select: { sequence: true, summary: true },
+    orderBy: { sequence: "desc" },
+    take: 5,
+  })
+  return [
+    `Guest feedback: ${feedback.summary || "See the feedback record for details."}`,
+    ...later.reverse().map((u) => `Message ${u.sequence}: ${u.summary || "see the feedback record."}`),
+  ].join("\n")
 }
 
 /** Makes the bell and email go out again for a complaint the team has already been told about. */
@@ -67,7 +77,7 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
         reporterType: "GUEST",
         category: "GUEST_COMPLAINT",
         subcategory: subcategory(feedback.issueTypes),
-        description: description(feedback.summary),
+        description: await ticketDescription(tx, feedback),
         priority,
         status: "OPEN",
         slaDeadline: new Date(now.getTime() + SLA_HOURS[priority] * HOUR),
@@ -145,7 +155,7 @@ export async function refreshTicket(feedbackId: string, now: Date = new Date()):
     if (!ticket || CLOSED.includes(ticket.status)) return
     await tx.ticket.update({
       where: { id: ticket.id },
-      data: { subcategory: subcategory(feedback.issueTypes), description: description(feedback.summary) },
+      data: { subcategory: subcategory(feedback.issueTypes), description: await ticketDescription(tx, feedback) },
     })
     const priority = complaintPriority(feedback)
     if (RANK[priority] > RANK[ticket.priority]) {

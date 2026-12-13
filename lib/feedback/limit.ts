@@ -26,11 +26,14 @@ async function takeSlot(scope: string, value: string, max: number, now: Date): P
   return false
 }
 
-/** False when this address or booking has tried too often this hour. */
-export async function allowFeedbackAttempt(address: string, reservationId: string, now: Date = new Date()): Promise<boolean> {
+/**
+ * False when this address or booking has tried too often this hour. A sender who proved the booking's number has a
+ * separate booking allowance, so someone else with the link cannot use it up.
+ */
+export async function allowFeedbackAttempt(address: string, reservationId: string, verified = false, now: Date = new Date()): Promise<boolean> {
   try {
     // The address first: a caller making up booking references stops there.
-    return (await takeSlot("feedback-ip", address, PER_ADDRESS_PER_HOUR, now)) && (await takeSlot("feedback-booking", reservationId, PER_BOOKING_PER_HOUR, now))
+    return (await takeSlot("feedback-ip", address, PER_ADDRESS_PER_HOUR, now)) && (await takeSlot(verified ? "feedback-verified" : "feedback-booking", reservationId, PER_BOOKING_PER_HOUR, now))
   } catch (error) {
     // A guest must still be able to complain if the limit cannot be checked; one feedback per booking still holds.
     console.error("[Feedback] rate limit unavailable:", (error as Error)?.name)

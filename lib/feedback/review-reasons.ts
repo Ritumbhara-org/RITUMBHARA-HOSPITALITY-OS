@@ -7,7 +7,10 @@ export const REVIEW_REASONS = {
   REPEATED_TEXT: "Same words sent for another booking",
   IDENTITY: "Guest identity is unclear (no usable or a shared number)",
   BOOKING_OPEN: "Booking was never marked checked in or out",
-  SECOND_ATTEMPT: "Someone tried to send different feedback for this stay",
+  SECOND_ATTEMPT: "More was sent after the first message",
+  CONFLICT: "A later message disagrees with the first",
+  CORRECTION: "The sender asked to correct the first message",
+  SENDER_DIFFERS: "Verified and unverified messages for the same stay",
   RATING_MISMATCH: "Rating and words disagree",
   UNCLASSIFIED: "Could not be classified automatically",
 } as const
