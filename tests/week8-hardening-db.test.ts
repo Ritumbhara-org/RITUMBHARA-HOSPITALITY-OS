@@ -176,3 +176,12 @@ test("a Hostex correction leaves a record and refuses a changed source", { skip 
   assert.equal(log[0].actor, "desk")
   assert.deepEqual(Object.keys(log[0].details).sort(), ["fromGuestId", "reservationId", "toGuestId"])
 })
+
+test("the right code sent many times at once works once and never reads as locked", { skip }, async () => {
+  const { issueOtp, verifyOtp } = await import("../lib/loyalty/otp")
+  const issued = await issueOtp({ purpose: "STAY", phone: PHONE, ip: null })
+  assert.ok(issued.ok)
+  const results = await together(6, () => verifyOtp({ purpose: "STAY", phone: PHONE, code: (issued as any).code }))
+  assert.equal(results.filter((r) => r.ok).length, 1)
+  assert.equal(results.filter((r) => !r.ok && (r as any).locked).length, 0)
+})

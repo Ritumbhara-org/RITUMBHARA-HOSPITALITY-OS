@@ -83,7 +83,13 @@ export async function verifyOtp(input: { purpose: OtpPurpose; phone: string; cod
     where: { id: otp.id, consumedAt: null, lockedAt: null, attempts: { lt: OTP_MAX_ATTEMPTS } },
     data: { attempts: { increment: 1 } },
   })
-  if (counted.count === 0) return { ok: false, status: 423, error: "Too many wrong codes. Please request a new code.", locked: true }
+  if (counted.count === 0) {
+    // Not necessarily wrong codes: the same code sent twice may just have been used. Only a real lock reports
+    // "locked", because callers cancel what the code was for when they see it.
+    const now = await prisma.loyaltyOtp.findUniqueOrThrow({ where: { id: otp.id } })
+    if (now.lockedAt) return { ok: false, status: 423, error: "Too many wrong codes. Please request a new code.", locked: true }
+    return { ok: false, status: 400, error: now.consumedAt ? "This code has already been used. Please request a new one." : "Please request a new code." }
+  }
 
   if (!codeMatches(otp.id, code, otp.codeHash)) {
     const updated = await prisma.loyaltyOtp.findUniqueOrThrow({ where: { id: otp.id } })

@@ -261,7 +261,11 @@ test("arrival message: off by default, inside 10-20 IST only, once per booking",
   assert.equal((await runArrivalWifi(istNow("11:00"))).skipped, "not enabled")
   for (const time of ["09:59", "20:00", "23:00"]) assert.equal((await arrival(istNow(time))).sent, 0, time)
   assert.equal(templates.length, 0)
-  const runs = await Promise.all([arrival(), arrival()])
+  // One environment for both runs: the helper restores it after each call, which raced when two ran together.
+  Object.assign(process.env, arrivalEnv)
+  const runs = await Promise.all([runArrivalWifi(istNow("11:00")), runArrivalWifi(istNow("11:00"))]).finally(() => {
+    for (const k of Object.keys(arrivalEnv)) delete process.env[k]
+  })
   assert.equal(runs[0].sent + runs[1].sent, 1)
   assert.equal((await arrival()).sent, 0)
   assert.equal(templates.length, 1)
