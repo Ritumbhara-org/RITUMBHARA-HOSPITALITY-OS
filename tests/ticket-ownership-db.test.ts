@@ -29,8 +29,11 @@ let prisma: any
 let modelSays: unknown[] = []
 const sent: { to: string; text: string }[] = []
 
+let session = ""
+
 before(async () => {
   if (skip) return
+  process.env.ADMIN_SESSION_SECRET = "test-only-session-secret-0123456789abcdef"
   Object.assign(process.env, { TWILIO_AUTH_TOKEN: TOKEN, TWILIO_WEBHOOK_URL: WEBHOOK, TWILIO_SIGNATURE_MODE: "enforce" })
   for (const name of ["FEEDBACK_ENABLED", "WHATSAPP_PROVIDER", "GUEST_MESSAGES_ASK_URL", "WEBSITE_LEAD_BOT_URL"]) delete process.env[name]
   if (process.env.FEEDBACK_TEST_PRISMA_WASM === "1") {
@@ -50,6 +53,7 @@ before(async () => {
     namedExports: { sendWhatsAppMessage: async (to: string, _type: string, text: string) => { sent.push({ to, text }); return { success: true } } },
   })
   mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: async () => {} } })
+  mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => (session ? { value: session } : undefined) }) } })
 })
 
 after(async () => {
@@ -270,6 +274,10 @@ test("staff WhatsApp commands still work, including on an internal ticket assign
 })
 
 async function portalReopen(reservationId: string) {
+  // A real verified session for this booking, so it is the ownership rules that are being tested.
+  const r = await prisma.reservation.findUnique({ where: { id: reservationId }, select: { guest: { select: { phone: true } } } })
+  const { createStayToken } = await import("../lib/guests/portal-auth")
+  session = createStayToken(reservationId, r.guest.phone)!.token
   modelSays = [{ tool_calls: [{ id: "t1", function: { name: "reopen_ticket", arguments: '{"reason":"still broken"}' } }] }, { content: "ok" }]
   const { POST } = await import("../app/api/stay/[id]/chat/route")
   return POST(

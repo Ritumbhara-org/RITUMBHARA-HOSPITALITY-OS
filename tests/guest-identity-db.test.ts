@@ -393,6 +393,8 @@ test("portal chat shares Wi-Fi only during the stay and never puts it in a promp
 
 test("a new portal request returns its ID and nothing else from the row", { skip }, async () => {
   const r = await stay()
+  const { createStayToken, STAY_COOKIE } = await import("../lib/guests/portal-auth")
+  jar.set(STAY_COOKIE, createStayToken(r.id, SHARED)!.token)
   const { POST } = await import("../app/api/stay/[id]/tickets/route")
   const res = await POST(new Request("https://os.example.com/api/stay/x/tickets", { method: "POST", body: JSON.stringify({ category: "HOUSEKEEPING", description: "towels" }) }), { params: Promise.resolve({ id: r.id }) })
   assert.deepEqual(Object.keys(await res.json()).sort(), ["success", "ticketId"])

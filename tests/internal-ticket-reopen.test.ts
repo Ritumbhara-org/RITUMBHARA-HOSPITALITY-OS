@@ -38,6 +38,9 @@ mock.module(mod("lib/events/bus.ts"), { namedExports: { eventBus: { emit: async 
 mock.module(mod("lib/whatsapp/client.ts"), { namedExports: { sendWhatsAppMessage: async () => ({}) } })
 mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: async () => {} } })
 
+// Reopening from the portal needs a verified session: stand one in, so this stays a test of which ticket is picked.
+mock.module(mod("lib/guests/portal-auth.ts"), { namedExports: { stayViewer: async () => guest.phone, isPortalOpen: () => true } })
+
 function reset(tickets: Ticket[]) {
   state.tickets = tickets
   state.updated = []

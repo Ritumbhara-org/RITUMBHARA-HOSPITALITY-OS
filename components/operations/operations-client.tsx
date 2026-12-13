@@ -168,6 +168,11 @@ function OperationsClientContent({
               {tr(ticket.status)}
             </span>
           )}
+          {ticket.subcategory === "EMERGENCY_UNVERIFIED" && (
+            <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-600 text-white">
+              {tr("UNVERIFIED")}
+            </span>
+          )}
           {isOverdue && (
             <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border border-red-200 dark:border-red-800">
               {tr("OVERDUE")}

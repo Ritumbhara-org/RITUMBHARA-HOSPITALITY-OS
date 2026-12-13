@@ -114,13 +114,15 @@ export function bookingCancelled(b: BookingFacts): NotificationDraft {
   }
 }
 
-export function ticketCreated(t: { ticketId: string; description: string; priority: string; category?: string | null; unitName?: string | null; propertyId?: string | null }): NotificationDraft {
+export function ticketCreated(t: { ticketId: string; description: string; priority: string; category?: string | null; subcategory?: string | null; unitName?: string | null; propertyId?: string | null }): NotificationDraft {
   const urgent = t.priority === "CRITICAL" || t.priority === "URGENT"
   const where = t.unitName ? ` · ${t.unitName}` : ""
   return {
     type: "TICKET_CREATED",
     severity: urgent ? "CRITICAL" : "ACTION",
-    title: `New guest request${where} · ${t.priority.toLowerCase()} priority`,
+    title: t.subcategory?.startsWith("EMERGENCY")
+      ? `${t.subcategory === "EMERGENCY_UNVERIFIED" ? "UNVERIFIED emergency" : "Emergency"}${where}`
+      : `New guest request${where} · ${t.priority.toLowerCase()} priority`,
     body: clip(t.description, 200),
     href: "/operations",
     groupKey: `ticket:${t.ticketId}`,

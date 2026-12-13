@@ -23,6 +23,7 @@ import {
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FeedbackCard } from "./feedback-card";
+import { EmergencyCard } from "./emergency-card";
 import { VerifyCard } from "./verify-card";
 import type { PortalStay } from "@/lib/guests/portal";
 
@@ -42,6 +43,23 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
   const [isChatLoading, setIsChatLoading] = useState(false);
 
   const membership = stay.membership;
+
+  // Routine requests need a verified number. Emergencies don't.
+  const askToVerify = () => {
+    toast.info("Verify your number first. Can't get the code? Message us on WhatsApp.");
+    document.getElementById("verify")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const showRequestError = async (res: Response, fallback: string) => {
+    const data = await res.json().catch(() => null);
+    if (data?.code === "VERIFY_REQUIRED") {
+      // The session ran out while the page was open.
+      setIsHousekeepingOpen(false);
+      setIsIssueOpen(false);
+      router.refresh();
+    }
+    toast.error(data?.error || fallback);
+  };
 
   const handleJoinMembership = async () => {
     setIsJoining(true);
@@ -109,7 +127,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
         toast.success("Housekeeping requested! Our team will be there soon.");
         setIsHousekeepingOpen(false);
       } else {
-        toast.error("Failed to request housekeeping. Please try again.");
+        await showRequestError(res, "Failed to request housekeeping. Please try again.");
       }
     } catch (e) {
       toast.error("An error occurred.");
@@ -133,11 +151,11 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
         })
       });
       if (res.ok) {
-        toast.success("Issue reported! Our team has been notified via WhatsApp.");
+        toast.success("Issue reported! Our team has been notified.");
         setIsIssueOpen(false);
         setIssueDesc("");
       } else {
-        toast.error("Failed to report issue. Please try again.");
+        await showRequestError(res, "Failed to report issue. Please try again.");
       }
     } catch (e) {
       toast.error("An error occurred.");
@@ -242,6 +260,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
       >
         {feedback !== "closed" && <FeedbackCard reservationId={stay.id} initialState={feedback} />}
         {!stay.verified && <VerifyCard reservationId={stay.id} />}
+        <EmergencyCard reservationId={stay.id} />
 
         
         {/* At a glance section */}
@@ -283,7 +302,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
           <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-3">At your service</h3>
           <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
             <button 
-              onClick={() => setIsHousekeepingOpen(true)}
+              onClick={() => (stay.verified ? setIsHousekeepingOpen(true) : askToVerify())}
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors border-b border-gray-50 text-left group"
             >
               <motion.div 
@@ -300,7 +319,7 @@ export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }:
             </button>
 
             <button 
-              onClick={() => setIsIssueOpen(true)}
+              onClick={() => (stay.verified ? setIsIssueOpen(true) : askToVerify())}
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors border-b border-gray-50 text-left group"
             >
               <motion.div 

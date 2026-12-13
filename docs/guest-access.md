@@ -52,7 +52,20 @@ Guests → Check Hostex guests. Opening the page changes nothing. A correction m
 
 ## Portal, free text and repeated sends
 
-- The booking link alone shows the property and directions. Name, room and dates need the code sent to the booking's phone. Raising a request does not.
+- The booking link alone shows the property and directions. Name, room, dates and routine requests need the code sent to the booking's phone. Emergency reports do not (see below).
 - Entry codes belong in the gate, door and Wi-Fi fields. Lines with a code are removed from check-out replies, ticket resolution messages and AI prompts, and broadcasts to guests that carry one are refused. The check is pattern based and can miss unusual wording.
 - Booking references: the OS code or the whole Hostex reservation code.
 - Automated booking and resolution messages are claimed in `MessageClaim` before sending (`prisma/sql/2026-12-15_message_claims.sql`). Apply that file before deploying.
+
+## Requests and emergency reports
+
+| | Verified (code sent to the booking's phone) | Link only |
+| --- | --- | --- |
+| Housekeeping, maintenance, chat requests, reopening | Yes | No |
+| Emergency report (fire, gas, electrical, medical, security, flooding, other urgent danger) | Yes | Yes, marked UNVERIFIED |
+
+- An unverified report names no guest and returns nothing about the booking. It is accepted only from 24 h before check-in to 48 h after check-out.
+- The team is told at once: admin alert and push, WhatsApp to a team member at the property, and email to `FEEDBACK_TEAM_EMAIL` if set. If none works, the reporter is told to call.
+- **Staff:** deal with the danger first. Confirm the guest and booking (for example by calling the number on the booking) before sharing anything or letting anyone in. Then open the ticket in Operations and use "Mark guest verified". Until then the guest is sent nothing about it.
+- Limits per booking: verified 5 requests an hour and 15 a day; unverified emergencies 3 an hour and 6 a day. A repeat within 10 minutes does not make a second ticket.
+- A guest who cannot get a code (no usable number, or WhatsApp sending is down) has to call or message the team for routine requests.
