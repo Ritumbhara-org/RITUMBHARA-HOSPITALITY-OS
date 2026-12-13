@@ -11,6 +11,8 @@ import { classifyFeedback, clearlyPositive, redact } from "./classify"
 import { feedbackConfig } from "./config"
 import { ensureComplaintTicket, isUrgent, refreshTicket } from "./tickets"
 import { MAX_BELL_TRIES, MAX_EMAIL_ATTEMPTS, emailTeam, notifyBell } from "./notify"
+import { flagForReview } from "./review"
+import { holdsCredential, roomSecrets } from "@/lib/guests/redact"
 
 export const MAX_CLASSIFY_TRIES = 5
 export const MAX_TICKET_TRIES = 8
@@ -39,20 +41,23 @@ async function classify(feedbackId: string, now: Date): Promise<void> {
     data: { lockedUntil: new Date(now.getTime() + 2 * 60 * 1000), classifyTries: { increment: 1 } },
   })
   if (claimed.count !== 1) return
-  const f = await prisma.feedback.findUnique({ where: { id: feedbackId }, include: { guest: true } })
+  const f = await prisma.feedback.findUnique({ where: { id: feedbackId }, include: { guest: true, reservation: { include: { unit: { include: { property: true } } } } } })
   if (!f) return
 
   // Only write the result if the text is still the text that was classified (a guest may have added to it).
   const where = { id: feedbackId, text: f.text }
   try {
     const c = await classifyFeedback(f.text, f.rating)
+    // The summary goes into tickets, alerts and email: never with a code or password in it.
+    const summary = redact(c.summary, f.guest?.name).slice(0, 400)
+    const safe = holdsCredential(summary, roomSecrets(f.reservation?.unit)) ? "See the feedback record." : summary
     await prisma.feedback.updateMany({
       where,
       data: {
         sentiment: c.sentiment,
         issueTypes: c.issueTypes,
         isComplaint: c.isComplaint || (f.rating !== null && f.rating <= 2) || isUrgent(f.text) || !!f.ticketId,
-        summary: redact(c.summary, f.guest?.name).slice(0, 400),
+        summary: safe,
         suggestedReply: c.suggestedReply,
         classifyStatus: "DONE",
         classifyError: null,
@@ -60,6 +65,8 @@ async function classify(feedbackId: string, now: Date): Promise<void> {
         lockedUntil: null,
       },
     })
+    const mismatch = f.rating !== null && ((f.rating >= 4 && c.sentiment === "NEGATIVE") || (f.rating <= 2 && c.sentiment === "POSITIVE"))
+    if (mismatch) await flagForReview(feedbackId, ["RATING_MISMATCH"])
   } catch (error) {
     const message = (error instanceof Error ? error.message : "classification failed").slice(0, 200)
     // The complaint goes to the team now. Classification is retried separately.
@@ -71,7 +78,10 @@ async function classify(feedbackId: string, now: Date): Promise<void> {
         ? { classifyStatus: "FAILED", classifyError: message, issueTypes: ["OTHER"], suggestedReply: FALLBACK_REPLY, lockedUntil: null }
         : { classifyError: message, nextClassifyAt: new Date(now.getTime() + f.classifyTries * 5 * 60 * 1000), lockedUntil: null },
     })
-    if (giveUp) await prisma.feedback.updateMany({ where: { id: feedbackId, isComplaint: null }, data: { isComplaint: false } })
+    if (giveUp) {
+      await prisma.feedback.updateMany({ where: { id: feedbackId, isComplaint: null }, data: { isComplaint: false } })
+      await flagForReview(feedbackId, ["UNCLASSIFIED"])
+    }
     console.error("[Feedback] classification failed for", feedbackId)
   }
 }

@@ -6,6 +6,7 @@ import { notifyAdmin, recordNotification } from "@/lib/notifications/service"
 import { complaintFeedback, complaintEmailFailed } from "@/lib/notifications/builders"
 import { resendConfigured, sendEmailReply } from "@/lib/inbox/email-send"
 import { feedbackConfig } from "./config"
+import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
 
 export const MAX_EMAIL_ATTEMPTS = 5
 
@@ -97,6 +98,10 @@ export async function emailTeam(feedbackId: string, now: Date = new Date(), fetc
         `Priority: ${f.ticket.priority}`,
         `Sentiment: ${f.sentiment ?? "not classified"}`,
         `Summary: ${f.summary ?? "See the feedback record."}`,
+        ...(f.reviewReasons.length && !f.reviewedAt
+          ? [`Check before acting: ${(f.reviewReasons as ReviewReason[]).map((r) => REVIEW_REASONS[r] ?? r).join("; ")}.`]
+          : []),
+        ...(f.senderVerified === false ? ["Sent from the booking link without a code."] : []),
         "",
         base ? `Open it: ${base}/operations?ticket=${f.ticket.id}` : "Open it in the OS under Operations.",
       ].join("\n"),

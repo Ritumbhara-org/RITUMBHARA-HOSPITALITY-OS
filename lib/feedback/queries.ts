@@ -10,6 +10,7 @@ export interface FeedbackFilters {
   sentiment?: string
   issue?: string
   complaint?: string
+  review?: string
   property?: string
   id?: string
 }
@@ -23,6 +24,7 @@ export function parseFilters(params: Record<string, string | string[] | undefine
     sentiment: (SENTIMENTS as readonly string[]).includes(one("sentiment")) ? one("sentiment") : undefined,
     issue: (ISSUE_TYPES as readonly string[]).includes(one("issue")) ? one("issue") : undefined,
     complaint: ["yes", "no"].includes(one("complaint")) ? one("complaint") : undefined,
+    review: one("review") === "needed" ? "needed" : undefined,
     property: one("property") || undefined,
     id: one("id") || undefined,
   }
@@ -35,6 +37,8 @@ const include = {
   ticket: { select: { id: true, status: true, priority: true } },
 } as const
 
+const NEEDS_REVIEW = { reviewReasons: { isEmpty: false }, reviewedAt: null }
+
 export async function feedbackOverview(f: FeedbackFilters) {
   const scope = f.property ? { propertyId: f.property } : {}
   const where = {
@@ -42,12 +46,14 @@ export async function feedbackOverview(f: FeedbackFilters) {
     ...(f.sentiment ? { sentiment: f.sentiment as never } : {}),
     ...(f.issue ? { issueTypes: { has: f.issue } } : {}),
     ...(f.complaint ? { isComplaint: f.complaint === "yes" } : {}),
+    ...(f.review ? NEEDS_REVIEW : {}),
   }
-  const [total, bySentiment, complaints, waiting, items, selected, requests, requestCounts, optOuts, properties] = await Promise.all([
+  const [total, bySentiment, complaints, waiting, toReview, items, selected, requests, requestCounts, optOuts, properties] = await Promise.all([
     prisma.feedback.count({ where: scope }),
     prisma.feedback.groupBy({ by: ["sentiment"], where: scope, _count: { _all: true } }),
     prisma.feedback.count({ where: { ...scope, isComplaint: true } }),
     prisma.feedback.count({ where: { ...scope, classifyStatus: { not: "DONE" } } }),
+    prisma.feedback.count({ where: { ...scope, ...NEEDS_REVIEW } }),
     prisma.feedback.findMany({ where, include, orderBy: { createdAt: "desc" }, take: PAGE_SIZE }),
     f.id ? prisma.feedback.findUnique({ where: { id: f.id }, include }) : Promise.resolve(null),
     prisma.feedbackRequest.findMany({
@@ -89,7 +95,7 @@ export async function feedbackOverview(f: FeedbackFilters) {
   if (!resendConfigured()) setup.push("RESEND_API_KEY, INBOX_FROM_EMAIL")
 
   return {
-    totals: { total, ...sentiment, complaints, waiting },
+    totals: { total, ...sentiment, complaints, waiting, toReview },
     items,
     selected,
     requests: requests.map((r) => ({ ...r, displayStatus: requestDisplayStatus(r) })),

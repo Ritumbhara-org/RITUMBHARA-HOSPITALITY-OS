@@ -10,6 +10,7 @@ export function FeedbackCard({ reservationId, initialState }: { reservationId: s
   const [rating, setRating] = useState<number | null>(null)
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
+  const [notice, setNotice] = useState("")
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -21,6 +22,7 @@ export function FeedbackCard({ reservationId, initialState }: { reservationId: s
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, rating }),
       })
+      if (res.status === 409) setNotice((await res.json().catch(() => null))?.error || "")
       if (res.ok || res.status === 409) setState("submitted")
       else toast.error((await res.json().catch(() => null))?.error || "Could not send your feedback.")
     } catch {
@@ -33,7 +35,7 @@ export function FeedbackCard({ reservationId, initialState }: { reservationId: s
   if (state === "submitted") {
     return (
       <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 text-center">
-        <p className="font-semibold text-gray-900">Thank you for your feedback.</p>
+        <p className="font-semibold text-gray-900">{notice || "Thank you for your feedback."}</p>
       </div>
     )
   }

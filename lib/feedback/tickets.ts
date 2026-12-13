@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { FEEDBACK_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
 import { HOUR } from "./rules"
 import { lockKey, type Tx } from "./store"
+import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
 
 export type TicketPriorityName = "CRITICAL" | "HIGH" | "MEDIUM"
 
@@ -76,7 +77,12 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
             actorId: "system",
             actorType: "MANAGEMENT",
             toStatus: "OPEN",
-            notes: `Created from feedback ${feedback.id}.` + (openTickets ? ` Guest has ${openTickets} other open ticket(s).` : ""),
+            notes: [
+              `Created from feedback ${feedback.id}.`,
+              openTickets ? `Guest has ${openTickets} other open ticket(s).` : "",
+              feedback.senderVerified === false ? "Sent from the booking link without a code." : "",
+              feedback.reviewReasons.length ? `Check before acting: ${(feedback.reviewReasons as ReviewReason[]).map((r) => REVIEW_REASONS[r] ?? r).join("; ")}.` : "",
+            ].filter(Boolean).join(" "),
           },
         },
       },

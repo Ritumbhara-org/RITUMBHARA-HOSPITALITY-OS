@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { useTr } from "@/components/i18n/language-provider"
-import { allowFeedbackMessages, markAsComplaint, resendComplaintEmail, retryClassification } from "@/app/actions/feedback"
+import { allowFeedbackMessages, markAsComplaint, markFeedbackReviewed, resendComplaintEmail, retryClassification } from "@/app/actions/feedback"
 import type { FeedbackOverview, FeedbackFilters } from "@/lib/feedback/queries"
+import { REVIEW_REASONS, type ReviewReason } from "@/lib/feedback/review-reasons"
 
 const ISSUES = ["CLEANLINESS", "STAFF", "FOOD", "ROOM", "SERVICE", "PRICING", "FACILITIES", "OTHER"]
 const SENTIMENTS = ["POSITIVE", "NEUTRAL", "NEGATIVE"]
@@ -78,6 +79,7 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
     ["Neutral", data.totals.NEUTRAL],
     ["Negative", data.totals.NEGATIVE],
     ["Complaints", data.totals.complaints],
+    ["To review", data.totals.toReview],
   ]
 
   return (
@@ -93,7 +95,7 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
         {cards.map(([label, value]) => (
           <div key={label} className="rounded-xl border border-border/60 bg-card p-4">
             <div className="text-xs text-muted-foreground">{tr(label)}</div>
@@ -102,13 +104,15 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
         ))}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <Filter label={tr("Sentiment")} value={filters.sentiment || ""} onChange={(v) => go({ sentiment: v || undefined })}
           options={[["", tr("All")], ...SENTIMENTS.map((x): [string, string] => [x, t(x)])]} />
         <Filter label={tr("Issue")} value={filters.issue || ""} onChange={(v) => go({ issue: v || undefined })}
           options={[["", tr("All")], ...ISSUES.map((x): [string, string] => [x, t(x)])]} />
         <Filter label={tr("Complaint")} value={filters.complaint || ""} onChange={(v) => go({ complaint: v || undefined })}
           options={[["", tr("All")], ["yes", tr("Complaints only")], ["no", tr("Not complaints")]]} />
+        <Filter label={tr("Review")} value={filters.review || ""} onChange={(v) => go({ review: v || undefined })}
+          options={[["", tr("All")], ["needed", tr("Needs review")]]} />
         <Filter label={tr("Property")} value={filters.property || ""} onChange={(v) => go({ property: v || undefined })}
           options={[["", tr("All")], ...data.properties.map((p): [string, string] => [p.id, p.name])]} />
       </div>
@@ -123,6 +127,7 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
                 {f.sentiment ? <Badge tone={TONE[f.sentiment]}>{t(f.sentiment)}</Badge> : <Badge>{tr("Not classified")}</Badge>}
                 {f.isComplaint && <Badge tone={TONE.NEGATIVE}>{tr("Complaint")}</Badge>}
                 {f.rating && <Badge>{f.rating}/5</Badge>}
+                {f.reviewReasons.length > 0 && !f.reviewedAt && <Badge tone={TONE.NEGATIVE}>{tr("Needs review")}</Badge>}
                 <span className="ml-auto text-[11px] text-muted-foreground">{when(f.createdAt)}</span>
               </div>
               <p className="mt-2 line-clamp-2 text-sm">{f.text}</p>
@@ -150,6 +155,21 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
               {s.rating && <Badge>{s.rating}/5</Badge>}
               {s.issueTypes.map((i) => <Badge key={i}>{t(i)}</Badge>)}
             </div>
+
+            {s.senderVerified === false && <p className="text-xs text-muted-foreground">{tr("Sent from the booking link without a WhatsApp code.")}</p>}
+            {s.reviewReasons.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-amber-500/40 p-3 text-sm">
+                <div className="font-semibold">{tr("Check before acting")}</div>
+                <ul className="list-disc pl-4">
+                  {s.reviewReasons.map((r) => <li key={r}>{tr(REVIEW_REASONS[r as ReviewReason] ?? r)}</li>)}
+                </ul>
+                {s.reviewedAt ? (
+                  <div className="text-xs text-muted-foreground">{tr("Reviewed")} {when(s.reviewedAt)} · {s.reviewedBy}</div>
+                ) : (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => markFeedbackReviewed(s.id))}>{tr("Mark reviewed")}</Button>
+                )}
+              </div>
+            )}
 
             {s.classifyStatus !== "DONE" && (
               <div className="flex flex-wrap items-center gap-2 text-sm text-amber-700 dark:text-amber-400">

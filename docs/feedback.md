@@ -130,3 +130,16 @@ Use your own number on a test booking.
 ```
 FEEDBACK_TEST_DATABASE_URL=postgresql://... npm test
 ```
+
+## Guest portal form (no WhatsApp code)
+
+`POST /api/stay/<booking id>/feedback`, shown on `/stay/<booking id>`. A guest who has left can complain without verifying their number.
+
+- Open when `FEEDBACK_ENABLED=true` and `FEEDBACK_START_AT` is set. It does not need Twilio or the message templates.
+- Open for `CHECKED_OUT` stays, and for `CHECKED_IN` or `CONFIRMED` stays past checkout time, for 30 days. `CONFIRMED` ones are flagged, because nobody marked the stay.
+- One feedback per booking. A different second message is flagged; a safety or theft report is added to the first and raises the ticket.
+- 20 tries per address and 10 per booking each hour. Slots are kept in `MessageClaim` (hashed) and cleared daily. If that table cannot be reached, the form stays open without the limit.
+- The reply says only that it was received, or why not. Nothing is sent to the guest.
+- Flags (link, payment details, asking for codes, repeated text, unclear identity, second attempt, rating against words, not classified) show as **Needs review** on the Feedback page. A flag never holds a complaint back.
+- Apply `prisma/sql/2026-12-16_feedback_review.sql` before deploying.
+

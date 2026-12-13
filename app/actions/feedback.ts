@@ -47,3 +47,11 @@ export async function allowFeedbackMessages(phone: string): Promise<ActionResult
   await liftOptOut(String(phone))
   return done()
 }
+
+/** A person has looked at a flagged feedback. Records who; changes nothing else. */
+export async function markFeedbackReviewed(feedbackId: string): Promise<ActionResult> {
+  const session = await requireAdmin()
+  const updated = await prisma.feedback.updateMany({ where: { id: String(feedbackId), reviewedAt: null }, data: { reviewedAt: new Date(), reviewedBy: session.u } })
+  if (!updated.count) return { ok: false, error: "Feedback not found" }
+  return done()
+}

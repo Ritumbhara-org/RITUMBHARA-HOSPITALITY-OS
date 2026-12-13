@@ -122,7 +122,9 @@ export function clearlyPositive(text: string, rating: number | null): boolean {
 /** Removes contact details and the guest's name before text goes into tickets or email. */
 export function redact(text: string, guestName?: string | null): string {
   let out = text
+    .replace(/(https?:\/\/|www\.)\S+/gi, "[link]")
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]")
+    .replace(/[\w.+-]+@(ok\w+|ybl|ibl|axl|upi|paytm)\b/gi, "[payment id]")
     .replace(/\+?\d[\d\s().-]{6,}\d/g, "[number]")
   for (const part of (guestName || "").split(/\s+/)) {
     if (part.length >= 3) out = out.replace(new RegExp(`\\b${part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi"), "the guest")

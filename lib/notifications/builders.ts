@@ -186,6 +186,18 @@ export function complaintFeedback(t: { ticketId: string; priority: string; summa
   }
 }
 
+export function feedbackNeedsReview(t: { feedbackId: string; propertyName: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_REVIEW",
+    severity: "ACTION",
+    title: `Feedback to review · ${t.propertyName}`,
+    body: "Check who sent it and what it says before acting.",
+    href: `/feedback?id=${encodeURIComponent(t.feedbackId)}`,
+    groupKey: `feedback-review:${t.feedbackId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
 export function complaintTicketFailed(t: { feedbackId: string; propertyId?: string | null }): NotificationDraft {
   return {
     type: "FEEDBACK_TICKET_FAILED",

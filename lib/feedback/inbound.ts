@@ -140,7 +140,7 @@ async function hasActiveStay(guestId: string, otherThanReservation: string, now:
 }
 
 /** Adds a later message to the feedback already received. An urgent one raises the complaint and re-alerts. */
-async function append(feedbackId: string, text: string, urgent: boolean, now: Date): Promise<void> {
+export async function appendToFeedback(feedbackId: string, text: string, urgent: boolean, now: Date): Promise<void> {
   await prisma.$transaction(async (tx: Tx) => {
     await lockKey(tx, "feedback-ticket:" + feedbackId)
     const current = await tx.feedback.findUnique({ where: { id: feedbackId } })
@@ -197,7 +197,7 @@ async function onFeedbackText(phone: string, text: string, input: InboundFeedbac
       if (recent.source !== "WHATSAPP" || now.getTime() - recent.createdAt.getTime() > APPEND_WINDOW_MS) return null
       if ((await isTeamMember(phone)) || !(await isFeedbackMessage(text))) return null
     }
-    await saving(() => append(recent.id, text, urgent, now))
+    await saving(() => appendToFeedback(recent.id, text, urgent, now))
     return { reply: urgent ? REPLIES.urgent : REPLIES.added, feedbackId: recent.id }
   }
 

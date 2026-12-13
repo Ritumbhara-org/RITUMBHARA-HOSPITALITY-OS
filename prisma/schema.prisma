@@ -1212,6 +1212,11 @@ model Feedback {
   nextEmailAt       DateTime?
   emailError        String?
 
+  senderVerified Boolean? // portal only: had the sender proved the booking's number
+  reviewReasons  String[]  @default([]) // why a person should look first (lib/feedback/review-reasons.ts)
+  reviewedAt     DateTime?
+  reviewedBy     String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
