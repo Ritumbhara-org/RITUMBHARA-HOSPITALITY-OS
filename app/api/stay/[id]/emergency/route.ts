@@ -30,7 +30,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const result = await reportEmergency(reservation, { type, details, verified })
     if (!result.ok) return json({ error: result.error }, result.status)
 
-    const received = result.alerted ? "Your report has reached our team." : "We saved your report but could not alert the team."
+    const received = result.alerted ? "Your report is logged for our team." : "We saved your report but could not alert the team."
     const next = verified ? "" : " They will confirm your booking with you."
     return NextResponse.json({ success: true, message: `${received}${next} ${CALL_NOW}` }, { headers: { "Cache-Control": "no-store" } })
   } catch (error) {

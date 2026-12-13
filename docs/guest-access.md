@@ -65,7 +65,7 @@ Guests → Check Hostex guests. Opening the page changes nothing. A correction m
 | Emergency report (fire, gas, electrical, medical, security, flooding, other urgent danger) | Yes | Yes, marked UNVERIFIED |
 
 - An unverified report names no guest and returns nothing about the booking. It is accepted only from 24 h before check-in to 48 h after check-out.
-- The team is told at once: admin alert and push, WhatsApp to a team member at the property, and email to `FEEDBACK_TEAM_EMAIL` if set. If none works, the reporter is told to call.
+- The team is alerted at once: admin alert and push, WhatsApp to a team member at the property, and email to `FEEDBACK_TEAM_EMAIL` if set. If none works, the reporter is told to call.
 - **Staff:** deal with the danger first. Confirm the guest and booking (for example by calling the number on the booking) before sharing anything or letting anyone in. Then open the ticket in Operations and use "Mark guest verified". Until then the guest is sent nothing about it.
 - Limits per booking: verified 5 requests an hour and 15 a day; unverified emergencies 3 an hour and 6 a day. A repeat within 10 minutes does not make a second ticket.
 - A guest who cannot get a code (no usable number, or WhatsApp sending is down) has to call or message the team for routine requests.
