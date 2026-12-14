@@ -1,6 +1,17 @@
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { screenTeamMessage, type TeamMessage } from "@/lib/safety/team-gate";
 
-export async function handleWhatsAppAction(senderPhone: string, messageText: string, mediaUrl?: string | null): Promise<string | null> {
+/**
+ * Task commands from a team member. messageText is upper-cased by the callers; context carries the words as sent.
+ * Safety comes first: see lib/safety/team-gate.ts.
+ */
+export async function handleWhatsAppAction(
+  senderPhone: string,
+  messageText: string,
+  mediaUrl?: string | null,
+  context?: Partial<Omit<TeamMessage, "phone">> & { externalId: string },
+): Promise<string | null> {
   try {
     // A missing sender must not match a team member saved with a blank number.
     if (!senderPhone) return null;
@@ -18,6 +29,15 @@ export async function handleWhatsAppAction(senderPhone: string, messageText: str
       // Return null so we don't spam regular guests with an error message
       return null;
     }
+
+    const held = await screenTeamMessage({
+      ...context,
+      phone: senderPhone,
+      text: context?.text ?? messageText,
+      externalId: context?.externalId ?? `team-${createHash("sha256").update(`${senderPhone}\n${messageText}\n${Date.now()}`).digest("hex").slice(0, 32)}`,
+      media: context?.media ?? (mediaUrl ? [mediaUrl] : []),
+    });
+    if (held) return held;
 
     let activeTicket = null;
     let activeTask = null;

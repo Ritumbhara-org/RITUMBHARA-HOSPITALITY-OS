@@ -63,7 +63,7 @@ const FIRE = [
   "\\bsomething is burning\\b|\\bburning smell\\b|\\bsmell of burning\\b|\\bkuch jal ra+h|\\bjalne ki\\b",
   "\\bspark(s|ing)?\\b|\\bshort ?circuit\\b|\\belectrocut|\\belectric(al)? shock\\b|\\bgot a shock\\b",
   "\\b(current|karant|shock) (lag|maar|mar)|\\bbijli ka (jha?tka|jhtka)\\b",
-  "\\bgas\\b.{0,15}\\b(leak\\w*|lik\\b|smell|badbu|badboo|boo\\b|gandh|nikal)|\\b(leaking|smell of) gas\\b",
+  "\\bgas\\b.{0,15}\\b(leak\\w*|lik\\b|smell|badbu|badboo|boo\\b|gandh|nikal)|\\b(leaking|smell of) gas\\b|\\bsmell(s|t|ed|ing)?( of| the| some)? gas\\b",
   "आग|धुआ|धुंआ|धुआं|जलने की|कुछ जल रहा|गैस (लीक|लिक|की (बदबू|गंध|महक))|करंट|शॉर्ट सर्किट|बिजली का झटका|चिंगारी",
 ]
 const MEDICAL = [

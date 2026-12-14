@@ -23,7 +23,7 @@ export interface PipelineDeps {
   // Logs the inbound message. Returns false when this message id was already logged (a duplicate delivery).
   logInbound: (msg: MetaInboundMessage) => Promise<boolean | void>;
   resolveMedia: (mediaId: string | null) => Promise<string | null>;
-  staffAction: (senderPhone: string, commandText: string, mediaUrl: string | null) => Promise<string | null>;
+  staffAction: (senderPhone: string, commandText: string, mediaUrl: string | null, msg: MetaInboundMessage) => Promise<string | null>;
   guestMessages: (msg: MetaInboundMessage) => Promise<string | null>;
   leadBot: (msg: MetaInboundMessage) => Promise<string[] | null>;
   guestAI: (senderPhone: string, text: string) => Promise<void>;
@@ -47,7 +47,7 @@ export async function processMetaInbound(msg: MetaInboundMessage, deps: Pipeline
     }
 
     const mediaUrl = await deps.resolveMedia(msg.mediaId);
-    const staffReply = await deps.staffAction(msg.senderPhone, msg.text.toUpperCase(), mediaUrl);
+    const staffReply = await deps.staffAction(msg.senderPhone, msg.text.toUpperCase(), mediaUrl, msg);
     if (staffReply) {
       await deps.send(msg.senderPhone, staffReply);
       log("staff_replied", meta);
@@ -121,9 +121,14 @@ export function defaultPipelineDeps(): PipelineDeps {
       const { fetchMetaMedia } = await import("./media");
       return fetchMetaMedia(cfg.config, mediaId);
     },
-    staffAction: async (phone, text, mediaUrl) => {
+    staffAction: async (phone, text, mediaUrl, msg) => {
       const { handleWhatsAppAction } = await import("@/lib/whatsapp/action-handler");
-      return handleWhatsAppAction(phone, text, mediaUrl);
+      return handleWhatsAppAction(phone, text, mediaUrl, {
+        externalId: msg.id,
+        text: msg.text,
+        mediaTypes: mediaUrl ? [msg.type] : [],
+        unreadable: msg.type === "audio",
+      });
     },
     guestMessages: async (msg) => {
       const { askGuestMessagesForMeta } = await import("./routers");

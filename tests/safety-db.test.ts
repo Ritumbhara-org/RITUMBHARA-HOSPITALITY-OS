@@ -852,15 +852,18 @@ test("an ambiguous message goes to staff; the model can turn it into an alert bu
   assert.ok(says(await send("fire in the kitchen"), L.replies.URGENT_NOTIFIED))
 })
 
-test("a team number gets the same safety handling; only its task commands are treated as notes", { skip }, async () => {
+test("a team number gets the same safety handling, task words or not", { skip }, async () => {
   const res = await send("there is a fire in the corridor", { from: STAFF })
   assert.ok(says(res, L.replies.URGENT_NOTIFIED))
   const [i] = await incidents()
   assert.equal(i.propertyId, "p1")
 
-  await send("RESOLVE the short circuit is fixed now", { from: STAFF })
-  assert.equal((await incidents()).length, 1)
-  assert.ok(await prisma.guestMessage.findFirst({ where: { phone: STAFF, reasons: { has: "SAFETY_CHECK" } } }))
+  // Same matter, still being chased: it joins the incident instead of running a command.
+  const command = await send("RESOLVE the short circuit is fixed now", { from: STAFF })
+  assert.ok(command.body.includes("No task was changed"), command.body)
+  const [after, ...more] = await incidents()
+  assert.equal(more.length, 0)
+  assert.equal(after.messages.length, 2)
 })
 
 test("captioned media, staff voice notes and shared locations reach staff review", { skip }, async () => {
@@ -949,4 +952,151 @@ test("WhatsApp and the guest portal report the same emergency on one ticket, in 
     // However it arrived, the team member was messaged by WhatsApp.
     assert.ok(staffAlerts.length >= 1, order)
   }
+})
+
+// ---- Team messages: safety is decided before any task command (regression for the 14 Dec browser-test defect) ----
+
+const SMOKE = "Done, but there is smoke coming from the room, call the fire brigade."
+
+/** A guest's request assigned to the team member: resolving it messages the guest, so a leak would show. */
+async function assigned() {
+  const r = await stay()
+  return prisma.ticket.create({
+    data: {
+      propertyId: "p1", unitId: "u1", guestId: r.guestId, reporterId: r.guestId, reporterType: "GUEST", category: "GUEST_REQUEST",
+      description: "extra towels", priority: "MEDIUM", status: "ASSIGNED", assignedToId: "t1", slaDeadline: days(1),
+    },
+  })
+}
+const cleaning = () => prisma.housekeepingTask.create({
+  data: { propertyId: "p1", unitId: "u1", assignedToId: "t1", status: "IN_PROGRESS", type: "CHECKOUT_CLEAN", scheduledFor: new Date() },
+})
+const settle = () => new Promise((r) => setTimeout(r, 300))
+const statusOf = async (id: string) => (await prisma.ticket.findUnique({ where: { id } })).status
+const toGuest = () => guestTexts.filter((m) => m.to.includes(GUEST.slice(-10)))
+const own = async () => (await incidents()).filter((i: any) => i.phone === STAFF)
+
+for (const text of [SMOKE, "Resolved, but someone is threatening me.", "Fixed, but I can smell gas.", "RESOLVE short circuit fixed."]) {
+  test(`team urgent message takes the emergency path: ${text}`, { skip }, async () => {
+    const task = await assigned()
+    const res = await send(text, { from: STAFF })
+    await settle()
+
+    assert.deepEqual(toGuest(), [], "nothing is sent to the guest")
+    assert.equal(await statusOf(task.id), "ASSIGNED", "the task stays open")
+    const [i, ...more] = await own()
+    assert.equal(more.length, 0)
+    assert.equal(i.propertyId, "p1")
+    assert.equal(i.messages[0].text, text)
+    assert.ok(staffAlerts.some((a) => a.variables?.["2"].includes(`ACK ${i.code}`)), "the team is alerted")
+    assert.ok(res.body.includes("112") && res.body.includes("No task was changed"), res.body)
+  })
+}
+
+for (const text of ["Done, but there is a strange smell", "Resolved, the guest fell in the bathroom", "Noted. I am scared to go back in", "complete, lost property box sorted"]) {
+  test(`team unclear message is held for review: ${text}`, { skip }, async () => {
+    const task = await assigned()
+    const res = await send(text, { from: STAFF })
+    await settle()
+
+    assert.equal(await statusOf(task.id), "ASSIGNED")
+    assert.deepEqual(toGuest(), [])
+    assert.equal((await own()).length, 0)
+    const [m] = (await queued()).filter((q: any) => q.phone === STAFF)
+    assert.deepEqual([m.reasons, m.text], [["SAFETY_CHECK"], text])
+    assert.ok(res.body.includes("No task was changed"), res.body)
+    assert.equal(chatCalls.length, 0, "no model reads it as a task reply")
+  })
+}
+
+test("an ordinary team update still resolves the task and tells the guest", { skip }, async () => {
+  const task = await assigned()
+  await send("Done, towel request completed.", { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "RESOLVED")
+  assert.equal(toGuest().length, 1, "so the no-guest-message assertions above are not empty")
+  assert.equal((await own()).length, 0)
+  assert.equal((await queued()).length, 0)
+})
+
+for (const text of ["Done, fire extinguisher refilled", "Done, smoke detector battery replaced", "Completed, fire exit sign fixed", "DONE smoking area cleaned",
+  "Done, gas cylinder replaced", "Done, emergency contact list updated", "Done, police verification form collected", "RESOLVE door lock repaired", "DONE"]) {
+  test(`an ordinary update with emergency-like words is not blocked: ${text}`, { skip }, async () => {
+    const task = await assigned()
+    await send(text, { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(task.id), "RESOLVED")
+    assert.equal((await own()).length, 0)
+  })
+}
+
+test("every command word is screened, for tickets and cleaning tasks, in three languages", { skip }, async () => {
+  const task = await assigned()
+  const job = await cleaning()
+  const texts = ["ACCEPT fire in the lobby", "start: there is smoke here", "resolve, someone has a knife", "COMPLETE the guest is unconscious", "noted - bijli ka jhatka laga",
+    "done ho gaya lekin aag lag gayi", "हो गया, लेकिन कमरे में आग लगी है", "kaam ho gaya, gas ki badbu aa rahi hai", "Done. We can smell gas in the flat"]
+  for (const text of texts) {
+    const res = await send(text, { from: STAFF })
+    assert.ok(res.body.includes("No task was changed"), text)
+    assert.equal(await statusOf(task.id), "ASSIGNED", text)
+    assert.equal((await prisma.housekeepingTask.findUnique({ where: { id: job.id } })).status, "IN_PROGRESS", text)
+  }
+  await settle()
+  assert.deepEqual(toGuest(), [])
+  assert.ok((await own()).length >= 1)
+})
+
+test("team messages: the model can only raise, and the rules hold when it is down", { skip }, async () => {
+  const task = await assigned()
+  L.assess.setSafetyModel(async () => JSON.stringify({ level: "review" }))
+  await send("Done, but some guy keeps forcing the handle", { from: STAFF })
+  L.assess.setSafetyModel(async () => JSON.stringify({ level: "urgent", category: "SECURITY" }))
+  await send("Done, but that guy is back again", { from: STAFF })
+  L.assess.setSafetyModel(async () => { throw new Error("model down") })
+  await send(SMOKE, { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  assert.deepEqual(toGuest(), [])
+  assert.deepEqual((await own()).map((i: any) => i.category).sort(), ["FIRE", "SECURITY"])
+})
+
+test("team emergencies keep the incident rules: repeats join, a new one after acknowledgement is separate, ACK still works", { skip }, async () => {
+  await assigned()
+  const id = nextSid()
+  await Promise.all([send(SMOKE, { from: STAFF, sid: id }), send(SMOKE, { from: STAFF, sid: id })])
+  await send("still smoke here", { from: STAFF })
+  const [first, ...more] = await own()
+  assert.equal(more.length, 0)
+  assert.ok((await send(`ACK ${first.code}`, { from: STAFF })).body.includes("acknowledged"))
+  assert.equal((await own())[0].resolvedAt, null)
+  await send(SMOKE, { from: STAFF })
+  assert.equal((await own()).length, 2)
+})
+
+test("an exact ACK is never screened, whatever its reference spells", { skip }, async () => {
+  await stay()
+  const res = await send("ACK HELPME", { from: STAFF })
+  assert.ok(res.body.includes("No safety alert with that reference"), res.body)
+  assert.equal((await incidents()).length, 0)
+})
+
+test("the Meta webhook's team path has the same precedence, voice notes included", { skip }, async () => {
+  const task = await assigned()
+  const { defaultPipelineDeps, processMetaInbound } = await import("../lib/whatsapp/meta/pipeline")
+  const replies: string[] = []
+  const run = (over: object) =>
+    processMetaInbound(
+      { id: "wamid." + nextSid(), phoneNumberId: "1", senderPhone: STAFF, text: "", type: "text", mediaId: null, profileName: null, timestamp: 0, ...over },
+      { ...defaultPipelineDeps(), logInbound: async () => true, resolveMedia: async (m) => m && "meta-media:" + m, send: async (_to, text) => !!replies.push(text) },
+    )
+
+  assert.equal(await run({ text: SMOKE }), "staff")
+  assert.equal(await run({ text: "Done, but there is a strange smell" }), "staff")
+  assert.equal(await run({ type: "audio", mediaId: "v1" }), "staff")
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  assert.deepEqual(toGuest(), [])
+  assert.equal((await own()).length, 1)
+  assert.ok((await queued()).some((m: any) => m.reasons.includes("MEDIA")))
+  assert.equal(replies.length, 3)
 })

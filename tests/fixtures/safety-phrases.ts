@@ -9,7 +9,7 @@ export const URGENT = [
   // fire, smoke, electricity, gas
   "fire in the kitchen", "smoke coming from the AC", "something is burning", "kuch jal raha hai", "jalne ki smell aa rahi hai",
   "aag lag gayi hai", "aaag lag gayi", "bijli ka jhatka laga", "current lag raha hai", "I got an electric shock",
-  "I smell gas, gas smell in the kitchen", "gas ki badbu", "gas ki smell aa rahi hai", "gas lik ho rahi hai",
+  "I smell gas, gas smell in the kitchen", "I can smell gas", "we are smelling gas", "Fixed, but I can smell gas.", "gas ki badbu", "gas ki smell aa rahi hai", "gas lik ho rahi hai",
   "smoke alarm is beeping non stop", "कमरे में आग लग गई है", "आग लगी है", "गैस लीक हो रही है", "कुछ जल रहा है", "शॉर्ट सर्किट हुआ है",
   // medical
   "saans nahi aa rahi", "I can't breathe", "chest pain", "he collapsed", "seizure", "my friend fell and is not waking up",

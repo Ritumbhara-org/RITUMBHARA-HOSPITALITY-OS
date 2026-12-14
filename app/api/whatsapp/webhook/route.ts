@@ -13,11 +13,12 @@ import { FeedbackSaveError, REPLIES, feedbackButton, handleFeedbackInbound, type
 import { keepForRetry } from "@/lib/feedback/retry";
 import { processFeedback } from "@/lib/feedback/process";
 import { splitOptOut } from "@/lib/feedback/optout";
-import { assessByRules, problemSigns, type Assessment } from "@/lib/safety/detect";
+import { problemSigns, type Assessment } from "@/lib/safety/detect";
 import { assessMessage } from "@/lib/safety/assess";
+import { assessTeamMessage } from "@/lib/safety/team-gate";
 import { acceptHint, acknowledgeFromWhatsApp, escalate } from "@/lib/safety/incidents";
 import { queueMessage } from "@/lib/safety/review";
-import { LOCATION_SAVED, LOCATION_UNSAVED, MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, urgentReply } from "@/lib/safety/replies";
+import { LOCATION_SAVED, LOCATION_UNSAVED, MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, teamUrgentReply, urgentReply } from "@/lib/safety/replies";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 
 export const maxDuration = 60;
@@ -96,7 +97,7 @@ function mediaOf(params: URLSearchParams): Media {
   return { urls, types };
 }
 
-// A task command from a team member ("DONE", "RESOLVE the geyser is fixed"), not a report.
+// How a team member closes a task with a photo. It does not decide what is safe: every message is assessed first.
 const STAFF_COMMAND = /^\s*(ack|accept|start|resolve|complete|done|noted|reject)\b/i;
 
 function locationOf(params: URLSearchParams): string | null {
@@ -167,17 +168,9 @@ export async function POST(req: Request) {
     // everyone, and whether or not feedback is switched on.
     const isStaff = await isTeamNumber(senderPhone);
     const button = !!feedbackButton(buttonPayload);
-    const command = isStaff && STAFF_COMMAND.test(originalText);
     let verdict: Assessment = { level: "none", category: "OTHER" };
-    if (!button) {
-      if (command) {
-        // "RESOLVE short circuit fixed" is a task note: it runs as a command, and a person checks the words.
-        const words = assessByRules(originalText.replace(STAFF_COMMAND, ""));
-        if (words.level !== "none") verdict = { level: "review", category: words.category };
-      } else {
-        verdict = await assessMessage(originalText);
-      }
-    }
+    if (!button) verdict = isStaff ? await assessTeamMessage(originalText) : await assessMessage(originalText);
+    const command = isStaff && STAFF_COMMAND.test(originalText) && verdict.level === "none";
     const urgent = verdict.level === "urgent";
     const report = (externalId: string) => ({ phone: senderPhone, externalId, text: originalText || location || "", media: media.urls, mediaTypes: media.types, category: verdict.category });
     // An urgent message must reach a person even when the message log is down.
@@ -197,7 +190,7 @@ export async function POST(req: Request) {
       if (urgent) {
         const sid = messageSid || `unclaimed-${createHash("sha256").update(text).digest("hex").slice(0, 32)}`;
         const { notified } = await escalate(report(sid));
-        return await replyWithTwiml(from, urgentReply(notified), "SAFETY");
+        return await replyWithTwiml(from, isStaff ? teamUrgentReply(notified) : urgentReply(notified), "SAFETY");
       }
       await notifyAdmin(whatsappMessage({ from: senderPhone, text: logged }));
       return xml(`<Response><Message>${escapeXml(NOT_PROCESSED)}</Message></Response>`);
@@ -262,7 +255,7 @@ export async function POST(req: Request) {
     if (escalated) {
       await finishInbound(claimedSid, true);
       const optedOut = feedback && splitOptOut(originalText).optOut ? `${REPLIES.optedOut}\n` : "";
-      return await replyWithTwiml(from, optedOut + urgentReply(escalated.notified), "SAFETY");
+      return await replyWithTwiml(from, optedOut + (isStaff ? teamUrgentReply(escalated.notified) : urgentReply(escalated.notified)), "SAFETY");
     }
 
     if (feedback) {
@@ -273,7 +266,9 @@ export async function POST(req: Request) {
     }
 
     // Process the action (ACCEPT, START, COMPLETE)
-    let responseMessage = await handleWhatsAppAction(senderPhone, commandText, mediaUrl);
+    let responseMessage = await handleWhatsAppAction(senderPhone, commandText, mediaUrl, {
+      externalId: messageSid, text: originalText, media: media.urls, mediaTypes: media.types, verdict,
+    });
 
     // ACCEPT works tickets as before and never acknowledges a safety alert: say what does.
     if (isStaff && /^\s*accept\b/i.test(originalText)) {
