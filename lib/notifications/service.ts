@@ -31,7 +31,7 @@ export async function notifyAdmin(draft: NotificationDraft): Promise<void> {
 }
 
 /** Same as notifyAdmin, but resolves false when the alert could not be stored, for callers that retry. */
-export async function recordNotification(draft: NotificationDraft): Promise<boolean> {
+export async function recordNotification(draft: NotificationDraft, options: { push?: boolean } = {}): Promise<boolean> {
   try {
     const title = clip(draft.title, 140)
     const body = draft.body ? clip(draft.body, 300) : null
@@ -39,7 +39,10 @@ export async function recordNotification(draft: NotificationDraft): Promise<bool
     const severity = draft.severity
     // Also goes to phones that turned alerts on. A repeat about the same thing reuses the tag, so the phone
     // replaces the earlier alert (and buzzes again) instead of stacking them.
-    const alertPhones = () => sendPushToAdmin({ title, body, href, severity, groupKey: draft.groupKey })
+    // Callers that need to know whether a phone accepted the alert send the push themselves.
+    const alertPhones = async () => {
+      if (options.push !== false) await sendPushToAdmin({ title, body, href, severity, groupKey: draft.groupKey })
+    }
 
     if (draft.groupKey) {
       const existing = await prisma.adminNotification.findFirst({

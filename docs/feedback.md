@@ -171,3 +171,24 @@ Unverified web feedback is still saved, ticketed and sent to the team. **Never r
 - Otherwise a **Share Feedback** tap in the last 48 hours decides, then the stay that ended last.
 - If it is not clear (two stays ending within 3 days, an old quoted message, a newer request), nothing is guessed. The team gets a bell alert, urgent ones also an email, and the guest is told the message was passed on. Staff match it by hand from the inbox.
 
+## Urgent messages and Needs review (`lib/safety/`)
+
+Runs on the Twilio webhook, before the feedback, lead bot and chat code, and whether or not `FEEDBACK_ENABLED` is on. Staff numbers are excluded, so test with a number that is not in the team list.
+
+**Urgent message** (theft, safety, injury; English, Hinglish, Hindi)
+- One incident per sender and one CRITICAL internal ticket. The guest gets a fixed reply with 112 and the support number. It says the team was told only if WhatsApp, email or push accepted an alert.
+- Alerts carry property, room and a reference only.
+- Alerts go to: dashboard bell, admin web push, `FEEDBACK_TEAM_EMAIL`, and active team WhatsApp numbers of that property (`ticket_assigned` template). There is no backup contact.
+- Re-alerts at 10, 20 and 30 minutes. At 40 the case is marked overdue and stays open.
+- Staff acknowledge on `/feedback`, by replying `ACCEPT` or `ACK <ref>`, or by moving the ticket on the Operations board.
+- "Accepted" by a provider does not mean anyone read it.
+
+**Needs review**
+- Unclear stay, possible complaint with no ticket, assistant failure, voice note or photo, and urgent messages from unmatched numbers.
+- Stays there until staff attach it to a booking or dismiss it with a reason. Name, reason and time are recorded.
+- A message from a number that is not on the booking never becomes the guest's feedback.
+- Media stays in Twilio; only the links are stored. Voice notes are not transcribed, so they are not checked for urgency.
+
+**Needs**
+- `prisma/sql/2026-12-18_safety_and_review.sql`, run before deploying.
+- A scheduler calling `/api/cron/escalate-tickets` or `/api/cron/feedback` every 5 minutes or so. Without it there are no re-alerts.

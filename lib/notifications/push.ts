@@ -52,13 +52,14 @@ export function isAllowedPushEndpoint(endpoint: unknown): endpoint is string {
   return PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))
 }
 
-export async function sendPushToAdmin(message: PushMessage): Promise<void> {
+/** Resolves to how many devices' push services accepted the message: 0 when push is off or all failed. */
+export async function sendPushToAdmin(message: PushMessage): Promise<number> {
   try {
     const cfg = pushConfig()
-    if (!cfg) return
+    if (!cfg) return 0
 
     const subscriptions = await prisma.pushSubscription.findMany({ take: MAX_SUBSCRIPTIONS })
-    if (subscriptions.length === 0) return
+    if (subscriptions.length === 0) return 0
 
     const payload = JSON.stringify({
       title: message.title,
@@ -92,8 +93,10 @@ export async function sendPushToAdmin(message: PushMessage): Promise<void> {
         console.error("[Push] could not send to one device", (r.reason as { statusCode?: number } | undefined)?.statusCode ?? r.reason)
       }
     })
+    return results.filter((r) => r.status === "fulfilled").length
   } catch (err) {
     console.error("[Push] could not send", err)
+    return 0
   }
 }
 

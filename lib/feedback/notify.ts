@@ -6,6 +6,7 @@ import { notifyAdmin, recordNotification } from "@/lib/notifications/service"
 import { complaintFeedback, complaintEmailFailed } from "@/lib/notifications/builders"
 import { resendConfigured, sendEmailReply } from "@/lib/inbox/email-send"
 import { feedbackConfig } from "./config"
+import { SAFETY_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
 import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
 
 export const MAX_EMAIL_ATTEMPTS = 5
@@ -39,7 +40,8 @@ export async function notifyBell(feedbackId: string, now: Date = new Date()): Pr
       complaintFeedback({
         ticketId: f.ticket.id,
         priority: f.ticket.priority,
-        summary: f.summary,
+        // A safety case is described only inside the OS.
+        summary: f.ticket.subcategory === SAFETY_SUBCATEGORY ? null : f.summary,
         propertyName: f.property.name,
         propertyId: f.propertyId,
       }),
@@ -97,7 +99,7 @@ export async function emailTeam(feedbackId: string, now: Date = new Date(), fetc
         `Issue: ${f.issueTypes.join(", ") || "OTHER"}`,
         `Priority: ${f.ticket.priority}`,
         `Sentiment: ${f.sentiment ?? "not classified"}`,
-        `Summary: ${f.summary ?? "See the feedback record."}`,
+        `Summary: ${f.ticket.subcategory !== SAFETY_SUBCATEGORY && f.summary ? f.summary : "See the feedback record."}`,
         ...(f._count.updates ? [`Later messages: ${f._count.updates}. Read them on the Feedback page.`] : []),
         ...(f.reviewReasons.length && !f.reviewedAt
           ? [`Check before acting: ${(f.reviewReasons as ReviewReason[]).map((r) => REVIEW_REASONS[r] ?? r).join("; ")}.`]

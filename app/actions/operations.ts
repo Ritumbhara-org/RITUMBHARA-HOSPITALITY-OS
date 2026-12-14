@@ -7,6 +7,7 @@ import { TicketCategory, TicketPriority, ReporterType, TicketStatus } from "@pri
 import { eventBus } from "@/lib/events/bus"
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin"
 import { verifyEmergencyReport } from "@/lib/guests/requests"
+import { acknowledgeByTicket } from "@/lib/safety/incidents"
 import { sendWhatsAppMessage } from "@/lib/whatsapp/client"
 
 export async function createTicket(formData: FormData) {
@@ -158,7 +159,7 @@ export async function assignTicket(ticketId: string, teamMemberId: string) {
 }
 
 export async function updateTicketStatus(ticketId: string, newStatus: TicketStatus, notes?: string) {
-  await requireAdmin()
+  const session = await requireAdmin()
   try {
     // In real app, actorId is from session
     const actor = await prisma.teamMember.findFirst()
@@ -186,6 +187,11 @@ export async function updateTicketStatus(ticketId: string, newStatus: TicketStat
       where: { id: ticketId },
       data: updateData
     })
+
+    // Someone working the ticket has seen the safety alert behind it, so it stops repeating.
+    if (["ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "VERIFIED", "CLOSED"].includes(newStatus)) {
+      await acknowledgeByTicket(ticketId, `${session.u} (Operations board)`).catch(() => console.error("[Safety] could not record the acknowledgement"))
+    }
     
     await eventBus.emit('TICKET_UPDATED', {
       ticketId: ticket.id,

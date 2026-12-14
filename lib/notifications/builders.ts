@@ -246,3 +246,33 @@ export function complaintEmailFailed(t: { ticketId: string; propertyId?: string 
     propertyId: t.propertyId ?? null,
   }
 }
+
+export type SafetyStage = "first" | `repeat${number}` | "overdue"
+
+/** Property, room and a reference only: nothing about the guest or what they wrote. */
+export function safetyAlert(t: { code: string; propertyName: string | null; unitName: string | null; propertyId: string | null; stage: SafetyStage }): NotificationDraft {
+  const where = [t.propertyName ?? "property not matched", t.unitName].filter(Boolean).join(" · ")
+  const head = t.stage === "overdue" ? "OVERDUE, not acknowledged" : t.stage === "first" ? "URGENT guest safety alert" : "URGENT, still not acknowledged"
+  return {
+    type: "SAFETY_ALERT",
+    severity: "CRITICAL",
+    title: `${head} · ${where}`,
+    body: `Ref ${t.code}. Open Ritumbhara OS, read it and acknowledge.`,
+    href: "/feedback",
+    groupKey: `safety:${t.code}`,
+    propertyId: t.propertyId,
+  }
+}
+
+/** A message waiting on the Needs review list. No message text. */
+export function guestMessageReview(t: { messageId: string; reason: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "GUEST_MESSAGE_REVIEW",
+    severity: "ACTION",
+    title: `Guest message needs review · ${t.reason}`,
+    body: "Open Feedback, Needs review.",
+    href: "/feedback",
+    groupKey: `guest-message:${t.messageId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}

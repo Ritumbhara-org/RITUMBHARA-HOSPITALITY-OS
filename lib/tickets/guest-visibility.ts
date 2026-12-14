@@ -10,10 +10,13 @@ export const EMERGENCY_SUBCATEGORY = "EMERGENCY"
 /** An emergency report sent without a code: not authenticated. */
 export const UNVERIFIED_SUBCATEGORY = "EMERGENCY_UNVERIFIED"
 
+/** Raised from an urgent WhatsApp message. The sender is not shown what staff write on it. */
+export const SAFETY_SUBCATEGORY = "SAFETY_ESCALATION"
+
 export function isUnverifiedReport(ticket: { subcategory?: string | null }): boolean {
   return ticket.subcategory === UNVERIFIED_SUBCATEGORY
 }
 
 export function isInternalTicket(ticket: { category?: string | null; subcategory?: string | null }): boolean {
-  return ticket.category === "GUEST_COMPLAINT" || (ticket.subcategory ?? "").startsWith(FEEDBACK_SUBCATEGORY) || isUnverifiedReport(ticket)
+  return ticket.category === "GUEST_COMPLAINT" || (ticket.subcategory ?? "").startsWith(FEEDBACK_SUBCATEGORY) || ticket.subcategory === SAFETY_SUBCATEGORY || isUnverifiedReport(ticket)
 }

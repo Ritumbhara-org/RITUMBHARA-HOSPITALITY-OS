@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { assignTicketRoundRobin } from '@/lib/operations/round-robin';
 import { cronGuard } from '@/lib/auth/cron';
+import { runSafetyJobs } from '@/lib/safety/incidents';
 
 // Note: To prevent cron-job.org from disabling this endpoint on error,
 // we will return 200 OK on failures with a JSON payload explaining the error,
@@ -10,6 +11,11 @@ export async function GET(req: Request) {
   // Cron service only: requires "Authorization: Bearer <CRON_SECRET>"; refused if CRON_SECRET is not configured.
   const denied = cronGuard(req);
   if (denied) return denied;
+  // Urgent guest messages nobody has acknowledged. On its own, so a failure does not stop ticket reassignment.
+  const safety = await runSafetyJobs().catch((error: unknown) => {
+    console.error('[Safety Cron Error]', (error as Error)?.name);
+    return null;
+  });
   try {
     // 10 minutes ago
     const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
@@ -28,7 +34,7 @@ export async function GET(req: Request) {
     });
 
     if (overdueTickets.length === 0) {
-      return NextResponse.json({ status: "success", escalatedCount: 0 });
+      return NextResponse.json({ status: "success", escalatedCount: 0, safety });
     }
 
     let escalatedCount = 0;
@@ -54,6 +60,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ 
       status: "success", 
       escalatedCount,
+      safety,
       errors: errors.length > 0 ? errors : undefined
     });
 

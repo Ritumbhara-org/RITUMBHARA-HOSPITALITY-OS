@@ -105,6 +105,7 @@ model Property {
   pointTransactions PointTransaction[]
   feedbackRequests FeedbackRequest[]
   feedbacks        Feedback[]
+  safetyIncidents SafetyIncident[]
 }
 
 model Unit {
@@ -259,6 +260,7 @@ model Ticket {
   assignedTo TeamMember? @relation("AssignedTickets", fields: [assignedToId], references: [id])
   auditLogs TicketAuditLog[]
   feedback Feedback?
+  safetyIncidents SafetyIncident[]
 
   @@index([propertyId])
   @@index([inventoryItemId])
@@ -1320,4 +1322,80 @@ model ArrivalWifiSend {
 model MessageClaim {
   key       String   @id
   createdAt DateTime @default(now())
+}
+
+// Week 8: an urgent guest message being chased until a person acknowledges it.
+model SafetyIncident {
+  id             String    @id @default(cuid())
+  code           String    @unique // short reference shown to staff
+  phone          String
+  propertyId     String?
+  unitId         String?
+  reservationId  String?
+  guestId        String?
+  ticketId       String?
+  createdAt      DateTime  @default(now())
+  lastMessageAt  DateTime  @default(now())
+  lastAlertAt    DateTime?
+  lastFailedAt   DateTime?
+  notifiedAt     DateTime? // first time a channel accepted an alert
+  nextAlertAt    DateTime?
+  reAlerts       Int       @default(0)
+  overdueAt      DateTime?
+  acknowledgedAt DateTime?
+  acknowledgedBy String?
+
+  property Property?           @relation(fields: [propertyId], references: [id])
+  ticket   Ticket?             @relation(fields: [ticketId], references: [id])
+  messages GuestMessage[]
+  audits   GuestMessageAudit[]
+
+  @@index([phone, lastMessageAt])
+  @@index([acknowledgedAt, nextAlertAt])
+  @@index([ticketId])
+}
+
+// A guest message kept for a person: urgent, unclear, possibly a complaint, or media.
+model GuestMessage {
+  id            String    @id @default(cuid())
+  externalId    String    @unique // provider message id
+  phone         String
+  text          String    @default("")
+  media         String[]  @default([])
+  mediaTypes    String[]  @default([])
+  reasons       String[]  @default([])
+  status        String    @default("NEEDS_REVIEW") // NEEDS_REVIEW | ATTACHED | DISMISSED
+  incidentId    String?
+  reservationId String?
+  propertyId    String?
+  feedbackId    String?
+  ticketId      String?
+  handledBy     String?
+  handledAt     DateTime?
+  handledReason String?
+  createdAt     DateTime  @default(now())
+
+  incident SafetyIncident?     @relation(fields: [incidentId], references: [id])
+  audits   GuestMessageAudit[]
+
+  @@index([status, createdAt])
+  @@index([incidentId])
+}
+
+model GuestMessageAudit {
+  id         String   @id @default(cuid())
+  incidentId String?
+  messageId  String?
+  action     String
+  channel    String?
+  outcome    String?
+  actor      String   @default("system")
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  incident SafetyIncident? @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  message  GuestMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt])
+  @@index([messageId, createdAt])
 }

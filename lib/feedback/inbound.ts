@@ -76,12 +76,16 @@ export interface InboundFeedback {
   repliedToSid?: string | null // OriginalRepliedMessageSid
   messageSid: string
   now?: Date
+  /** The message was found urgent and has already been escalated: it is not alerted a second time. */
+  escalated?: boolean
 }
 
 export interface FeedbackReply {
   reply: string
   /** Set when new text was stored and needs classifying. */
   feedbackId?: string
+  /** The stay could not be told: a person has to attach the message. */
+  unclear?: boolean
 }
 
 async function isTeamMember(phone: string): Promise<boolean> {
@@ -146,19 +150,20 @@ async function onText(phone: string, input: InboundFeedback, now: Date): Promise
   const reply = already ? REPLIES.alreadyOptedOut : REPLIES.optedOut
   // "Never remind me. The bathroom was filthy." still tells us something.
   const kept = rest.length >= 3 ? await onFeedbackText(phone, rest, input, now) : null
-  return kept?.feedbackId ? { reply: `${reply} ${kept.reply}`, feedbackId: kept.feedbackId } : { reply }
+  if (kept?.feedbackId) return { reply: `${reply} ${kept.reply}`, feedbackId: kept.feedbackId }
+  return { reply, unclear: kept?.unclear }
 }
 
 // The number has more than one stay it could mean. Nothing is guessed: the message is in the Inbox, and a person
 // is told to read it.
 async function toStaff(phone: string, text: string, input: InboundFeedback, asked: boolean): Promise<FeedbackReply | null> {
   if (await isTeamMember(phone)) return null
-  const urgent = isUrgent(text)
+  const urgent = input.escalated || isUrgent(text)
   if (!urgent && !asked && !likelyComplaint(text, parseRating(text)) && !(await isFeedbackMessage(text))) return null
   const stored = await recordNotification(feedbackStayUnclear({ messageSid: input.messageSid, urgent }))
   if (!stored) throw new FeedbackSaveError(new Error("alert not stored"))
-  if (urgent) await emailUnclearUrgent(input.messageSid).catch(() => console.error("[Feedback] unclear message email failed"))
-  return { reply: REPLIES.routed }
+  if (urgent && !input.escalated) await emailUnclearUrgent(input.messageSid).catch(() => console.error("[Feedback] unclear message email failed"))
+  return { reply: REPLIES.routed, unclear: true }
 }
 
 async function onFeedbackText(phone: string, text: string, input: InboundFeedback, now: Date): Promise<FeedbackReply | null> {
@@ -173,7 +178,7 @@ async function onFeedbackText(phone: string, text: string, input: InboundFeedbac
   if (request && now.getTime() - request.createdAt.getTime() > REQUEST_LIFETIME_MS) return null
   const existing = await prisma.feedback.findUnique({ where: { reservationId: stay.reservationId }, select: { createdAt: true } })
   // Theft, safety and injury reports are taken without the usual time limit or model check.
-  const urgent = isUrgent(text)
+  const urgent = input.escalated || isUrgent(text)
   // The guest answered our message, or tapped Share Feedback: what they send is about this stay.
   const tapped = request?.shareRequestedAt
   const shared = !!tapped && now.getTime() - tapped.getTime() < 48 * HOUR && (!existing || tapped > existing.createdAt)

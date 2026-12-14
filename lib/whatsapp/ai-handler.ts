@@ -13,6 +13,7 @@ import { answerReference, expectReference, referenceConfirmed } from "@/lib/gues
 import { basicStayInfo, notYetReply } from "@/lib/guests/basic-info";
 import { roomSecrets, withoutCredentials } from "@/lib/guests/redact";
 import { raiseIdentityCheck } from "@/lib/guests/staff-check";
+import { AI_UNAVAILABLE } from "@/lib/safety/replies";
 
 const REOPEN_REFUSED =
   "I couldn't reopen that request from here. Your message has reached our team. If it's urgent, please call 9503002629.";
@@ -20,11 +21,20 @@ const REOPEN_REFUSED =
 const HIDDEN = "[Access details sent to guest. Hidden from the log.]";
 const REOPEN_REFUSED_STAFF = "I couldn't reopen that ticket from chat. Please use the Operations board.";
 
-export async function handleGuestAIChat(senderPhone: string, messageText: string): Promise<void> {
+/** What became of a chat message, so the webhook can put unanswered problems in front of a person. */
+export interface ChatOutcome {
+  /** A ticket was raised, reopened or asked for: the team has it. */
+  ticketed?: boolean
+  /** The assistant could not answer. */
+  failed?: boolean
+}
+
+export async function handleGuestAIChat(senderPhone: string, messageText: string): Promise<ChatOutcome> {
+  const outcome: ChatOutcome = {}
   // 1. Identify if it's a Guest or Team Member
   const cleanedPhone = normalizePhoneNumber(senderPhone);
   // Without a real number there is nobody to identify, and blank stored numbers must not match a blank sender.
-  if (!isSenderPhone(cleanedPhone)) return;
+  if (!isSenderPhone(cleanedPhone)) return outcome;
   
   // Never one record picked from several: see lib/guests/identity.ts.
   const identity = await resolveGuestIdentity(cleanedPhone);
@@ -40,7 +50,7 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
 
   if (!isGuest && !teamMember) {
     console.log(`[AI Handler] Sender ***${cleanedPhone.slice(-4)} is not a registered guest or active team member.`);
-    return;
+    return outcome;
   }
 
   // A booking reference is checked here and never reaches the model.
@@ -48,7 +58,7 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
     const answer = await answerReference(verified.stay, cleanedPhone, messageText);
     if (answer) {
       await reply(senderPhone, answer.reply, answer.secret);
-      return;
+      return outcome;
     }
   }
 
@@ -150,7 +160,7 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
     });
 
     const responseText = chatCompletion.choices[0]?.message?.content;
-    if (!responseText) return;
+    if (!responseText) throw new Error("empty answer");
 
     const parsed = JSON.parse(responseText);
 
@@ -172,6 +182,7 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
         parsed.replyText = notYetReply(upcoming, items);
       } else {
         const told = await raiseIdentityCheck(cleanedPhone, identity.kind === "UNVERIFIED" ? identity.candidates : [], "Asked for room or Wi-Fi access details.", true);
+        outcome.ticketed = told;
         parsed.replyText = `For your security I can't share room or Wi-Fi details here, because I couldn't match this number to one current booking.${told ? " Our team has been asked to check." : ""} If it's urgent, please call 9503002629.`;
       }
     } else if (parsed.intent === "SHARE_ACCESS") {
@@ -179,6 +190,7 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
     } else if (parsed.intent === "ESCALATE_ISSUE" && isGuest && !filing) {
       const candidates = identity.kind === "UNVERIFIED" ? identity.candidates : [];
       const told = await raiseIdentityCheck(cleanedPhone, candidates, `Guest said: ${String(parsed.ticketDescription || messageText).slice(0, 500)}`, false);
+      outcome.ticketed = told;
       if (!told) parsed.replyText = "I couldn't match this number to a booking. Please call 9503002629 so our team can help.";
     } else if (parsed.intent === "ESCALATE_ISSUE" && (filing || teamMember)) {
        // Calculate SLAs
@@ -221,6 +233,8 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
          }
        });
        
+       outcome.ticketed = true;
+
        // Tell the admin a new request came in (bell notification).
        const { eventBus: bus } = await import("@/lib/events/bus");
        await bus.emit('TICKET_CREATED', {
@@ -244,6 +258,7 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
          // One reply for every refusal, so it does not reveal whether a ticket exists.
          parsed.replyText = !isGuest && teamMember ? REOPEN_REFUSED_STAFF : REOPEN_REFUSED;
        } else if (isFinished(check.ticket.status)) {
+         outcome.ticketed = true;
          const existingTicket = check.ticket;
          try {
            // The status condition makes a repeated or parallel message a no-op.
@@ -280,16 +295,13 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
     }
 
     if (parsed.replyText) await reply(senderPhone, parsed.replyText, secretReply);
-  } catch (error: any) {
-    console.error("[AI Chat Handler Error]", error.message);
-    
-    // Fallback response for the demo if Gemini API is blocked or fails
-    await sendWhatsAppMessage(
-       senderPhone,
-       'text',
-       "Hello! I am your AI assistant. (Note: My AI brain is currently disconnected due to an API key restriction, but our human team is here for you!)"
-    );
+  } catch (error) {
+    // Only the error's name is logged. The guest is never told what went wrong inside.
+    console.error("[AI Chat Handler Error]", (error as Error)?.name);
+    outcome.failed = true;
+    await sendWhatsAppMessage(senderPhone, 'text', AI_UNAVAILABLE);
   }
+  return outcome;
 }
 
 async function reply(to: string, text: string, secret: boolean): Promise<void> {

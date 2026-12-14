@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleWhatsAppAction } from "@/lib/whatsapp/action-handler";
@@ -11,6 +12,12 @@ import { claimInbound, finishInbound } from "@/lib/twilio/inbound-events";
 import { FeedbackSaveError, REPLIES, feedbackButton, handleFeedbackInbound, type FeedbackReply } from "@/lib/feedback/inbound";
 import { keepForRetry } from "@/lib/feedback/retry";
 import { processFeedback } from "@/lib/feedback/process";
+import { splitOptOut } from "@/lib/feedback/optout";
+import { isUrgentMessage, problemSigns } from "@/lib/safety/detect";
+import { acknowledgeFromWhatsApp, escalate } from "@/lib/safety/incidents";
+import { queueMessage } from "@/lib/safety/review";
+import { MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, urgentReply } from "@/lib/safety/replies";
+import { normalizePhoneNumber } from "@/lib/utils/phone";
 
 export const maxDuration = 60;
 
@@ -39,19 +46,53 @@ async function logInbound(from: string, content: string, status: "RECEIVED" | "U
   });
 }
 
-async function replyWithTwiml(to: string, message: string) {
-  await prisma.whatsAppMessage.create({
-    data: {
-      direction: 'OUTBOUND',
-      from: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
-      to,
-      messageType: 'text',
-      content: message,
-      status: 'DELIVERED',
-      relatedEntityType: 'FEEDBACK',
-    }
-  });
+async function replyWithTwiml(to: string, message: string, about: string = 'FEEDBACK') {
+  try {
+    await prisma.whatsAppMessage.create({
+      data: {
+        direction: 'OUTBOUND',
+        from: process.env.TWILIO_WHATSAPP_NUMBER || 'SYSTEM',
+        to,
+        messageType: 'text',
+        content: message,
+        status: 'DELIVERED',
+        relatedEntityType: about,
+      }
+    });
+  } catch (error) {
+    // The guest still gets the reply if the log cannot be written.
+    console.error("[Twilio Webhook] could not log a reply:", (error as Error)?.name);
+  }
   return xml(`<Response><Message>${escapeXml(message)}</Message></Response>`);
+}
+
+// Staff messages are commands or notes to the team, not guest reports.
+async function isTeamNumber(phone: string): Promise<boolean> {
+  try {
+    const sender = normalizePhoneNumber(phone);
+    const team = await prisma.teamMember.findMany({ where: { isActive: true }, select: { whatsappNumber: true } });
+    return team.some((t: { whatsappNumber: string }) => !!t.whatsappNumber && normalizePhoneNumber(t.whatsappNumber) === sender);
+  } catch {
+    return false; // when unsure, treat as a guest
+  }
+}
+
+interface Media {
+  urls: string[];
+  types: string[];
+}
+
+function mediaOf(params: URLSearchParams): Media {
+  const count = Math.min(parseInt(params.get("NumMedia") || "0", 10) || 0, 10);
+  const urls: string[] = [];
+  const types: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const url = params.get(`MediaUrl${i}`);
+    if (!url) continue;
+    urls.push(url);
+    types.push(params.get(`MediaContentType${i}`) || "unknown");
+  }
+  return { urls, types };
 }
 
 // Work that should not delay Twilio's reply. Outside a request (tests) after() is not available.
@@ -81,20 +122,24 @@ export async function POST(req: Request) {
     const from = params.get("From"); // e.g., "whatsapp:+918260057716"
     const body = params.get("Body"); // e.g., "ACCEPT"
 
-    if (!from || !body) {
+    const media = mediaOf(params);
+
+    // A voice note or a photo has no text.
+    if (!from || (!body && !media.urls.length)) {
       return NextResponse.json({ error: "Invalid Twilio payload" }, { status: 400 });
     }
 
     // Clean the phone number (remove "whatsapp:" prefix)
     const senderPhone = from.replace("whatsapp:", "");
-    const originalText = body.trim();
+    const originalText = (body || "").trim();
+    const logged = originalText || `[Media: ${media.types.join(", ")}]`;
     const commandText = originalText.toUpperCase();
 
     console.log(`[Twilio Webhook] Received message from ***${senderPhone.slice(-4)}`);
 
     // Only reachable with TWILIO_SIGNATURE_MODE="log": keep a record for diagnosis, act on nothing.
     if (signature !== "VALID") {
-      await logInbound(from, originalText, "UNVERIFIED");
+      await logInbound(from, logged, "UNVERIFIED");
       return xml(EMPTY_TWIML);
     }
 
@@ -103,15 +148,59 @@ export async function POST(req: Request) {
     const buttonPayload = params.get("ButtonPayload");
     const claim = await claimInbound(messageSid, signature, { reclaimFailed: !!feedbackButton(buttonPayload) });
     if (claim === "DUPLICATE") return xml(EMPTY_TWIML);
+
+    // Theft, safety and injury reports are looked for first, before feedback, the lead bot or the chat AI,
+    // and whether or not feedback is switched on.
+    const isStaff = await isTeamNumber(senderPhone);
+    const urgent = !isStaff && !feedbackButton(buttonPayload) && isUrgentMessage(originalText);
+    const report = (externalId: string) => ({ phone: senderPhone, externalId, text: originalText, media: media.urls, mediaTypes: media.types });
+    // An urgent message must reach a person even when the message log is down.
+    const logSafely = async (status: "RECEIVED" | "QUARANTINED") => {
+      try {
+        await logInbound(from, logged, status);
+      } catch (error) {
+        if (!urgent) throw error;
+        console.error("[Twilio Webhook] could not log an urgent message:", (error as Error)?.name);
+      }
+    };
+
     if (claim !== "NEW" || !messageSid) {
       // A repeat of this message could not be recognised, so nothing runs: no command, no chat, no feedback.
-      await logInbound(from, originalText, "QUARANTINED");
-      await notifyAdmin(whatsappMessage({ from: senderPhone, text: originalText }));
+      // An urgent one is still escalated: the incident itself recognises repeats.
+      await logSafely("QUARANTINED");
+      if (urgent) {
+        const sid = messageSid || `unclaimed-${createHash("sha256").update(text).digest("hex").slice(0, 32)}`;
+        const { notified } = await escalate(report(sid));
+        return await replyWithTwiml(from, urgentReply(notified), "SAFETY");
+      }
+      await notifyAdmin(whatsappMessage({ from: senderPhone, text: logged }));
       return xml(`<Response><Message>${escapeXml(NOT_PROCESSED)}</Message></Response>`);
     }
     claimedSid = messageSid;
 
-    await logInbound(from, originalText, "RECEIVED");
+    await logSafely("RECEIVED");
+
+    // Escalate now. The message is still recorded as feedback below, if it is that too.
+    const escalated = urgent ? await escalate(report(messageSid)) : null;
+
+    if (!originalText) {
+      if (isStaff) {
+        await finishInbound(claimedSid, true);
+        return await replyWithTwiml(from, STAFF_MEDIA, "SAFETY");
+      }
+      const saved = await queueMessage({ ...report(messageSid), reason: "MEDIA" });
+      await finishInbound(claimedSid, saved);
+      return await replyWithTwiml(from, saved ? MEDIA_SAVED : MEDIA_UNSAVED, "GUEST_MESSAGE");
+    }
+
+    // A team member answering a safety alert.
+    if (isStaff) {
+      const answer = await acknowledgeFromWhatsApp(normalizePhoneNumber(senderPhone), originalText).catch(() => null);
+      if (answer) {
+        await finishInbound(claimedSid, true);
+        return await replyWithTwiml(from, answer, "SAFETY");
+      }
+    }
 
     const numMedia = parseInt(params.get("NumMedia") || "0", 10);
     const mediaUrl = numMedia > 0 ? params.get("MediaUrl0") : null;
@@ -120,23 +209,33 @@ export async function POST(req: Request) {
     let feedback: FeedbackReply | null = null;
     const repliedToSid = params.get("OriginalRepliedMessageSid");
     try {
-      feedback = await handleFeedbackInbound({ from: senderPhone, text: originalText, buttonPayload, repliedToSid, messageSid: claimedSid });
+      feedback = await handleFeedbackInbound({ from: senderPhone, text: originalText, buttonPayload, repliedToSid, messageSid: claimedSid, escalated: urgent });
     } catch (error) {
       // A button must not be lost or handed to the chat AI. Twilio's redelivery runs it again.
       if (feedbackButton(buttonPayload)) throw error;
       console.error("[Twilio Webhook] feedback check failed:", (error as Error)?.name);
       const kept = await keepForRetry(claimedSid, { from: senderPhone, text: originalText, repliedToSid });
       // Known to be feedback or an opt-out: tell the guest, and keep it away from the chat AI.
-      if (error instanceof FeedbackSaveError) {
+      if (error instanceof FeedbackSaveError && !escalated) {
         await finishInbound(claimedSid, false);
         return await replyWithTwiml(from, kept ? REPLIES.saveLater : REPLIES.sendAgain);
       }
     }
+    if (feedback?.feedbackId) {
+      const feedbackId = feedback.feedbackId;
+      runAfterResponse(() => processFeedback(feedbackId));
+    }
+
+    // Urgent: a fixed reply, never a model's. Nothing else answers this message.
+    if (escalated) {
+      await finishInbound(claimedSid, true);
+      const optedOut = feedback && splitOptOut(originalText).optOut ? `${REPLIES.optedOut}\n` : "";
+      return await replyWithTwiml(from, optedOut + urgentReply(escalated.notified), "SAFETY");
+    }
+
     if (feedback) {
-      if (feedback.feedbackId) {
-        const feedbackId = feedback.feedbackId;
-        runAfterResponse(() => processFeedback(feedbackId));
-      }
+      // Which stay it is about is for a person to say.
+      if (feedback.unclear) await queueMessage({ ...report(messageSid), reason: "UNCLEAR_STAY" });
       await finishInbound(claimedSid, true);
       return await replyWithTwiml(from, feedback.reply);
     }
@@ -156,7 +255,12 @@ export async function POST(req: Request) {
         { senderPhone, text: originalText, rawBody: text, signature: req.headers.get("x-twilio-signature") },
         defaultGuestMessagesRouterDeps()
       );
+      // Might be a complaint, and no model gets to say otherwise: a person sees it. No ticket is raised here.
+      const concern = !isStaff && problemSigns(originalText);
+      const flag = (reason: "POSSIBLE_COMPLAINT" | "AI_UNAVAILABLE") => queueMessage({ ...report(messageSid), reason });
+
       if (guestReply !== null) {
+        if (concern) await flag("POSSIBLE_COMPLAINT");
         await finishInbound(claimedSid, true);
         return new NextResponse(guestReply, {
           status: 200,
@@ -171,6 +275,7 @@ export async function POST(req: Request) {
         defaultLeadRouterDeps()
       );
       if (leadBotReply !== null) {
+        if (concern) await flag("POSSIBLE_COMPLAINT");
         await finishInbound(claimedSid, true);
         return new NextResponse(leadBotReply, {
           status: 200,
@@ -178,7 +283,8 @@ export async function POST(req: Request) {
         });
       }
 
-      await handleGuestAIChat(senderPhone, originalText);
+      const chat = await handleGuestAIChat(senderPhone, originalText);
+      if (!chat?.ticketed && !isStaff && (chat?.failed || concern)) await flag(chat?.failed ? "AI_UNAVAILABLE" : "POSSIBLE_COMPLAINT");
       await finishInbound(claimedSid, true);
       return new NextResponse("<Response></Response>", {
         status: 200,

@@ -3,7 +3,7 @@
 // Tickets are not auto-assigned and no staff WhatsApp is sent: staff pick them up on the Operations board.
 
 import { prisma } from "@/lib/prisma"
-import { FEEDBACK_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
+import { FEEDBACK_SUBCATEGORY, SAFETY_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
 import { HOUR } from "./rules"
 import { lockKey, type Tx } from "./store"
 import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
@@ -65,6 +65,13 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
     if (feedback.ticketId) return { ticketId: feedback.ticketId, created: false }
 
     const priority = complaintPriority(feedback)
+    // An urgent message already has its safety ticket: the complaint is that same case.
+    const safety = priority === "CRITICAL" ? await openSafetyTicket(tx, feedback.reservationId) : null
+    if (safety) {
+      await tx.feedback.update({ where: { id: feedbackId }, data: { ticketId: safety } })
+      await tx.ticketAuditLog.create({ data: { ticketId: safety, action: "LINKED_TO_FEEDBACK", actorId: "system", actorType: "MANAGEMENT", notes: `Feedback ${feedback.id}.` } })
+      return { ticketId: safety, created: false }
+    }
     const openTickets = feedback.guestId
       ? await tx.ticket.count({ where: { guestId: feedback.guestId, status: { notIn: ["RESOLVED", "VERIFIED", "CLOSED"] } } })
       : 0
@@ -100,6 +107,18 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
     await tx.feedback.update({ where: { id: feedbackId }, data: { ticketId: ticket.id } })
     return { ticketId: ticket.id, created: true }
   })
+}
+
+async function openSafetyTicket(tx: Tx, reservationId: string): Promise<string | null> {
+  // Tables added after the feedback ones: without them, complaints are ticketed as before.
+  const [{ present }] = await tx.$queryRaw`SELECT to_regclass('"SafetyIncident"') IS NOT NULL AS present`
+  if (!present) return null
+  const incident = await tx.safetyIncident.findFirst({
+    where: { reservationId, ticket: { status: { notIn: CLOSED as never }, feedback: null } },
+    orderBy: { createdAt: "desc" },
+    select: { ticketId: true },
+  })
+  return incident?.ticketId ?? null
 }
 
 /**
@@ -153,10 +172,13 @@ export async function refreshTicket(feedbackId: string, now: Date = new Date()):
     if (!feedback?.ticketId || feedback.classifyStatus !== "DONE") return
     const ticket = await tx.ticket.findUnique({ where: { id: feedback.ticketId } })
     if (!ticket || CLOSED.includes(ticket.status)) return
-    await tx.ticket.update({
-      where: { id: ticket.id },
-      data: { subcategory: subcategory(feedback.issueTypes), description: await ticketDescription(tx, feedback) },
-    })
+    // A safety ticket keeps its own fixed wording, which is what staff alerts may repeat.
+    if (ticket.subcategory !== SAFETY_SUBCATEGORY) {
+      await tx.ticket.update({
+        where: { id: ticket.id },
+        data: { subcategory: subcategory(feedback.issueTypes), description: await ticketDescription(tx, feedback) },
+      })
+    }
     const priority = complaintPriority(feedback)
     if (RANK[priority] > RANK[ticket.priority]) {
       await escalateTicket(tx, feedback, { priority, reason: "Priority raised after classification.", reopen: false }, now)
