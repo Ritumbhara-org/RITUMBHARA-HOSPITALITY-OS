@@ -201,7 +201,7 @@ export async function assignHousekeepingTaskRoundRobin(taskId: string) {
     });
 
     // 5. Notify via WhatsApp
-    const messageContent = `🧹 *NEW HOUSEKEEPING TASK*\nProperty: ${task.property.name}\nUnit: ${task.unit.name}\nPriority: HIGH\n\nReply ACCEPT to assign it to yourself. Reply COMPLETE when finished.`;
+    const messageContent = `🧹 *NEW HOUSEKEEPING TASK*\nProperty: ${task.property.name}\nUnit: ${task.unit.name}\nPriority: HIGH\n\nReply ACCEPT to assign it to yourself. Reply DONE when finished.`;
     
     await sendWhatsAppMessage(
       nextAssignee.whatsappNumber,

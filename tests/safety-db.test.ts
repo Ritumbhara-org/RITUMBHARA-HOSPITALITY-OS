@@ -1009,26 +1009,167 @@ for (const text of ["Done, but there is a strange smell", "Resolved, the guest f
   })
 }
 
-test("an ordinary team update still resolves the task and tells the guest", { skip }, async () => {
-  const task = await assigned()
-  await send("Done, towel request completed.", { from: STAFF })
-  await settle()
-  assert.equal(await statusOf(task.id), "RESOLVED")
-  assert.equal(toGuest().length, 1, "so the no-guest-message assertions above are not empty")
-  assert.equal((await own()).length, 0)
-  assert.equal((await queued()).length, 0)
-})
+// ---- Only an exact command acts, and staff words never reach a guest ----
 
-for (const text of ["Done, fire extinguisher refilled", "Done, smoke detector battery replaced", "Completed, fire exit sign fixed", "DONE smoking area cleaned",
-  "Done, gas cylinder replaced", "Done, emergency contact list updated", "Done, police verification form collected", "RESOLVE door lock repaired", "DONE"]) {
-  test(`an ordinary update with emergency-like words is not blocked: ${text}`, { skip }, async () => {
+const fixedResolved = (towels = "extra towels") => `Hi Asha Rao, your request "${towels}" has been resolved by our team. Please let us know if you need anything else!`
+const refOf = (id: string) => id.slice(-6)
+const jobStatus = async (id: string) => (await prisma.housekeepingTask.findUnique({ where: { id } })).status
+const staffQueued = async () => (await queued()).filter((q: any) => q.phone === STAFF)
+
+for (const text of ["DONE", "resolve", "  Done  "]) {
+  test(`an exact command closes the one open job and the guest gets only the fixed message: ${JSON.stringify(text)}`, { skip }, async () => {
     const task = await assigned()
     await send(text, { from: STAFF })
     await settle()
     assert.equal(await statusOf(task.id), "RESOLVED")
-    assert.equal((await own()).length, 0)
+    assert.deepEqual(toGuest().map((m) => [m.template, m.content]), [["ticket_resolved", fixedResolved()]])
+    assert.equal((await staffQueued()).length, 0)
   })
 }
+
+for (const text of ["Done.", "DONE!", "Done, towel request completed.", "Done, fire extinguisher refilled", "Done, smoke detector battery replaced", "RESOLVE door lock repaired",
+  "DONE done", "completed", "fixed", "noted", "ho gaya", "haan ho jayega but extra 200 lagenge", "we don't have extra towels", "RESOLVE 50"]) {
+  test(`anything but an exact command leaves the job open and waits for review: ${text}`, { skip }, async () => {
+    const task = await assigned()
+    const job = await cleaning()
+    const res = await send(text, { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(task.id), "ASSIGNED")
+    assert.equal(await jobStatus(job.id), "IN_PROGRESS")
+    assert.deepEqual(toGuest(), [])
+    assert.equal(chatCalls.length, 0, "no model reads it as a task command")
+    assert.equal((await staffQueued())[0].text, text)
+    assert.ok(res.body.includes("No task was changed"), res.body)
+  })
+}
+
+// Emergencies the rules do not recognise. The guarantee must not depend on recognising them.
+const MISSED = ["Done, but the curtains have caught alight", "Done. my husband passed out in the bathroom", "RESOLVE she is turning blue",
+  "done papa ko dil me bahut dard ho raha hai", "Resolve. the ceiling just came down on the bed", "DONE zzqx qqzv"]
+
+for (const text of MISSED) {
+  test(`a missed emergency cannot close a job or reach a guest: ${text}`, { skip }, async () => {
+    assert.equal((await L.assess.assessMessage(text)).level, "none", "really is a miss")
+    const task = await assigned()
+    const job = await cleaning()
+    await send(text, { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(task.id), "ASSIGNED")
+    assert.equal(await jobStatus(job.id), "IN_PROGRESS")
+    assert.deepEqual(toGuest(), [])
+    const [m] = await staffQueued()
+    assert.deepEqual([m.reasons, m.text], [["STAFF_UPDATE"], text])
+  })
+}
+
+test("with two open jobs a bare DONE closes neither; the reference closes exactly that one", { skip }, async () => {
+  const task = await assigned()
+  const job = await cleaning()
+  const ask = await send("DONE", { from: STAFF })
+  assert.ok(ask.body.includes(refOf(task.id)) && ask.body.includes(refOf(job.id)), ask.body)
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  assert.equal(await jobStatus(job.id), "IN_PROGRESS")
+
+  await send(`DONE ${refOf(job.id)}`, { from: STAFF })
+  await settle()
+  assert.equal(await jobStatus(job.id), "COMPLETED")
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  await send(`resolve #${refOf(task.id).toUpperCase()}`, { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "RESOLVED")
+})
+
+test("an unknown reference, or another property's staff, changes nothing", { skip }, async () => {
+  const task = await assigned()
+  const unknown = await send("DONE zzzzzz", { from: STAFF })
+  assert.ok(unknown.body.includes("No open job of yours"), unknown.body)
+  const other = await send(`DONE ${refOf(task.id)}`, { from: OTHER_PROPERTY_STAFF })
+  assert.ok(other.body.includes("No open job of yours"), other.body)
+  await send("DONE", { from: OTHER_PROPERTY_STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  assert.deepEqual(toGuest(), [])
+  assert.equal((await queued()).filter((q: any) => q.phone === OTHER_PROPERTY_STAFF).length, 1)
+})
+
+test("a number that is not on the team cannot close anything", { skip }, async () => {
+  const task = await assigned()
+  await send(`DONE ${refOf(task.id)}`, { from: "+919811111111" })
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+})
+
+test("a photo closes a job only with the exact caption", { skip }, async () => {
+  const task = await assigned()
+  await send("", { from: STAFF, media: ["image/jpeg"] })
+  await send("Done, see photo", { from: STAFF, media: ["image/jpeg"] })
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  await send("DONE", { from: STAFF, media: ["image/jpeg"] })
+  await settle()
+  const t = await prisma.ticket.findUnique({ where: { id: task.id } })
+  assert.equal(t.status, "RESOLVED")
+  assert.ok(String(t.attachments).includes("https://api.twilio.com/media/0"))
+})
+
+test("a ticket with an open safety alert is not closed from WhatsApp", { skip }, async () => {
+  await stay()
+  await send("there is smoke in the room")
+  const [i] = await incidents()
+  await prisma.ticket.update({ where: { id: i.ticketId }, data: { status: "ASSIGNED", assignedToId: "t1" } })
+  const res = await send("DONE", { from: STAFF })
+  assert.ok(res.body.includes("open safety alert"), res.body)
+  assert.equal(await statusOf(i.ticketId), "ASSIGNED")
+  assert.equal((await incidents())[0].resolvedAt, null)
+})
+
+test("resolving on the board sends the fixed message, never the note", { skip }, async () => {
+  const task = await assigned()
+  cookie = await session()
+  const { updateTicketStatus } = await import("../app/actions/operations")
+  assert.equal((await updateTicketStatus(task.id, "RESOLVED", "internal: guest was rude")).success, true)
+  await settle()
+  assert.deepEqual(toGuest().map((m) => m.content), [fixedResolved()])
+})
+
+// ---- A guest message that may be about safety gets emergency guidance, not a chat answer ----
+
+for (const text of ["something smells odd in here", "there was a loud bang downstairs", "koi ajeeb awaaz aa rahi hai bahar"]) {
+  test(`an unclear guest message gets fixed guidance: ${text}`, { skip }, async () => {
+    await stay()
+    const res = await send(text)
+    await settle()
+    assert.ok(res.body.includes("112") && res.body.includes("saved your message"), res.body)
+    assert.equal(chatCalls.length, 0, "no model answers it")
+    assert.equal((await incidents()).length, 0)
+    assert.deepEqual((await queued())[0].reasons, ["SAFETY_CHECK"])
+  })
+}
+
+test("the Meta route handles guest safety messages and staff ACK", { skip }, async () => {
+  await stay()
+  const { defaultPipelineDeps, processMetaInbound } = await import("../lib/whatsapp/meta/pipeline")
+  const replies: { to: string; text: string }[] = []
+  const answered: string[] = []
+  const run = (over: object) =>
+    processMetaInbound(
+      { id: "wamid." + nextSid(), phoneNumberId: "1", senderPhone: GUEST, text: "", type: "text", mediaId: null, profileName: null, timestamp: 0, ...over },
+      {
+        ...defaultPipelineDeps(), logInbound: async () => true, resolveMedia: async (m) => m && "meta-media:" + m,
+        guestMessages: async () => null, leadBot: async () => null, guestAI: async (_p, t) => { answered.push(t) },
+        send: async (to, text) => !!replies.push({ to, text }),
+      },
+    )
+  assert.equal(await run({ text: "fire in the kitchen" }), "safety")
+  assert.equal(await run({ text: "something smells odd in here" }), "safety")
+  assert.equal(await run({ type: "audio", mediaId: "v1" }), "safety")
+  assert.equal((await incidents()).length, 1)
+  assert.ok(replies[0].text.includes("112") && replies[1].text.includes("112"))
+  assert.deepEqual(answered, [])
+  const [i] = await incidents()
+  assert.equal(await run({ senderPhone: STAFF, text: `ACK ${i.code}` }), "safety")
+  assert.ok((await incidents())[0].acknowledgedAt)
+})
 
 test("every command word is screened, for tickets and cleaning tasks, in three languages", { skip }, async () => {
   const task = await assigned()

@@ -23,6 +23,8 @@ export interface PipelineDeps {
   // Logs the inbound message. Returns false when this message id was already logged (a duplicate delivery).
   logInbound: (msg: MetaInboundMessage) => Promise<boolean | void>;
   resolveMedia: (mediaId: string | null) => Promise<string | null>;
+  // Safety first, as on the Twilio webhook: the reply to send when nothing else may answer the message, or null.
+  safety: (msg: MetaInboundMessage, mediaUrl: string | null) => Promise<string | null>;
   staffAction: (senderPhone: string, commandText: string, mediaUrl: string | null, msg: MetaInboundMessage) => Promise<string | null>;
   guestMessages: (msg: MetaInboundMessage) => Promise<string | null>;
   leadBot: (msg: MetaInboundMessage) => Promise<string[] | null>;
@@ -34,7 +36,7 @@ export interface PipelineDeps {
   log?: (event: string, meta?: Record<string, string | number | boolean>) => void;
 }
 
-export type PipelineOutcome = "duplicate" | "staff" | "media_ignored" | "guest_messages" | "lead_bot" | "guest_ai";
+export type PipelineOutcome = "duplicate" | "safety" | "staff" | "media_ignored" | "guest_messages" | "lead_bot" | "guest_ai";
 
 export async function processMetaInbound(msg: MetaInboundMessage, deps: PipelineDeps): Promise<PipelineOutcome> {
   return runWithWhatsAppProvider("meta", async () => {
@@ -47,6 +49,13 @@ export async function processMetaInbound(msg: MetaInboundMessage, deps: Pipeline
     }
 
     const mediaUrl = await deps.resolveMedia(msg.mediaId);
+    const safetyReply = await deps.safety(msg, mediaUrl);
+    if (safetyReply) {
+      await deps.send(msg.senderPhone, safetyReply);
+      log("safety_replied", meta);
+      return "safety";
+    }
+
     const staffReply = await deps.staffAction(msg.senderPhone, msg.text.toUpperCase(), mediaUrl, msg);
     if (staffReply) {
       await deps.send(msg.senderPhone, staffReply);
@@ -120,6 +129,10 @@ export function defaultPipelineDeps(): PipelineDeps {
       if (!cfg.ok) return "meta-media:" + mediaId;
       const { fetchMetaMedia } = await import("./media");
       return fetchMetaMedia(cfg.config, mediaId);
+    },
+    safety: async (msg, mediaUrl) => {
+      const { screenInbound } = await import("@/lib/safety/inbound");
+      return screenInbound({ phone: msg.senderPhone, externalId: msg.id, text: msg.text, media: mediaUrl ? [mediaUrl] : [], mediaTypes: mediaUrl ? [msg.type] : [] });
     },
     staffAction: async (phone, text, mediaUrl, msg) => {
       const { handleWhatsAppAction } = await import("@/lib/whatsapp/action-handler");

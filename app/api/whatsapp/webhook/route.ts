@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleWhatsAppAction } from "@/lib/whatsapp/action-handler";
+import { parseTaskCommand } from "@/lib/whatsapp/task-command";
+import { isTeamNumber } from "@/lib/safety/inbound";
 import { handleGuestAIChat } from "@/lib/whatsapp/ai-handler";
 import { defaultLeadRouterDeps, routeToWebsiteLeadBot } from "@/lib/whatsapp/website-lead-router";
 import { defaultGuestMessagesRouterDeps, routeToGuestMessages } from "@/lib/whatsapp/guest-messages-router";
@@ -18,7 +20,7 @@ import { assessMessage } from "@/lib/safety/assess";
 import { assessTeamMessage } from "@/lib/safety/team-gate";
 import { acceptHint, acknowledgeFromWhatsApp, escalate } from "@/lib/safety/incidents";
 import { queueMessage } from "@/lib/safety/review";
-import { LOCATION_SAVED, LOCATION_UNSAVED, MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, teamUrgentReply, urgentReply } from "@/lib/safety/replies";
+import { LOCATION_SAVED, LOCATION_UNSAVED, MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, teamUrgentReply, urgentReply, guestHeldReply } from "@/lib/safety/replies";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 
 export const maxDuration = 60;
@@ -69,15 +71,6 @@ async function replyWithTwiml(to: string, message: string, about: string = 'FEED
 }
 
 // Who is writing. A team member can report an emergency too; only their task commands are treated differently.
-async function isTeamNumber(phone: string): Promise<boolean> {
-  try {
-    const sender = normalizePhoneNumber(phone);
-    const team = await prisma.teamMember.findMany({ where: { isActive: true }, select: { whatsappNumber: true } });
-    return team.some((t: { whatsappNumber: string }) => !!t.whatsappNumber && normalizePhoneNumber(t.whatsappNumber) === sender);
-  } catch {
-    return false; // when unsure, treat as a guest
-  }
-}
 
 interface Media {
   urls: string[];
@@ -97,8 +90,6 @@ function mediaOf(params: URLSearchParams): Media {
   return { urls, types };
 }
 
-// How a team member closes a task with a photo. It does not decide what is safe: every message is assessed first.
-const STAFF_COMMAND = /^\s*(ack|accept|start|resolve|complete|done|noted|reject)\b/i;
 
 function locationOf(params: URLSearchParams): string | null {
   const lat = Number(params.get("Latitude"));
@@ -170,7 +161,7 @@ export async function POST(req: Request) {
     const button = !!feedbackButton(buttonPayload);
     let verdict: Assessment = { level: "none", category: "OTHER" };
     if (!button) verdict = isStaff ? await assessTeamMessage(originalText) : await assessMessage(originalText);
-    const command = isStaff && STAFF_COMMAND.test(originalText) && verdict.level === "none";
+    const command = isStaff && parseTaskCommand(originalText) !== null && verdict.level === "none";
     const urgent = verdict.level === "urgent";
     const report = (externalId: string) => ({ phone: senderPhone, externalId, text: originalText || location || "", media: media.urls, mediaTypes: media.types, category: verdict.category });
     // An urgent message must reach a person even when the message log is down.
@@ -205,8 +196,9 @@ export async function POST(req: Request) {
     // What a person must see whatever else happens to the message: a possible safety matter, and anything the OS
     // cannot read. An urgent message is already on the safety board with its files.
     let saved = true;
+    let heldSaved = true;
     if (!urgent) {
-      if (verdict.level === "review") await queueMessage({ ...report(messageSid), reason: "SAFETY_CHECK" });
+      if (verdict.level === "review") heldSaved = await queueMessage({ ...report(messageSid), reason: "SAFETY_CHECK" });
       if (location) saved = await queueMessage({ ...report(messageSid), reason: "LOCATION" });
       // A team member's "DONE" photo is how a task is closed: it is a command, not a message.
       if (media.urls.length && !command) saved = await queueMessage({ ...report(messageSid), reason: "MEDIA" });
@@ -262,10 +254,17 @@ export async function POST(req: Request) {
       // Which stay it is about is for a person to say.
       if (feedback.unclear) await queueMessage({ ...report(messageSid), reason: "UNCLEAR_STAY" });
       await finishInbound(claimedSid, true);
-      return await replyWithTwiml(from, feedback.reply);
+      return await replyWithTwiml(from, !isStaff && verdict.level === "review" ? `${feedback.reply}\n${guestHeldReply(heldSaved)}` : feedback.reply);
     }
 
-    // Process the action (ACCEPT, START, COMPLETE)
+    // A guest message that may be about safety gets emergency guidance, not a chat answer.
+    if (!isStaff && verdict.level === "review") {
+      await notifyAdmin(whatsappMessage({ from: senderPhone, text: originalText }));
+      await finishInbound(claimedSid, heldSaved);
+      return await replyWithTwiml(from, guestHeldReply(heldSaved), "SAFETY");
+    }
+
+    // Process the action (ACCEPT, START, DONE)
     let responseMessage = await handleWhatsAppAction(senderPhone, commandText, mediaUrl, {
       externalId: messageSid, text: originalText, media: media.urls, mediaTypes: media.types, verdict,
     });

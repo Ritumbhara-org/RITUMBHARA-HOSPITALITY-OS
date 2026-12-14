@@ -173,7 +173,17 @@ Unverified web feedback is still saved, ticketed and sent to the team. **Never r
 
 ## Urgent messages and Needs review (`lib/safety/`)
 
-Runs on the Twilio webhook, before the feedback, lead bot and chat code, for every sender and whether or not `FEEDBACK_ENABLED` is on. A team member's message is checked before any task command (`lib/safety/team-gate.ts`): urgent raises an alert, unclear goes to Needs review, and in both cases no task moves and nothing reaches the guest. Only a message with no detected concern is run as a command, so wording the check misses is still run. A bare DONE or an exact `ACK <ref>` is not checked.
+Runs on the Twilio webhook, before the feedback, lead bot and chat code, for every sender and whether or not `FEEDBACK_ENABLED` is on. The Meta webhook runs the same safety steps (`inbound.ts`), but not feedback or opt-out handling, so it is not ready to take over.
+
+A guest message that may be about safety gets a fixed reply with 112 and is saved in Needs review. No model answers it.
+
+**Team messages and task commands**
+- Safety is checked first (`team-gate.ts`): urgent raises an alert, unclear is held.
+- Only an exact `DONE` or `RESOLVE`, alone or with the job's six-character reference, closes a job. `ACCEPT` and `START` follow the same rule and close nothing.
+- With more than one open job, a reference is required. The reply lists them.
+- Anything else from a team member with open work, or that mentions a task, changes nothing and waits in Needs review. So safety does not depend on spotting every emergency.
+- Staff words are never sent to a guest. A resolved guest request gets one fixed message.
+- Stock alerts and tickets with an open safety alert are closed in the OS.
 
 **Detection**
 - Word rules in English, Hindi and Hinglish (`detect.ts`). They work with the AI off.
@@ -195,7 +205,7 @@ Runs on the Twilio webhook, before the feedback, lead bot and chat code, for eve
 - Unresolved cases stay listed, with pages. Resolved ones are under "Show resolved".
 
 **Needs review**
-- Unclear stay, possible complaint with no ticket, assistant failure, ambiguous safety wording, voice notes, photos (captioned or not), shared locations, urgent messages from unmatched numbers.
+- Unclear stay, possible complaint with no ticket, assistant failure, ambiguous safety wording, voice notes, photos (captioned or not), shared locations, urgent messages from unmatched numbers, team messages that closed no task.
 - Stays until staff attach it to a booking or dismiss it with a reason.
 - If the stay has an open ticket, staff can add to it or raise a new issue.
 - A message from a number that is not on the booking never becomes the guest's feedback.

@@ -8,6 +8,7 @@ export const REVIEW_LABELS = {
   MEDIA: "Voice note or file",
   LOCATION: "Shared location",
   SAFETY_CHECK: "May be about safety",
+  STAFF_UPDATE: "Team message, no task closed",
 } as const
 
 export type QueueReason = keyof typeof REVIEW_LABELS

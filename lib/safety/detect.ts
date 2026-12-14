@@ -32,7 +32,12 @@ export function normalise(text: string): string {
 // Harmless uses of the trigger words, removed before matching.
 const HARMLESS = new RegExp(
   [
-    "\\bfire ?(extinguisher|exit|stick|tv|pit|place)s?\\b",
+    "\\bfire ?(extinguisher|exit|stick|tv|pit|place|table)s?\\b",
+    // Spicy food, a blocked drain, a kitchen knife that will not cut, and booking a doctor.
+    "\\b(muh|mooh|munh) (me|mein|m) aa?g( lag (gayi|gaya))?\\b|\\baa?g lag (gayi|gaya) (muh|mooh|munh) (me|mein)\\b",
+    "\\b(drain|sink|toilet|pipe|basin|washbasin|flush)( is| has)?( been)? chok(e|ed|ing)\\b",
+    "\\bknife\\b(?=( in the kitchen)?( is| are)? (blunt|not sharp)\\b)",
+    "\\bdoctor'?s? appointment\\b",
     "\\bcamp ?fire\\b",
     "\\bfire ?crackers?\\b",
     "\\baag (jalane|jalani|taapne|tapne|sekne)\\b",
@@ -60,13 +65,18 @@ const FIRE = [
   "\\baa?g lag|\\baag\\b|\\baag lgi",
   "\\bdhu+a+n?\\b",
   "\\bsmoke\\b|\\bsmoking from\\b",
+  "\\bblaze\\b|\\bflames\\b|\\bfier\\b",
+  "\\b(plug|socket|switch ?board|geyser|wire|microwave|heater|fridge|ac)\\b.{0,30}\\b(smoking|burst|sparking|blast\\w*)\\b",
   "\\bsomething is burning\\b|\\bburning smell\\b|\\bsmell of burning\\b|\\bkuch jal ra+h|\\bjalne ki\\b",
   "\\bspark(s|ing)?\\b|\\bshort ?circuit\\b|\\belectrocut|\\belectric(al)? shock\\b|\\bgot a shock\\b",
   "\\b(current|karant|shock) (lag|maar|mar)|\\bbijli ka (jha?tka|jhtka)\\b",
+  "\\blpg\\b.{0,15}\\b(leak\\w*|smell|badbu|badboo|gandh)|\\bsmell(s|ing)?( of)?( the| some)? lpg\\b",
   "\\bgas\\b.{0,15}\\b(leak\\w*|lik\\b|smell|badbu|badboo|boo\\b|gandh|nikal)|\\b(leaking|smell of) gas\\b|\\bsmell(s|t|ed|ing)?( of| the| some)? gas\\b",
   "आग|धुआ|धुंआ|धुआं|जलने की|कुछ जल रहा|गैस (लीक|लिक|की (बदबू|गंध|महक))|करंट|शॉर्ट सर्किट|बिजली का झटका|चिंगारी",
 ]
 const MEDICAL = [
+  "\\bchoking\\b|\\bchoked on\\b|\\bchest\\b.{0,20}\\b(hurt\\w*|pain\\w*)",
+  "\\b(saans|sans|saas) (lene|leni) (me|mein|m) (dikkat|taklee?f|pareshani|problem|mushkil)|सांस लेने में (दिक्कत|तकलीफ|परेशानी)",
   "\\bambulance\\b|\\bunconscious\\b|\\bbe ?hosh\\b|\\bfaint(ed|ing)?\\b|\\bcollaps\\w*",
   "\\bnot breathing\\b|\\b(can'?t|cannot|unable to) breathe\\b|\\bbreathing (problem|difficulty|issue)\\b|\\b(saans|sans|saas) (nahi|nhi|nahin|na|ruk|band|phool)",
   "\\bchest pain\\b|\\b(seene|sine) (me|mein) dard\\b|\\bheart attack\\b|\\bseizure\\b|\\b(daura|doura) pad",
@@ -95,19 +105,21 @@ const SECURITY = [
 const GENERAL = [
   "^((pls|plz|please|koi|someone|somebody) )*(help|hlp|helpp)( me| us)?( (pls|plz|please|now|urgent|urgently|someone|somebody|fast|jaldi))*$",
   "\\b(help|madad|madat) (urgent|urgently|immediately|jaldi)\\b|\\burgent help\\b|\\bneed help (urgently|now|immediately)\\b",
-  "\\bemergency\\b|\\bsos\\b",
+  "\\bemergency\\b|\\b(emrgency|emergancy|emergeny|emargency|imergency)\\b|\\bsos\\b",
   "\\b(madad|madat) (karo|kare|karen|kijiye|kariye|chahiye|chaiye)\\b",
   "मदद (करो|करें|करिए|कीजिए|चाहिए)|^(कृपया )?मदद$",
 ]
 // Might be about safety. A person reads it; no alert goes out.
 const AMBIGUOUS = [
   "\\b(scared|afraid|frightened|worried about (my|our) safety)\\b|\\bdarr? lag\\b|डर (लग|रहा)",
-  "\\b(smell|smelling|badbu|badboo)\\b|\\bsmoke (detector|alarm)\\b|बदबू",
+  "\\b(smell|smells|smelling|badbu|badboo)\\b|\\bsmoke (detector|alarm)\\b|बदबू",
   "\\b(missing|lost|kho ga?ya|kho gayi|gum ho)\\b|खो (गया|गई)",
   "\\b(not feeling (well|good)|feeling sick|unwell|vomit\\w*|fever|chakkar|tabiyat|ulti)\\b|तबीयत|बुखार|उल्टी|चक्कर",
   "\\b(fell|slipped|gir ga?ya|gir gayi)\\b|गिर (गया|गई)",
   "\\baccident\\b",
   "\\b(shouting|screaming|strange (noise|sound)|drunk|sharab)\\b|शराब",
+  "\\bloud (bang|crash)\\b|\\bajee?b (si )?(aa?waa?z|awaaz)\\b|अजीब आवाज",
+  "\\b(uneasy|uncomfortable) (about|with|around) (the |a )?(person|man|guy|neighbou?r)\\b",
   "\\b(stranger|unknown (man|person))\\b",
   "\\b(lock|door)\\b.{0,20}\\b(broken|not (locking|closing)|toot)",
   "\\bhelp\\b(?! ?(me |us )?(book|with|find|check|get|arrange|order|in\\b|to\\b|desk))",

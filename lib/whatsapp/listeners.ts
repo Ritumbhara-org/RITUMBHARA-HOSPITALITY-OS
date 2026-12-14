@@ -1,7 +1,7 @@
 import { eventBus, BookingEventPayload, TicketEventPayload } from "@/lib/events/bus";
 import { sendWhatsAppMessage } from "./client";
 import { sendOnce } from "./send-once";
-import { holdsSecret, roomSecrets, withoutCredentials } from "@/lib/guests/redact";
+import { holdsSecret, roomSecrets } from "@/lib/guests/redact";
 import { prisma } from "@/lib/prisma";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { feedbackConfig } from "@/lib/feedback/config";
@@ -317,28 +317,14 @@ export function initWhatsAppListeners() {
 
         const secrets = roomSecrets(ticket.unit);
         const issue = holdsSecret(ticket.description, secrets) ? 'your request' : ticket.description;
-        const note = withoutCredentials(payload.resolutionNote, secrets);
-
-        let messageType: 'template' | 'text' = 'template';
-        let templateName: string | undefined = 'ticket_resolved';
-        let templateVariables: any = {
+        // Staff words are never passed on: the guest gets the fixed message only.
+        const messageType = 'template' as const;
+        const templateName = 'ticket_resolved';
+        const templateVariables = {
             '1': ticket.guest.name,
             '2': issue
         };
-        
-        let messageContent = `Hi ${ticket.guest.name}, your request "${issue}" has been resolved by our team. Please let us know if you need anything else!`;
-
-        // If front desk provided a custom resolution note, use the custom template!
-        if (note && note.toLowerCase() !== "resolved") {
-           messageType = 'template';
-           templateName = 'ticket_resolved_custom';
-           templateVariables = {
-               '1': ticket.guest.name,
-               '2': issue,
-               '3': note
-           };
-           messageContent = `Hi ${ticket.guest.name}, regarding your request "${issue}", our team says:\n\n"${note}"\n\nPlease let us know if you need anything else!`;
-        }
+        const messageContent = `Hi ${ticket.guest.name}, your request "${issue}" has been resolved by our team. Please let us know if you need anything else!`;
 
         await sendOnce(`ticket_resolved:${ticket.id}:${statusChanges}`, () =>
           sendWhatsAppMessage(
