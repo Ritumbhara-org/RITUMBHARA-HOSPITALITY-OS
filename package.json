@@ -12,7 +12,8 @@
     "lint": "eslint",
     "test": "node --import tsx --experimental-test-module-mocks --test \"tests/**/*.test.ts\"",
     "postinstall": "prisma generate",
-    "auth:hash-password": "tsx scripts/hash-admin-password.ts"
+    "auth:hash-password": "tsx scripts/hash-admin-password.ts",
+    "eval:safety": "node --import tsx scripts/safety-eval/run.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
