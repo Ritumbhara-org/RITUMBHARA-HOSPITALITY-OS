@@ -61,7 +61,9 @@ async function ask(text: string, timeoutMs: number): Promise<Assessment | null> 
 export async function assessMessage(text: string, timeoutMs: number = TIMEOUT_MS): Promise<Assessment> {
   const rules = assessByRules(text)
   // A code or a number on its own has nothing to judge, and need not leave the server.
-  if (rules.level === "urgent" || !/\p{L}{3}/u.test(text)) return rules
+  // Hindi vowel signs break up runs of letters, so Devanagari is counted by character.
+  const hasWords = /\p{L}{3}/u.test(text) || (text.match(/\p{Script=Devanagari}/gu)?.length ?? 0) >= 3
+  if (rules.level === "urgent" || !hasWords) return rules
   const second = await ask(text, timeoutMs)
   if (!second) return rules
   if (second.level === "urgent") return second

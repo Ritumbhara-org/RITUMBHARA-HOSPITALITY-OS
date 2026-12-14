@@ -5,6 +5,7 @@ import { eventBus } from "@/lib/events/bus";
 import { createGuestRequest } from "@/lib/guests/requests";
 import { CALL_NOW } from "@/lib/guests/emergency-types";
 import { sameOrigin } from "@/lib/loyalty/member-api";
+import { screenPortalMessage } from "@/lib/safety/portal";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { wifiReply } from "@/lib/guests/access";
 import { roomSecrets, withoutSecrets } from "@/lib/guests/redact";
@@ -37,6 +38,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const property = reservation.unit.property;
     // Null when the link holder has not proved the booking's phone: then nothing about the guest or booking is used.
     const viewer = await stayViewer(reservation.id).catch(() => null);
+
+    // Safety is looked at before any model answers.
+    const last = [...messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string");
+    const fixed = last ? await screenPortalMessage(reservation, last.content.slice(0, 2000), viewer) : null;
+    if (fixed) return NextResponse.json({ reply: fixed, ticketCreated: false });
 
     const systemPrompt = `You are an AI Guest Assistant for Ritumbhara Hospitality. 
 ${viewer

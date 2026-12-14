@@ -70,3 +70,37 @@ test("a safety alert names the place and reference, nothing about the guest", ()
   assert.ok(JSON.stringify(draft).includes("ABC234"))
   assert.match(draft.title, /Villa 65 · Room 1/)
 })
+
+test("whatever the model says, the result is never below what the rules said", async () => {
+  const RANK = { none: 0, review: 1, urgent: 2 } as const
+  const samples = ["what time is checkout", "I am scared", "there is smoke in the room", "डर लग रहा है", "kamre me aag lagi hai"]
+  const outputs: (string | null)[] = ['{"level":"none"}', '{"level":"review"}', '{"level":"urgent","category":"MEDICAL"}', '{"level":"safe"}', "{}", "not json", "", null]
+  try {
+    for (const text of samples) {
+      const floor = RANK[assessByRules(text).level]
+      for (const out of outputs) {
+        setSafetyModel(async () => out)
+        assert.ok(RANK[(await assessMessage(text)).level] >= floor, `${text} / ${out}`)
+      }
+      setSafetyModel(async () => { throw new Error("down") })
+      assert.ok(RANK[(await assessMessage(text)).level] >= floor, text)
+    }
+  } finally {
+    setSafetyModel()
+  }
+})
+
+test("Hindi messages made of short words reach the model; bare codes do not", async () => {
+  const seen: string[] = []
+  setSafetyModel(async (t) => (seen.push(t), null))
+  try {
+    const hindi = ["पर्दे जल रहे हैं", "कोई खिड़की खोलने की कोशिश कर रहा है", "दम घुट रहा है", "छत गिर गई"]
+    for (const text of hindi) await assessMessage(text)
+    assert.deepEqual(seen, hindi.filter((t) => assessByRules(t).level !== "urgent"))
+    seen.length = 0
+    for (const text of ["123456", "A1B2C3", "ok 42", "👍"]) await assessMessage(text)
+    assert.deepEqual(seen, [])
+  } finally {
+    setSafetyModel()
+  }
+})

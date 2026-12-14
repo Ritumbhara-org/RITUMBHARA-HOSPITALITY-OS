@@ -1258,3 +1258,178 @@ test("the Meta webhook's team path has the same precedence, voice notes included
   assert.ok((await queued()).some((m: any) => m.reasons.includes("MEDIA")))
   assert.equal(replies.length, 3)
 })
+
+// ---- The approved command rules (docs/task-commands.md) ----
+
+const extra = (over: object) =>
+  prisma.ticket.create({
+    data: {
+      propertyId: "p1", unitId: "u1", reporterId: "system", reporterType: "MANAGEMENT", category: "MAINTENANCE",
+      description: "AC service", priority: "MEDIUM", status: "ASSIGNED", assignedToId: "t1", slaDeadline: days(1), ...over,
+    },
+  })
+const desk = () => prisma.teamMember.update({ where: { id: "t1" }, data: { department: "FRONT_DESK" } })
+const redemption = () => extra({ assignedToId: null, status: "OPEN", category: "GUEST_REQUEST", subcategory: "POINTS_REDEMPTION", description: "redeem points" })
+
+for (const status of ["OPEN", "TRIAGED", "REOPENED", "ESCALATED"]) {
+  test(`a ${status} ticket is an open job: a bare DONE closes nothing when there is another`, { skip }, async () => {
+    const task = await assigned()
+    const other = await extra({ status })
+    const res = await send("DONE", { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(task.id), "ASSIGNED")
+    assert.equal(await statusOf(other.id), status)
+    assert.ok(res.body.includes(refOf(other.id)), res.body)
+  })
+
+  test(`a lone ${status} ticket closes with DONE`, { skip }, async () => {
+    const other = await extra({ status })
+    await send("DONE", { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(other.id), "RESOLVED")
+  })
+}
+
+test("an accepted cleaning task is an open job, and closes with DONE", { skip }, async () => {
+  const task = await assigned()
+  const job = await prisma.housekeepingTask.create({ data: { propertyId: "p1", unitId: "u1", assignedToId: "t1", status: "ACCEPTED", type: "CHECKOUT_CLEAN", scheduledFor: new Date() } })
+  await send("DONE", { from: STAFF })
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  assert.equal(await jobStatus(job.id), "ACCEPTED")
+  await send(`DONE ${refOf(job.id)}`, { from: STAFF })
+  await settle()
+  assert.equal(await jobStatus(job.id), "COMPLETED")
+})
+
+test("an unassigned redemption counts as an open job for the front desk", { skip }, async () => {
+  await desk()
+  const task = await assigned()
+  const points = await redemption()
+  await send("DONE", { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+  assert.equal(await statusOf(points.id), "OPEN")
+  await send(`DONE ${refOf(points.id)}`, { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(points.id), "RESOLVED")
+})
+
+test("a redemption nobody was assigned is not closed by a bare DONE", { skip }, async () => {
+  await desk()
+  const points = await redemption()
+  await send("DONE", { from: STAFF })
+  assert.equal(await statusOf(points.id), "OPEN")
+})
+
+test("a job reference is exactly four or six characters", { skip }, async () => {
+  const task = await assigned()
+  for (const n of [3, 5, 7]) await send(`DONE ${task.id.slice(-n)}`, { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "ASSIGNED")
+})
+
+for (const text of ["COMPLETE", "complete", "Complete."]) {
+  test(`COMPLETE does not close a job: ${text}`, { skip }, async () => {
+    const task = await assigned()
+    await send(text, { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(task.id), "ASSIGNED")
+  })
+}
+
+test("a stock alert is not closed from WhatsApp, with or without a stock item", { skip }, async () => {
+  const alert = await extra({ category: "INVENTORY", description: "LOW STOCK ALERT: soap" })
+  for (const text of ["DONE", `RESOLVE ${refOf(alert.id)}`, "RESOLVE 50"]) await send(text, { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(alert.id), "ASSIGNED")
+})
+
+test("a new issue from staff with open work goes to Needs review and raises no ticket", { skip }, async () => {
+  await assigned()
+  await send("the tap in room 2 is leaking", { from: STAFF })
+  await settle()
+  assert.equal((await tickets()).length, 1)
+  assert.deepEqual((await staffQueued())[0].reasons, ["STAFF_UPDATE"])
+  assert.equal(chatCalls.length, 0)
+})
+
+test("a safety incident stays open whatever happens to its ticket, until an admin resolves it", { skip }, async () => {
+  await stay()
+  await send("there is smoke in the room")
+  const [i] = await incidents()
+  const state = async () => (await incidents())[0]
+  await prisma.ticket.update({ where: { id: i.ticketId }, data: { status: "ASSIGNED", assignedToId: "t1" } })
+  await send("DONE", { from: STAFF })
+  await send(`ACK ${i.code}`, { from: STAFF })
+  await send(`RESOLVE ${i.ticketId.slice(-6)}`, { from: STAFF })
+  assert.equal((await state()).resolvedAt, null)
+  cookie = await session()
+  const { updateTicketStatus } = await import("../app/actions/operations")
+  await updateTicketStatus(i.ticketId, "RESOLVED")
+  await settle()
+  assert.equal((await state()).resolvedAt, null)
+  const actions = await import("../app/actions/safety")
+  await actions.resolveSafetyAlert(i.id, "Asha", "Checked the room, toaster removed")
+  assert.ok((await state()).resolvedAt)
+})
+
+// ---- Emergency guidance only where safety may be involved; the booking page chat ----
+
+test("an ordinary guest question gets an ordinary AI reply with no emergency line", { skip }, async () => {
+  await stay()
+  await send("what time is checkout?")
+  await settle()
+  assert.deepEqual(toGuest().map((m) => m.content), ["Happy to help."])
+})
+
+async function portal(id: string, text: string) {
+  const { POST: chat } = await import("../app/api/stay/[id]/chat/route")
+  const res = await chat(new Request("https://os.example.com/api/stay/x/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: text }] }) }), { params: Promise.resolve({ id }) })
+  return (await res.json()).reply as string
+}
+
+test("booking page chat: an emergency alerts the team and no model answers", { skip }, async () => {
+  const r = await stay()
+  const reply = await portal(r.id, "there is smoke in the room")
+  await portal(r.id, "there is smoke in the room")
+  await settle()
+  assert.ok(reply.includes("112"), reply)
+  assert.equal(chatCalls.length, 0)
+  const [ticket, ...more] = await tickets()
+  assert.equal(more.length, 0)
+  assert.deepEqual([ticket.category, ticket.priority, ticket.guestId], ["SAFETY", "CRITICAL", null])
+  assert.deepEqual(staffAlerts.map((a) => a.to), [STAFF])
+  // It is not closed by a chat command either.
+  await prisma.ticket.update({ where: { id: ticket.id }, data: { status: "ASSIGNED", assignedToId: "t1" } })
+  await send("DONE", { from: STAFF })
+  assert.equal(await statusOf(ticket.id), "ASSIGNED")
+})
+
+test("booking page chat: an unclear message gets the fixed reply and goes to Needs review", { skip }, async () => {
+  const r = await stay()
+  const reply = await portal(r.id, "something smells odd in here")
+  await portal(r.id, "something smells odd in here")
+  assert.ok(reply.includes("112") && reply.includes("saved your message"), reply)
+  assert.equal(chatCalls.length, 0)
+  assert.equal((await incidents()).length, 0)
+  const [m, ...more] = await queued()
+  assert.equal(more.length, 0)
+  assert.deepEqual(m.reasons, ["SAFETY_CHECK"])
+  assert.ok(m.text.includes("Room 1") && m.text.includes("not verified") && m.text.includes("something smells odd"), m.text)
+})
+
+test("booking page chat: one booking cannot flood Needs review", { skip }, async () => {
+  const r = await stay()
+  let reply = ""
+  for (let n = 0; n < 8; n++) reply = await portal(r.id, `something smells odd in here ${"x".repeat(n)}`)
+  assert.equal((await queued()).length, 5)
+  assert.ok(reply.includes("112") && reply.includes("could not save"), reply)
+})
+
+test("booking page chat: an ordinary question is answered as before", { skip }, async () => {
+  const r = await stay()
+  assert.equal(chatCalls.length, 0)
+  await portal(r.id, "what time is checkout?")
+  assert.equal(chatCalls.length, 1)
+  assert.equal((await queued()).length, 0)
+})

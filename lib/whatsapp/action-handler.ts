@@ -3,12 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { screenTeamMessage, type TeamMessage } from "@/lib/safety/team-gate";
 import { queueMessage } from "@/lib/safety/review";
 import { SAFETY_JOB, STAFF_MEDIA, STOCK_JOB, jobChoiceReply, staffHeldReply } from "@/lib/safety/replies";
-import { SAFETY_SUBCATEGORY } from "@/lib/tickets/guest-visibility";
+import { FINISHED_STATUSES } from "@/lib/tickets/ownership";
 import { closesJob, mentionsTask, parseTaskCommand } from "./task-command";
 
-const OPEN_TICKET = ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"] as const;
-const OPEN_REDEMPTION = ["OPEN", "ACKNOWLEDGED", "IN_PROGRESS"] as const;
-const OPEN_TASK = ["PENDING", "IN_PROGRESS"] as const;
+// A job is open until it is finished, so a reopened or escalated ticket still counts (docs/task-commands.md).
+const UNFINISHED = { notIn: [...FINISHED_STATUSES] };
+const OPEN_TASK = ["PENDING", "ACCEPTED", "IN_PROGRESS"] as const;
 
 /**
  * Task commands from a team member. messageText is upper-cased by the callers; context carries the words as sent.
@@ -54,9 +54,9 @@ export async function handleWhatsAppAction(
     const ids = members.map((m) => m.id);
     const desks = members.filter((m) => m.role === "ADMIN" || m.department === "FRONT_DESK").map((m) => m.propertyId);
     const [assigned, redemptions, tasks] = await Promise.all([
-      prisma.ticket.findMany({ where: { assignedToId: { in: ids }, status: { in: [...OPEN_TICKET] } }, orderBy: { updatedAt: "desc" }, include: { unit: true } }),
+      prisma.ticket.findMany({ where: { assignedToId: { in: ids }, status: UNFINISHED }, orderBy: { updatedAt: "desc" }, include: { unit: true } }),
       desks.length
-        ? prisma.ticket.findMany({ where: { propertyId: { in: desks }, assignedToId: null, status: { in: [...OPEN_REDEMPTION] }, subcategory: "POINTS_REDEMPTION" }, orderBy: { createdAt: "desc" }, include: { unit: true } })
+        ? prisma.ticket.findMany({ where: { propertyId: { in: desks }, assignedToId: null, status: UNFINISHED, subcategory: "POINTS_REDEMPTION" }, orderBy: { createdAt: "desc" }, include: { unit: true } })
         : [],
       prisma.housekeepingTask.findMany({ where: { assignedToId: { in: ids }, status: { in: [...OPEN_TASK] } }, orderBy: { createdAt: "asc" }, include: { unit: true } }),
     ]);
@@ -71,7 +71,7 @@ export async function handleWhatsAppAction(
 
     const command = parseTaskCommand(text);
     if (!command) {
-      if (!mine.length && !media.length && !mentionsTask(text)) return null;
+      if (!all.length && !media.length && !mentionsTask(text)) return null;
       return staffHeldReply(await queue("STAFF_UPDATE"));
     }
 
@@ -82,10 +82,9 @@ export async function handleWhatsAppAction(
       if (named.length !== 1) return staffHeldReply(await queue("STAFF_UPDATE"), "No open job of yours has that reference.");
       job = named[0];
     } else if (closing) {
-      // A bare DONE names a job only when the sender has exactly one of their own.
-      if (mine.length > 1) return jobChoiceReply(command.verb, list(mine), await queue("STAFF_UPDATE"));
+      // A bare DONE acts only when there is exactly one open job, and it is the sender's own.
+      if (all.length > 1 || (all.length === 1 && !mine.length)) return jobChoiceReply(command.verb, list(all), await queue("STAFF_UPDATE"));
       job = mine[0];
-      if (!job && redemptions.length) return jobChoiceReply(command.verb, list(redemptions.map(ticketJob)), await queue("STAFF_UPDATE"));
     } else {
       job = all[0];
     }
@@ -109,12 +108,12 @@ export async function handleWhatsAppAction(
         return `✅ Ticket In Progress. When the work is finished, send only DONE.`;
       }
       // A stock alert needs a quantity, which is free text: it is entered in the OS.
-      if (ticket.category === "INVENTORY" && ticket.inventoryItemId) return STOCK_JOB;
-      // A case that is still open is closed in the OS, where it is acknowledged and resolved with a note.
-      if (ticket.subcategory === SAFETY_SUBCATEGORY || (await prisma.safetyIncident.count({ where: { ticketId: ticket.id, resolvedAt: null } }))) return SAFETY_JOB;
+      if (ticket.category === "INVENTORY") return STOCK_JOB;
+      // Safety and emergency work is closed in the OS, never by a chat message.
+      if (ticket.category === "SAFETY" || (await prisma.safetyIncident.count({ where: { ticketId: ticket.id, resolvedAt: null } }))) return SAFETY_JOB;
 
       const claimed = await prisma.ticket.updateMany({
-        where: { id: ticket.id, status: { in: [...(ticket.assignedToId ? OPEN_TICKET : OPEN_REDEMPTION)] } },
+        where: { id: ticket.id, status: UNFINISHED },
         data: { status: "RESOLVED", resolvedAt: new Date(), assignedToId: teamMember.id, attachments: photos(ticket.attachments) },
       });
       if (claimed.count !== 1) return `That ticket was already updated. Nothing was changed.`;
@@ -134,7 +133,7 @@ export async function handleWhatsAppAction(
     if (task.status === "PENDING") return `Please ACCEPT the task for Room ${task.unit.name} first before completing it.`;
 
     const claimed = await prisma.housekeepingTask.updateMany({
-      where: { id: task.id, status: "IN_PROGRESS" },
+      where: { id: task.id, status: { in: ["ACCEPTED", "IN_PROGRESS"] } },
       data: { status: "COMPLETED", completedAt: new Date(), photoUrls: photos(task.photoUrls) },
     });
     if (claimed.count !== 1) return `That task was already updated. Nothing was changed.`;

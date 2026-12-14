@@ -171,7 +171,9 @@ Unverified web feedback is still saved, ticketed and sent to the team. **Never r
 - Otherwise a **Share Feedback** tap in the last 48 hours decides, then the stay that ended last.
 - If it is not clear (two stays ending within 3 days, an old quoted message, a newer request), nothing is guessed. The team gets a bell alert, urgent ones also an email, and the guest is told the message was passed on. Staff match it by hand from the inbox.
 
-## Urgent messages and Needs review (`lib/safety/`)
+## Urgent messages and Needs review
+
+Exact behaviour for team commands, job closing and safety replies: [task-commands.md](task-commands.md). (`lib/safety/`)
 
 Runs on the Twilio webhook, before the feedback, lead bot and chat code, for every sender and whether or not `FEEDBACK_ENABLED` is on. The Meta webhook runs the same safety steps (`inbound.ts`), but not feedback or opt-out handling, so it is not ready to take over.
 
