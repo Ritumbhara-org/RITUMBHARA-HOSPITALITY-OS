@@ -14,7 +14,7 @@ import { MAX_BELL_TRIES, MAX_EMAIL_ATTEMPTS, emailTeam, notifyBell } from "./not
 import { alertReview, flagForReview, submissionReasons } from "./review"
 import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
 import { lockKey, type Tx } from "./store"
-import { originalVerified } from "./updates"
+import { CHAT, originalVerified } from "./answered"
 import { holdsCredential, roomSecrets } from "@/lib/guests/redact"
 
 export const MAX_CLASSIFY_TRIES = 5
@@ -171,6 +171,8 @@ export async function processUpdate(updateId: string, now: Date = new Date()): P
   if (!u) return
   const f = u.feedback
   const hadTicket = !!f.ticketId
+  // Its place among messages that were feedback: small talk must not use up the alerts.
+  const nth = 1 + (await prisma.feedbackUpdate.count({ where: { feedbackId: f.id, sequence: { lte: u.sequence }, NOT: { flags: { has: CHAT } } } }))
   const urgent = isUrgent(u.text)
 
   const raise = async () => {
@@ -233,7 +235,7 @@ export async function processUpdate(updateId: string, now: Date = new Date()): P
         const priority = complaintPriority({ text: u.text, rating: u.rating, sentiment: c?.sentiment ?? null })
         const rank = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
         // An urgent message already raised the alarm when it was stored (updates.ts).
-        if (rank.indexOf(priority) > rank.indexOf(ticket.priority) || (!urgent && hadTicket && u.sequence <= LAST_ALERTING_MESSAGE)) {
+        if (rank.indexOf(priority) > rank.indexOf(ticket.priority) || (!urgent && hadTicket && nth <= LAST_ALERTING_MESSAGE)) {
           await escalateTicket(tx, feedback, { priority, reason: `Raised by message ${u.sequence}.`, reopen: urgent }, now)
         }
       }

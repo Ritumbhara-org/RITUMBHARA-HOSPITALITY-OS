@@ -1,6 +1,7 @@
 // Reads for the Feedback page. SERVER-ONLY.
 
 import { prisma } from "@/lib/prisma"
+import { ANSWER_SELECT, isVerifiedAnswer } from "./answered"
 import { ISSUE_TYPES, SENTIMENTS } from "./classify"
 import { feedbackConfig } from "./config"
 import { requestDisplayStatus } from "./delivery"
@@ -63,6 +64,7 @@ export async function feedbackOverview(f: FeedbackFilters) {
         guest: { select: { name: true } },
         property: { select: { name: true } },
         sends: { select: { sequence: true, deliveryStatus: true } },
+        reservation: { select: { feedback: { select: ANSWER_SELECT } } },
       },
       orderBy: { createdAt: "desc" },
       take: 50,
@@ -99,7 +101,11 @@ export async function feedbackOverview(f: FeedbackFilters) {
     totals: { total, ...sentiment, complaints, waiting, toReview },
     items,
     selected,
-    requests: requests.map((r) => ({ ...r, displayStatus: requestDisplayStatus(r) })),
+    requests: requests.map(({ reservation, ...r }) => ({
+      ...r,
+      displayStatus: requestDisplayStatus(r),
+      unverifiedWeb: !!reservation?.feedback && !isVerifiedAnswer(reservation.feedback),
+    })),
     requestCounts: counts,
     optOuts,
     properties,

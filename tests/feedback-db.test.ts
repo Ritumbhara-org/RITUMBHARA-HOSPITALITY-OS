@@ -580,7 +580,9 @@ async function breakFeedbackInserts() {
 
 /** A guest who has been asked and tapped Share, with the request dated to the real clock the webhook uses. */
 async function ready() {
-  const { requestId } = await asked()
+  const { reservation, requestId } = await asked()
+  // The stay too: a message is only matched to a stay that has started.
+  await prisma.reservation.update({ where: { id: reservation.id }, data: { checkIn: new Date(Date.now() - 48 * 3600000), checkOut: new Date(Date.now() - 3600000) } })
   await prisma.feedbackRequest.update({ where: { id: requestId }, data: { shareRequestedAt: new Date(), lastSentAt: new Date(), createdAt: new Date() } })
 }
 
@@ -721,13 +723,15 @@ test("WhatsApp after a web submission: the guest's complaint is kept as an updat
   await L.process.processFeedback(reply!.feedbackId!, later(3))
 
   assert.equal((await prisma.feedback.findFirst()).text, "All good")
-  const [u] = await prisma.feedbackUpdate.findMany()
+  // The question is kept on the record too, marked as such; the complaint is the other message.
+  const [q, u] = await prisma.feedbackUpdate.findMany({ orderBy: { sequence: "asc" } })
+  assert.deepEqual([q.flags, q.isComplaint], [["CHAT"], false])
   assert.deepEqual([u.source, u.senderVerified, u.flags.includes("CONFLICT")], ["WHATSAPP", true, true])
   assert.equal(await prisma.ticket.count(), 1)
 
   // The same provider message delivered again adds nothing.
   await say("The room was dirty when we arrived", "SM-own", later(3.1))
-  assert.deepEqual([await prisma.feedbackUpdate.count(), (await prisma.feedbackUpdate.findFirst()).repeats], [1, 0])
+  assert.deepEqual([await prisma.feedbackUpdate.count(), (await prisma.feedbackUpdate.findUnique({ where: { externalId: "SM-own" } })).repeats], [2, 0])
   assert.equal(sends.length, 1, "nothing else was sent to the guest")
 })
 

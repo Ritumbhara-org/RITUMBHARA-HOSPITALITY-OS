@@ -252,6 +252,7 @@ export function FeedbackClient({ data, filters }: { data: FeedbackOverview; filt
                 <span className="text-xs text-muted-foreground">{r.property.name}</span>
                 <span className="ml-auto text-xs text-muted-foreground">{tr("Reminders")} {r.remindersSent}/2</span>
                 <Badge>{t(r.displayStatus)}</Badge>
+                {r.unverifiedWeb && <Badge tone={TONE.NEGATIVE}>{tr("Unverified web feedback")}</Badge>}
                 {r.nextSendAt && <span className="w-full text-xs text-muted-foreground">{tr("Next message")}: {when(r.nextSendAt)}</span>}
                 {r.statusReason && <span className="w-full text-xs text-muted-foreground">{r.statusReason}</span>}
               </li>

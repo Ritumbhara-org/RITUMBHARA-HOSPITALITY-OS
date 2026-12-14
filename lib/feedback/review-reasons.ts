@@ -11,6 +11,7 @@ export const REVIEW_REASONS = {
   CONFLICT: "A later message disagrees with the first",
   CORRECTION: "The sender asked to correct the first message",
   SENDER_DIFFERS: "Verified and unverified messages for the same stay",
+  CHAT: "Looks like a question, not feedback",
   RATING_MISMATCH: "Rating and words disagree",
   UNCLASSIFIED: "Could not be classified automatically",
 } as const

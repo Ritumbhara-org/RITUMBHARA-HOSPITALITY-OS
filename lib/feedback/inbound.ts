@@ -4,14 +4,18 @@
 // Returns null when the message is not about feedback, so the normal chat and staff flows handle it.
 
 import { prisma } from "@/lib/prisma"
+import { recordNotification } from "@/lib/notifications/service"
+import { feedbackStayUnclear } from "@/lib/notifications/builders"
 import { normalizePhoneNumber } from "@/lib/utils/phone"
 import { feedbackConfig } from "./config"
-import { isFeedbackMessage } from "./classify"
+import { isFeedbackMessage, likelyComplaint } from "./classify"
 import { splitOptOut } from "./optout"
 import { isUrgent } from "./tickets"
-import { recordUpdate } from "./updates"
+import { emailUnclearUrgent } from "./notify"
+import { recordStayMessage } from "./record"
+import { matchStay } from "./stay-match"
 import { DAY, HOUR, MAX_REMINDERS, REQUEST_LIFETIME_MS, feedbackPhone, nextSendTime } from "./rules"
-import { isOptedOut, isUniqueViolation, lockKey, optOut, type Tx } from "./store"
+import { isOptedOut, lockKey, optOut, type Tx } from "./store"
 
 export const BUTTONS = { share: "fb_share", remind: "fb_remind", never: "fb_never" } as const
 export type FeedbackButton = keyof typeof BUTTONS
@@ -35,6 +39,7 @@ export const REPLIES = {
   urgent: "Thank you for telling us. We have added this to your feedback and alerted our team.",
   saveLater: "Sorry, we could not save that just now. We have your message and will save it shortly, so there is no need to send it again.",
   sendAgain: "Sorry, we could not save that. Please send it again in a few minutes.",
+  routed: "Thank you. We have passed your message to our team.",
 } as const
 
 /** The guest's words were understood but could not be written down. */
@@ -55,9 +60,6 @@ async function saving<T>(write: () => Promise<T>): Promise<T> {
 }
 
 const STAFF_COMMAND = /^\s*(accept|start|resolve|complete|done|noted)\b/i
-// How long after the first feedback an unprompted message still counts as more of it.
-const APPEND_WINDOW_MS = 30 * 60 * 1000
-const AFTER_PORTAL_WINDOW_MS = 72 * HOUR
 
 export function parseRating(text: string): number | null {
   const m =
@@ -134,15 +136,6 @@ async function onButton(button: FeedbackButton, phone: string, input: InboundFee
   })
 }
 
-// Someone already staying with us again: a new problem belongs to the live chat, not to the old feedback.
-async function hasActiveStay(guestId: string, otherThanReservation: string, now: Date): Promise<boolean> {
-  const current = await prisma.reservation.findFirst({
-    where: { guestId, status: "CHECKED_IN", checkOut: { gt: now }, id: { not: otherThanReservation } },
-    select: { id: true },
-  })
-  return !!current
-}
-
 async function onText(phone: string, input: InboundFeedback, now: Date): Promise<FeedbackReply | null> {
   const text = input.text.trim()
   const { optOut: wantsOut, rest } = splitOptOut(text)
@@ -156,85 +149,68 @@ async function onText(phone: string, input: InboundFeedback, now: Date): Promise
   return kept?.feedbackId ? { reply: `${reply} ${kept.reply}`, feedbackId: kept.feedbackId } : { reply }
 }
 
+// The number has more than one stay it could mean. Nothing is guessed: the message is in the Inbox, and a person
+// is told to read it.
+async function toStaff(phone: string, text: string, input: InboundFeedback, asked: boolean): Promise<FeedbackReply | null> {
+  if (await isTeamMember(phone)) return null
+  const urgent = isUrgent(text)
+  if (!urgent && !asked && !likelyComplaint(text, parseRating(text)) && !(await isFeedbackMessage(text))) return null
+  const stored = await recordNotification(feedbackStayUnclear({ messageSid: input.messageSid, urgent }))
+  if (!stored) throw new FeedbackSaveError(new Error("alert not stored"))
+  if (urgent) await emailUnclearUrgent(input.messageSid).catch(() => console.error("[Feedback] unclear message email failed"))
+  return { reply: REPLIES.routed }
+}
+
 async function onFeedbackText(phone: string, text: string, input: InboundFeedback, now: Date): Promise<FeedbackReply | null> {
-  if (!feedbackConfig().enabled || text.length < 1) return null
-  const found = await findRequest(phone, input.repliedToSid)
-  if (!found) return null
-  const { request, direct } = found
-  if (now.getTime() - request.createdAt.getTime() > REQUEST_LIFETIME_MS) return null
+  const config = feedbackConfig()
+  if (!config.enabled || !config.startAt || text.length < 1) return null
+  const match = await matchStay(phone, input.repliedToSid, now)
+  if (match.kind === "none" || match.kind === "live") return null
+  if (match.kind === "unclear") return toStaff(phone, text, input, match.asked)
+
+  const { stay, quoted } = match
+  const { request } = stay
+  if (request && now.getTime() - request.createdAt.getTime() > REQUEST_LIFETIME_MS) return null
+  const existing = await prisma.feedback.findUnique({ where: { reservationId: stay.reservationId }, select: { createdAt: true } })
   // Theft, safety and injury reports are taken without the usual time limit or model check.
   const urgent = isUrgent(text)
+  // The guest answered our message, or tapped Share Feedback: what they send is about this stay.
+  const tapped = request?.shareRequestedAt
+  const shared = !!tapped && now.getTime() - tapped.getTime() < 48 * HOUR && (!existing || tapped > existing.createdAt)
+  const explicit = quoted || shared
+  if ((await isTeamMember(phone)) && (!explicit || urgent || STAFF_COMMAND.test(text))) return null
 
-  if (request.status === "SUBMITTED") {
-    const recent = await prisma.feedback.findUnique({ where: { reservationId: request.reservationId } })
-    if (!recent) return null
-    // The guest answered our message, or tapped Share again: what they send now is about this stay.
-    const tappedSince = !!request.shareRequestedAt && request.shareRequestedAt > recent.createdAt && now.getTime() - request.shareRequestedAt.getTime() < 48 * HOUR
-    if (urgent) {
-      if ((await isTeamMember(phone)) || (await hasActiveStay(request.guestId, request.reservationId, now))) return null
-    } else if (direct || tappedSince) {
-      if (STAFF_COMMAND.test(text) && (await isTeamMember(phone))) return null
-    } else {
-      // Unprompted: shortly after their own message, or after one sent on the web (perhaps not by them).
-      const fromPortal = recent.source === "PORTAL"
-      const since = Math.max(recent.createdAt.getTime(), fromPortal ? (request.lastSentAt?.getTime() ?? 0) : 0)
-      if (now.getTime() - since > (fromPortal ? AFTER_PORTAL_WINDOW_MS : APPEND_WINDOW_MS)) return null
-      if (fromPortal && (await hasActiveStay(request.guestId, request.reservationId, now))) return null
-      if ((await isTeamMember(phone)) || !(await isFeedbackMessage(text))) return null
-    }
-    await saving(() =>
-      recordUpdate(
-        recent.id,
-        { source: "WHATSAPP", externalId: input.messageSid, kind: "ADDITION", text: text.slice(0, 4000), rating: parseRating(text), senderVerified: true },
-        now,
-      ),
-    )
-    return { reply: urgent ? REPLIES.urgent : REPLIES.added, feedbackId: recent.id }
-  }
-
-  const askedToShare = !!request.shareRequestedAt && now.getTime() - request.shareRequestedAt.getTime() < 48 * HOUR
-  if (!askedToShare && !direct) {
-    if (request.status === "CANCELLED" || request.status === "SUPPRESSED") return null
-    if (!request.lastSentAt) return null
-    if (urgent) {
-      if ((await isTeamMember(phone)) || (await hasActiveStay(request.guestId, request.reservationId, now))) return null
-    } else {
-      if (now.getTime() - request.lastSentAt.getTime() > 72 * HOUR) return null
-      if ((await isTeamMember(phone)) || !(await isFeedbackMessage(text))) return null
-    }
-  } else if (STAFF_COMMAND.test(text) && (await isTeamMember(phone))) {
-    return null
-  }
   const rating = parseRating(text)
-  if (text.length < 3 && rating === null) return null
+  const looks = async () => explicit || urgent || rating !== null || likelyComplaint(text, rating) || (await isFeedbackMessage(text))
+  const record = (chat: boolean) =>
+    recordStayMessage(
+      { reservationId: stay.reservationId, guestId: stay.guestId, propertyId: stay.propertyId, phone },
+      { source: "WHATSAPP", externalId: input.messageSid, kind: "ADDITION", text: text.slice(0, 4000), rating, senderVerified: true, chat },
+      now,
+    )
 
-  try {
-    const feedbackId = await prisma.$transaction(async (tx: Tx) => {
-      const feedback = await tx.feedback.create({
-        data: {
-          source: "WHATSAPP",
-          externalId: input.messageSid,
-          requestId: request.id,
-          reservationId: request.reservationId,
-          guestId: request.guestId,
-          propertyId: request.propertyId,
-          text: text.slice(0, 4000),
-          rating,
-          createdAt: now,
-        },
-      })
-      await tx.feedbackRequest.update({
-        where: { id: request.id },
-        data: { status: "SUBMITTED", statusReason: "Feedback received", submittedAt: now, nextSendAt: null },
-      })
-      return feedback.id as string
-    })
-    return { reply: REPLIES.thanks, feedbackId }
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw new FeedbackSaveError(error)
-    await prisma.feedbackRequest.update({ where: { id: request.id }, data: { status: "SUBMITTED", nextSendAt: null } })
-    return { reply: REPLIES.alreadySubmitted }
+  if (existing) {
+    // Every later message is kept. A question also goes on to the normal chat, and raises nothing.
+    if (!(await looks())) {
+      // Not `saving`: if this fails the webhook keeps the message for a retry, and the chat still answers.
+      await record(true)
+      return null
+    }
+  } else {
+    if (!explicit && urgent) {
+      // Never asked about this stay: still taken, if it is one that feedback covers.
+      if (!request && (stay.endedAt < config.startAt || now.getTime() - stay.endedAt.getTime() > 72 * HOUR)) return null
+    } else if (!explicit) {
+      if (!request || request.status === "CANCELLED" || request.status === "SUPPRESSED") return null
+      if (!request.lastSentAt || now.getTime() - request.lastSentAt.getTime() > 72 * HOUR) return null
+      if (!(await looks())) return null
+    }
+    if (text.length < 3 && rating === null) return null
   }
+
+  const saved = await saving(() => record(false))
+  if (!saved) return null
+  return { reply: urgent ? REPLIES.urgent : saved.created ? REPLIES.thanks : REPLIES.added, feedbackId: saved.feedbackId }
 }
 
 export async function handleFeedbackInbound(input: InboundFeedback): Promise<FeedbackReply | null> {

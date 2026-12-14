@@ -11,7 +11,7 @@ The feature is **off** until `FEEDBACK_ENABLED=true` and nothing below is missin
 3. Messages go out only between 10:00 and 20:00 IST.
 4. A reminder is sent only when the guest taps **Remind me in 1 day**. At most two. The second one has no remind button.
 5. **Never remind me** is stored against the phone number and applies to all future bookings. It works even if the feature is off.
-6. One feedback per booking. A second WhatsApp message within 30 minutes is added to the first. A theft, safety or injury message is added at any time in the next 7 days, raises the ticket to Critical and alerts the team again.
+6. One feedback per booking. Every later message is kept with it (see Later messages). A theft, safety or injury message raises the ticket to Critical and alerts the team again.
 7. The AI's suggested reply is stored for staff. It is never sent.
 8. Complaint tickets are `GUEST_COMPLAINT`, unassigned, and never message the guest. Guest chat cannot reopen them.
 9. A request shows **Delivery not confirmed** until WhatsApp reports the message delivered or the guest answers.
@@ -35,7 +35,7 @@ While the feature is on, it replaces the old post-stay thank-you message.
 | `POST /api/whatsapp/webhook` | Twilio signature | Buttons and replies (and everything it did before) |
 | `POST /api/whatsapp/status` | Twilio signature | Delivery status of feedback messages |
 | `GET /api/cron/feedback` | `Authorization: Bearer CRON_SECRET` | New requests, due messages, retries |
-| `POST /api/stay/[id]/feedback` | Booking link | `{ "text": "...", "rating": 1-5 }`, once, within 30 days of checkout |
+| `POST /api/stay/[id]/feedback` | Booking link | `{ "text": "...", "rating": 1-5 }`, within 30 days of checkout |
 | `/feedback` | Admin | Dashboard |
 
 ## Webhook security
@@ -150,7 +150,24 @@ Someone else with the booking link may write first, so nothing later is refused 
 - The first message stays as written. Later ones, from the web or WhatsApp, are numbered rows marked addition or correction, with their source and whether the number was verified.
 - The same words again are counted ("sent again"), not stored twice.
 - One ticket per stay. A later problem goes on it, or creates it. A later message can raise priority or reopen for safety or theft. It cannot lower priority, close a ticket or withdraw a complaint.
-- Every new message puts the stay back in **Needs review**. Disagreement with the first message, mixed verified and unverified senders, corrections, links and payment details are marked.
+- Every new message, other than a question, puts the stay back in **Needs review**. Disagreement with the first message, mixed verified and unverified senders, corrections, links and payment details are marked.
 - The team is emailed again for urgent messages, a higher priority, and the first three later problems.
-- On WhatsApp a later message counts when it answers our message, follows a new **Share Feedback** tap, arrives within 30 minutes of the first WhatsApp one, or within 72 hours after a web one. Others go to the normal chat. Safety reports are always taken, unless the guest is in a new stay.
+- Every later WhatsApp message about that stay is saved. One that looks like a question is saved as such, still goes to the normal chat, raises nothing and does not stop reminders.
+- Messages arriving together are saved one after the other. None is dropped.
+
+## What stops the WhatsApp messages
+
+| Feedback | Ask and reminders |
+|---|---|
+| WhatsApp, or web after number verification | Stop |
+| Web without verification | Carry on. The request shows **Unverified web feedback** |
+
+Unverified web feedback is still saved, ticketed and sent to the team. **Never remind me** and the two-reminder limit always win. A message already handed to Twilio cannot be recalled.
+
+## Which stay a WhatsApp message belongs to (`lib/feedback/stay-match.ts`)
+
+- A reply to our message goes to that stay, unless a newer stay started after it ended.
+- While the guest is in a stay, messages go to the live chat.
+- Otherwise a **Share Feedback** tap in the last 48 hours decides, then the stay that ended last.
+- If it is not clear (two stays ending within 3 days, an old quoted message, a newer request), nothing is guessed. The team gets a bell alert, urgent ones also an email, and the guest is told the message was passed on. Staff match it by hand from the inbox.
 

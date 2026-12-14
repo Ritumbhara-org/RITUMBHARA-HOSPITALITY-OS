@@ -198,6 +198,19 @@ export function feedbackNeedsReview(t: { feedbackId: string; propertyName: strin
   }
 }
 
+/** A WhatsApp message that could belong to more than one stay. It is added to none. */
+export function feedbackStayUnclear(t: { messageSid: string; urgent: boolean }): NotificationDraft {
+  return {
+    type: "FEEDBACK_REVIEW",
+    severity: t.urgent ? "CRITICAL" : "ACTION",
+    title: t.urgent ? "Urgent guest message: which stay?" : "Guest message: which stay?",
+    body: "Read it in the Inbox and follow up. It was not added to any stay.",
+    href: "/inbox",
+    groupKey: `feedback-unclear:${t.messageSid}`,
+    propertyId: null,
+  }
+}
+
 export function complaintTicketFailed(t: { feedbackId: string; propertyId?: string | null }): NotificationDraft {
   return {
     type: "FEEDBACK_TICKET_FAILED",

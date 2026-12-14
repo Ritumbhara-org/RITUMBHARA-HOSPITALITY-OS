@@ -5,6 +5,7 @@
 // never send the same message twice.
 
 import { prisma } from "@/lib/prisma"
+import { UNCONFIRMED_ONLY, stayAnswered } from "./answered"
 import { feedbackConfig } from "./config"
 import { statusCallbackFor } from "./delivery"
 import { CHECKIN_GRACE_MS, DAY, MAX_REMINDERS, REQUEST_LIFETIME_MS, checkoutEligibility, checkoutTime, feedbackPhone, inSendWindow, nextSendTime } from "./rules"
@@ -24,11 +25,11 @@ export async function createRequestForReservation(reservationId: string, now: Da
 
   const reservation = await prisma.reservation.findUnique({
     where: { id: reservationId },
-    include: { guest: true, feedbackRequest: true, feedback: true },
+    include: { guest: true, feedbackRequest: true },
   })
   if (!reservation) return { created: false, reason: "not_found" }
   if (reservation.feedbackRequest) return { created: false, reason: "exists" }
-  if (reservation.feedback) return { created: false, reason: "already_has_feedback" }
+  if (await stayAnswered(prisma, reservationId)) return { created: false, reason: "already_has_feedback" }
   const eligible = checkoutEligibility(reservation, config.startAt, now)
   if (!eligible.ok) return { created: false, reason: eligible.reason }
   // No usable number: nothing is stored, so correcting the number within the window still works.
@@ -38,6 +39,9 @@ export async function createRequestForReservation(reservationId: string, now: Da
   try {
     return await prisma.$transaction(async (tx: Tx) => {
       await lockKey(tx, "feedback-phone:" + phone)
+      await lockKey(tx, "feedback-stay:" + reservationId)
+      // Again under the lock: a verified answer may have just arrived.
+      if (await stayAnswered(tx, reservationId)) return { created: false as const, reason: "already_has_feedback" }
       let status: "SCHEDULED" | "SUPPRESSED" | "CANCELLED" = "SCHEDULED"
       let statusReason: string | null = null
       if (await isOptedOut(phone, tx)) {
@@ -82,7 +86,7 @@ export async function createDueRequests(now: Date = new Date(), limit = 100): Pr
       status: { in: ["CHECKED_OUT", "CHECKED_IN"] },
       checkOut: { gte: from, lte: new Date(now.getTime() + 30 * DAY) },
       feedbackRequest: null,
-      feedback: null,
+      OR: [{ feedback: null }, { feedback: { is: UNCONFIRMED_ONLY } }],
     },
     select: { id: true, status: true, checkOut: true, updatedAt: true },
     orderBy: { checkOut: "asc" },
@@ -114,7 +118,7 @@ async function claimSend(requestId: string, now: Date): Promise<Claim | null> {
     await lockKey(tx, "feedback-phone:" + first.phone)
     const request = await tx.feedbackRequest.findUnique({
       where: { id: requestId },
-      include: { sends: { orderBy: { sequence: "desc" } }, reservation: { include: { feedback: true } }, guest: true, property: true },
+      include: { sends: { orderBy: { sequence: "desc" } }, reservation: true, guest: true, property: true },
     })
     if (!request || request.status !== "SCHEDULED" || !request.nextSendAt || request.nextSendAt > now) return null
 
@@ -124,7 +128,7 @@ async function claimSend(requestId: string, now: Date): Promise<Claim | null> {
     }
     if (await isOptedOut(request.phone, tx)) return close("OPTED_OUT", "This number asked not to be reminded")
     const stay = request.reservation
-    if (stay.feedback) return close("SUBMITTED", "Feedback received")
+    if (await stayAnswered(tx, stay.id)) return close("SUBMITTED", "Feedback received")
     if (stay.status !== "CHECKED_OUT" && stay.status !== "CHECKED_IN") return close("CANCELLED", "Booking is no longer a completed stay")
     const leftAt = checkoutTime(stay.checkOut)
     if (stay.status === "CHECKED_IN" && leftAt.getTime() + CHECKIN_GRACE_MS > now.getTime()) {
@@ -179,8 +183,9 @@ export async function sendDue(requestId: string, now: Date = new Date()): Promis
   if (!claim) return "skipped"
 
   // Last look before handing over to Twilio.
-  if (await isOptedOut(claim.phone)) {
-    await prisma.feedbackSend.update({ where: { id: claim.sendId }, data: { status: "FAILED", error: "opted out before sending" } })
+  const current = await prisma.feedbackRequest.findUnique({ where: { id: requestId }, select: { status: true } })
+  if (current?.status !== "AWAITING" || (await isOptedOut(claim.phone))) {
+    await prisma.feedbackSend.update({ where: { id: claim.sendId }, data: { status: "FAILED", error: "answered or opted out before sending" } })
     return "skipped"
   }
 
@@ -208,7 +213,7 @@ export async function sendDue(requestId: string, now: Date = new Date()): Promis
           : { status: "FAILED", statusReason: outcome.error },
       })
     } else {
-      await prisma.feedbackRequest.updateMany({ where: { id: claim.requestId }, data: { statusReason: "Delivery unconfirmed: " + outcome.error } })
+      await prisma.feedbackRequest.updateMany({ where: { id: claim.requestId, status: "AWAITING" }, data: { statusReason: "Delivery unconfirmed: " + outcome.error } })
     }
   }
 

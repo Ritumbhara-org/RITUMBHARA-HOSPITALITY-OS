@@ -3,15 +3,15 @@
 // No WhatsApp code is asked for, on purpose: a guest who has left must be able to complain. The booking id in the
 // link is the key, so it is accepted only for a stay that is over, and the answer says nothing about the booking.
 // Whether the sender had proved their number is recorded for staff. Someone else with the link may have written
-// first, so nothing later is refused or thrown away: it is kept as an update (updates.ts).
+// first, so nothing later is refused or thrown away: it is kept as an update (record.ts). Without a verified number
+// it does not stop the WhatsApp request or reminders (answered.ts).
 
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { feedbackConfig } from "./config"
-import { DAY, checkoutTime } from "./rules"
-import { isUniqueViolation, type Tx } from "./store"
+import { DAY, checkoutTime, feedbackPhone } from "./rules"
+import { recordStayMessage } from "./record"
 import { flagForReview, submissionReasons } from "./review"
-import { recordUpdate } from "./updates"
 
 export const portalFeedbackSchema = z.object({
   text: z.string().trim().min(3).max(2000),
@@ -55,46 +55,16 @@ export async function submitPortalFeedback(
 
   const { text } = parsed.data
   const rating = parsed.data.rating ?? null
-  const later = async (): Promise<PortalResult> => {
-    const existing = await prisma.feedback.findUnique({ where: { reservationId }, select: { id: true } })
-    if (!existing) return CLOSED
-    const kind = parsed.data.kind === "correction" ? "CORRECTION" : "ADDITION"
-    await recordUpdate(existing.id, { source: "PORTAL", kind, text, rating, senderVerified: sender.verified }, now)
-    return { ok: true, feedbackId: existing.id }
-  }
-  if (state === "submitted") return later()
-
-  const r = await prisma.reservation.findUnique({ where: { id: reservationId }, include: { guest: true, unit: { include: { property: true } }, feedbackRequest: true } })
+  const r = await prisma.reservation.findUnique({ where: { id: reservationId }, include: { guest: true, unit: { include: { property: true } } } })
   if (!r) return CLOSED
-  const reasons = await submissionReasons(text, r, now)
-  try {
-    const feedbackId = await prisma.$transaction(async (tx: Tx) => {
-      const feedback = await tx.feedback.create({
-        data: {
-          source: "PORTAL",
-          externalId: `portal:${reservationId}`,
-          requestId: r.feedbackRequest?.id ?? null,
-          reservationId,
-          guestId: r.guestId,
-          propertyId: r.propertyId,
-          text,
-          rating,
-          senderVerified: sender.verified,
-          createdAt: now,
-        },
-      })
-      // Submitting stops reminders: for this stay, and any other request open for the same number and stay.
-      await tx.feedbackRequest.updateMany({
-        where: { reservationId },
-        data: { status: "SUBMITTED", statusReason: "Feedback received", submittedAt: now, nextSendAt: null },
-      })
-      return feedback.id as string
-    })
-    await flagForReview(feedbackId, reasons).catch(() => console.error("[Feedback] could not flag", feedbackId))
-    return { ok: true, feedbackId }
-  } catch (error) {
-    // Two first messages at once: the one that lost the race is kept as an update.
-    if (isUniqueViolation(error)) return later()
-    throw error
-  }
+  const reasons = state === "open" ? await submissionReasons(text, r, now) : []
+  const recorded = await recordStayMessage(
+    { reservationId, guestId: r.guestId, propertyId: r.propertyId, phone: feedbackPhone(r.guest?.phone) },
+    { source: "PORTAL", kind: parsed.data.kind === "correction" ? "CORRECTION" : "ADDITION", text, rating, senderVerified: sender.verified },
+    now,
+  )
+  if (!recorded) return CLOSED
+  // Later messages are flagged when they are processed.
+  if (recorded.created) await flagForReview(recorded.feedbackId, reasons).catch(() => console.error("[Feedback] could not flag", recorded.feedbackId))
+  return { ok: true, feedbackId: recorded.feedbackId }
 }

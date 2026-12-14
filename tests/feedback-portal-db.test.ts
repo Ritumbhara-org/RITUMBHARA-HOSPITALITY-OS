@@ -309,8 +309,8 @@ test("an update is not lost when processing stops or the model is down; the sche
   const r = await stay()
   await post(r.id, { text: "Nice place", rating: 5 })
   const f = await one()
-  const { recordUpdate } = await import("../lib/feedback/updates")
-  await recordUpdate(f.id, { source: "PORTAL", kind: "ADDITION", text: "The shower was broken", rating: null, senderVerified: false })
+  const { recordStayMessage } = await import("../lib/feedback/record")
+  await recordStayMessage({ reservationId: f.reservationId, guestId: f.guestId, propertyId: f.propertyId, phone: null }, { source: "PORTAL", kind: "ADDITION", text: "The shower was broken", rating: null, senderVerified: false })
   assert.ok((await one()).reviewReasons.includes("SECOND_ATTEMPT"), "in the review list before any processing")
   modelAnswer = () => { throw new Error("groq unavailable") }
   await Promise.all([L.process.processPending(), L.process.processPending()])

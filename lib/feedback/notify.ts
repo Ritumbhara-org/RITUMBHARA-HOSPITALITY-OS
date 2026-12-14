@@ -125,3 +125,26 @@ export async function emailTeam(feedbackId: string, now: Date = new Date(), fetc
   if (attempts >= MAX_EMAIL_ATTEMPTS) await notifyAdmin(complaintEmailFailed({ ticketId: f.ticket.id, propertyId: f.propertyId }))
   return "failed"
 }
+
+/** An urgent message that could not be tied to one stay. No guest details; the Inbox has the message. */
+export async function emailUnclearUrgent(messageSid: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const to = feedbackConfig().teamEmail
+  if (!to || !resendConfigured()) return
+  const base = (process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/+$/, "")
+  const result = await sendEmailReply(
+    {
+      to,
+      subject: "[Urgent guest message] Which stay is it about?",
+      text: [
+        "A guest reported a possible safety or theft problem on WhatsApp.",
+        "Their number has more than one recent stay, so it was not added to any of them.",
+        "",
+        base ? `Read it now: ${base}/inbox` : "Read it now in the OS Inbox.",
+      ].join("\n"),
+      timeoutMs: 10_000,
+      idempotencyKey: `feedback-unclear-${messageSid}`,
+    },
+    fetchImpl,
+  )
+  if (!result.ok) console.error("[Feedback] could not email about an unclear urgent message")
+}
