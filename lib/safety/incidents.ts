@@ -267,6 +267,22 @@ async function recoverInterrupted(now: Date): Promise<number> {
   return recovered
 }
 
+/** On its own, so a problem with the ticket can never hold back the case or its alerts. */
+async function markTicketOverdue(ticketId: string | null, code: string): Promise<void> {
+  if (!ticketId) return
+  try {
+    await prisma.$transaction(async (tx: Tx) => {
+      const moved = await tx.ticket.updateMany({ where: { id: ticketId, status: "OPEN" }, data: { status: "ESCALATED" } })
+      if (!moved.count) return
+      await tx.ticketAuditLog.create({
+        data: { ticketId, action: "ESCALATION_OVERDUE", actorId: "system", actorType: "MANAGEMENT", fromStatus: "OPEN", toStatus: "ESCALATED", notes: `Safety alert ${code} was not acknowledged.` },
+      })
+    })
+  } catch {
+    console.error(`[Safety] alert ${code}: overdue, but the ticket status could not be changed`)
+  }
+}
+
 async function chase(id: string, now: Date): Promise<{ reAlerted: boolean; overdue: boolean }> {
   // The overdue mark depends on the clock alone, whatever the sends are doing.
   const marked = await prisma.$transaction(async (tx: Tx) => {
@@ -278,18 +294,13 @@ async function chase(id: string, now: Date): Promise<{ reAlerted: boolean; overd
       data: { overdueAt: now, alertSeq: seq, nextAlertAt: nextDue(i.createdAt, i.reAlerts, true) },
     })
     if (claimed.count !== 1) return null
-    if (i.ticketId) {
-      const moved = await tx.ticket.updateMany({ where: { id: i.ticketId, status: "OPEN" }, data: { status: "ESCALATED" } })
-      if (moved.count) {
-        await tx.ticketAuditLog.create({
-          data: { ticketId: i.ticketId, action: "ESCALATION_OVERDUE", actorId: "system", actorType: "MANAGEMENT", fromStatus: "OPEN", toStatus: "ESCALATED", notes: `Safety alert ${i.code} was not acknowledged.` },
-        })
-      }
-    }
     const target: AlertTarget = { incidentId: i.id, code: i.code, propertyId: i.propertyId, unitId: i.unitId, seq, stage: "overdue" }
-    return { target, attempts: await planAlert(tx, target, now) }
+    return { target, attempts: await planAlert(tx, target, now), ticketId: i.ticketId as string | null }
   })
-  if (marked) await send(marked, now)
+  if (marked) {
+    await send(marked, now)
+    await markTicketOverdue(marked.ticketId, marked.target.code)
+  }
 
   const planned = await prisma.$transaction(async (tx: Tx) => {
     const i = await tx.safetyIncident.findUnique({ where: { id } })

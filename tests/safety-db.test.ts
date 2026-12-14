@@ -637,6 +637,23 @@ for (const every of [5, 10, 15]) {
   })
 }
 
+test("a database without the ESCALATED ticket status still marks the case overdue and sends what is due", { skip }, async () => {
+  await stay()
+  const start = new Date()
+  await L.incidents.escalate(report(THEFT), start)
+  // Stand in for the missing enum value: any change to ESCALATED fails.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "Ticket" ADD CONSTRAINT zz_no_escalated CHECK (status::text <> 'ESCALATED') NOT VALID`)
+  try {
+    const done = await L.incidents.runSafetyJobs(minutes(start, 45))
+    assert.deepEqual(done, { reAlerted: 1, overdue: 1, interrupted: 0 })
+    const [i] = await incidents()
+    assert.ok(i.overdueAt)
+    assert.equal(i.ticket.status, "OPEN")
+  } finally {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "Ticket" DROP CONSTRAINT zz_no_escalated`)
+  }
+})
+
 test("a follow-up just before the scheduler, or at the same moment, is the one re-alert", { skip }, async () => {
   for (const together of [false, true]) {
     await prisma.$executeRawUnsafe(`TRUNCATE "SafetyAlertAttempt", "GuestMessageAudit", "GuestMessage", "SafetyIncident", "TicketAuditLog", "Ticket", "Reservation", "Guest" CASCADE`)
