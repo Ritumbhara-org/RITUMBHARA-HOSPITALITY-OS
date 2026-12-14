@@ -3,6 +3,9 @@ import { requireAdmin } from "@/lib/auth/guard";
 
 import { prisma } from "@/lib/prisma";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
+import { resolveGuestIdentity } from "@/lib/guests/identity";
+import { arrivalWifiPlaceholder } from "@/lib/guests/arrival-wifi";
+import { holdsCredential, roomSecrets, withoutCredentials } from "@/lib/guests/redact";
 
 export async function getWhatsAppConversations() {
   await requireAdmin()
@@ -107,6 +110,13 @@ export async function sendBroadcast(campaignName: string, audience: string, mess
   // Deduplicate
   targetPhones = Array.from(new Set(targetPhones));
 
+  if (audience !== "ALL_TEAM") {
+    const units = await prisma.unit.findMany({ include: { property: true } });
+    if (holdsCredential(messageContent, roomSecrets(...units))) {
+      return { success: false, error: "This message has a password or entry code in it, so it was not sent. Remove it and try again." };
+    }
+  }
+
   if (targetPhones.length === 0) {
     return { success: false, error: "No audience found for this selection." };
   }
@@ -187,15 +197,17 @@ export async function sendTemplateMessage(phone: string, templateName: string, v
   const { normalizePhoneNumber } = await import("@/lib/utils/phone");
   
   const cleanedPhone = normalizePhoneNumber(phone);
-  const guests = await prisma.guest.findMany();
-  const guest = guests.find(g => g.phone && normalizePhoneNumber(g.phone) === cleanedPhone);
+  // These templates carry booking or Wi-Fi details, so the number must point to one guest name and one room.
+  const identity = await resolveGuestIdentity(cleanedPhone);
 
-  if (guest) {
-    const reservation = await prisma.reservation.findFirst({
-      where: { guestId: guest.id },
-      orderBy: { checkIn: 'desc' },
-      include: { unit: { include: { property: true } }, property: true }
-    });
+  if (identity.kind !== "UNKNOWN") {
+    const booking = identity.filing;
+    const needsBooking = ['booking_confirmation', 'booking_confirmation_v2', 'pre_arrival_instructions'].includes(templateName);
+    if (needsBooking && !booking) {
+      return { success: false, error: "Not sent: this number has no single upcoming booking. Check the guest and reservation first." };
+    }
+    const guest = { name: booking?.guest.name ?? (identity.kind === "UNVERIFIED" ? identity.guestName : null) ?? "Guest" };
+    const reservation = booking && { ...booking, property: booking.unit.property };
 
     if ((templateName === 'booking_confirmation' || templateName === 'booking_confirmation_v2') && reservation) {
       variables = {
@@ -209,12 +221,13 @@ export async function sendTemplateMessage(phone: string, templateName: string, v
       };
       contentText = `Hi ${variables['1']},\n\nThanks for booking ${variables['2']}! We are thrilled to host you and aim to deliver a seamless 5-star experience.\n\nQuick Details:\nCheck-in: After 1PM ${variables['3']}\nCheck-out: Before 10AM ${variables['4']}\nDirections to the Studio : ${variables['5']}\nAddress: ${variables['6']}\n\nAction Required: To ensure an uninterrupted check-in, please fill out our Guest Form here:\nhttps://forms.gle/NnCHqpCz1aj6c9T26\n\nManage Your Stay:\nAccess your directions, Wi-Fi password, AI support, and housekeeping requests at your personalized Guest Portal:\n${variables['7']}\n\nIf you have any questions or need recommendations, just send us a message. We're here to help!\n\nBest, Ritumbhara Hospitality`;
     } else if (templateName === 'pre_arrival_instructions' && reservation) {
+      const wifi = arrivalWifiPlaceholder();
       variables = {
         '1': guest.name,
         '2': reservation.unit.name,
         '3': reservation.checkIn.toLocaleDateString(),
-        '4': reservation.unit?.wifiNetwork || reservation.property?.wifiNetwork || 'Ritumbhara_Guest',
-        '5': reservation.unit?.wifiPassword || reservation.property?.wifiPassword || 'Ritumbhara@123',
+        '4': wifi.network,
+        '5': wifi.password,
         '6': reservation.property?.address || 'Ritumbhara Property',
         '7': reservation.unit?.googleMapsUrl || reservation.property?.googleMapsUrl || 'https://maps.app.goo.gl',
         '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${reservation.id}`
@@ -250,8 +263,10 @@ export async function generateDraftResponse(phone: string) {
 
   // Reverse to chronological order
   messages.reverse();
+  // Older logs and staff replies can hold codes. They stay out of the AI prompt.
+  const secrets = roomSecrets(...(await prisma.unit.findMany({ include: { property: true } })));
   
-  const conversationContext = messages.map((m: any) => `${m.direction === 'INBOUND' ? 'Guest' : 'Agent'}: ${m.content || m.templateName}`).join('\n');
+  const conversationContext = messages.map((m: any) => `${m.direction === 'INBOUND' ? 'Guest' : 'Agent'}: ${withoutCredentials(m.content, secrets) || m.templateName || '(removed)'}`).join('\n');
   
   const { ai } = await import("@/lib/ai/groq");
 

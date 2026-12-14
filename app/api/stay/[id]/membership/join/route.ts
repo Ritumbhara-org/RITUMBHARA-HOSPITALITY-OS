@@ -17,5 +17,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const status = res.error === "Booking not found." ? 404 : 400;
     return NextResponse.json({ error: res.error }, { status });
   }
-  return NextResponse.json({ success: true, membershipNumber: res.membershipNumber, warning: res.warning });
+  return NextResponse.json({ success: true, warning: res.warning });
 }

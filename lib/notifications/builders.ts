@@ -114,13 +114,15 @@ export function bookingCancelled(b: BookingFacts): NotificationDraft {
   }
 }
 
-export function ticketCreated(t: { ticketId: string; description: string; priority: string; category?: string | null; unitName?: string | null; propertyId?: string | null }): NotificationDraft {
+export function ticketCreated(t: { ticketId: string; description: string; priority: string; category?: string | null; subcategory?: string | null; unitName?: string | null; propertyId?: string | null }): NotificationDraft {
   const urgent = t.priority === "CRITICAL" || t.priority === "URGENT"
   const where = t.unitName ? ` · ${t.unitName}` : ""
   return {
     type: "TICKET_CREATED",
     severity: urgent ? "CRITICAL" : "ACTION",
-    title: `New guest request${where} · ${t.priority.toLowerCase()} priority`,
+    title: t.subcategory?.startsWith("EMERGENCY")
+      ? `${t.subcategory === "EMERGENCY_UNVERIFIED" ? "UNVERIFIED emergency" : "Emergency"}${where}`
+      : `New guest request${where} · ${t.priority.toLowerCase()} priority`,
     body: clip(t.description, 200),
     href: "/operations",
     groupKey: `ticket:${t.ticketId}`,
@@ -168,5 +170,109 @@ export function syncFailed(error: string | null | undefined): NotificationDraft 
     body: clip(error, 200) || "New bookings may be missing until the sync works again.",
     href: "/reservations",
     groupKey: "sync-failed",
+  }
+}
+
+/** A complaint raised from post-stay feedback. No guest name or phone in the alert. */
+export function complaintFeedback(t: { ticketId: string; priority: string; summary?: string | null; propertyName: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_COMPLAINT",
+    severity: t.priority === "CRITICAL" ? "CRITICAL" : "ACTION",
+    title: `Guest complaint · ${t.propertyName} · ${t.priority.toLowerCase()} priority`,
+    body: clip(t.summary, 200) || "Open the ticket for details.",
+    href: `/operations?ticket=${encodeURIComponent(t.ticketId)}`,
+    groupKey: `ticket:${t.ticketId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
+export function feedbackNeedsReview(t: { feedbackId: string; propertyName: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_REVIEW",
+    severity: "ACTION",
+    title: `Feedback to review · ${t.propertyName}`,
+    body: "Check who sent it and what it says before acting.",
+    href: `/feedback?id=${encodeURIComponent(t.feedbackId)}`,
+    groupKey: `feedback-review:${t.feedbackId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
+/** A WhatsApp message that could belong to more than one stay. It is added to none. */
+export function feedbackStayUnclear(t: { messageSid: string; urgent: boolean }): NotificationDraft {
+  return {
+    type: "FEEDBACK_REVIEW",
+    severity: t.urgent ? "CRITICAL" : "ACTION",
+    title: t.urgent ? "Urgent guest message: which stay?" : "Guest message: which stay?",
+    body: "Read it in the Inbox and follow up. It was not added to any stay.",
+    href: "/inbox",
+    groupKey: `feedback-unclear:${t.messageSid}`,
+    propertyId: null,
+  }
+}
+
+export function complaintTicketFailed(t: { feedbackId: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_TICKET_FAILED",
+    severity: "CRITICAL",
+    title: "A complaint ticket could not be created",
+    body: "Open the feedback and raise it by hand.",
+    href: `/feedback?id=${encodeURIComponent(t.feedbackId)}`,
+    groupKey: `feedback-ticket:${t.feedbackId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
+export function guestMessageNotSaved(t: { eventId: string }): NotificationDraft {
+  return {
+    type: "FEEDBACK_SAVE_FAILED",
+    severity: "CRITICAL",
+    title: "A guest's feedback message could not be saved",
+    body: "Read it in the Inbox and follow up.",
+    href: "/inbox",
+    groupKey: `feedback-save:${t.eventId}`,
+    propertyId: null,
+  }
+}
+
+export function complaintEmailFailed(t: { ticketId: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "FEEDBACK_EMAIL_FAILED",
+    severity: "CRITICAL",
+    title: "Complaint email could not be sent",
+    body: "Check the email settings. The ticket is on the Operations board.",
+    href: `/operations?ticket=${encodeURIComponent(t.ticketId)}`,
+    groupKey: `feedback-email:${t.ticketId}`,
+    propertyId: t.propertyId ?? null,
+  }
+}
+
+export type SafetyStage = "first" | "retry" | `repeat${number}` | "overdue"
+
+/** Property, room and a reference only: nothing about the guest or what they wrote. */
+export function safetyAlert(t: { code: string; propertyName: string | null; unitName: string | null; propertyId: string | null; stage: SafetyStage }): NotificationDraft {
+  const where = [t.propertyName ?? "property not matched", t.unitName].filter(Boolean).join(" · ")
+  const head = t.stage === "overdue" ? "OVERDUE, not acknowledged" : t.stage === "first" || t.stage === "retry" ? "URGENT guest safety alert" : "URGENT, still not acknowledged"
+  return {
+    type: "SAFETY_ALERT",
+    severity: "CRITICAL",
+    title: `${head} · ${where}`,
+    body: `Ref ${t.code}. Open Ritumbhara OS, read it and acknowledge.`,
+    href: "/feedback",
+    groupKey: `safety:${t.code}`,
+    propertyId: t.propertyId,
+  }
+}
+
+/** A message waiting on the Needs review list. No message text. */
+export function guestMessageReview(t: { messageId: string; reason: string; propertyId?: string | null }): NotificationDraft {
+  return {
+    type: "GUEST_MESSAGE_REVIEW",
+    severity: "ACTION",
+    title: `Guest message needs review · ${t.reason}`,
+    body: "Open Feedback, Needs review.",
+    href: "/feedback",
+    groupKey: `guest-message:${t.messageId}`,
+    propertyId: t.propertyId ?? null,
   }
 }

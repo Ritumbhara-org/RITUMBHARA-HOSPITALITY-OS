@@ -16,6 +16,7 @@ import {
   CalendarRange,
   Crown,
   SprayCan,
+  Star,
   type LucideIcon,
 } from "lucide-react"
 
@@ -37,6 +38,7 @@ export const navigation: NavItem[] = [
   { name: "Loyalty", href: "/loyalty", icon: Crown },
   { name: "Units", href: "/units", icon: BedDouble },
   { name: "Operations", href: "/operations", icon: Wrench },
+  { name: "Feedback", href: "/feedback", icon: Star },
   { name: "Inventory", href: "/inventory", icon: Package },
   { name: "Housekeeping", href: "/hk-admin", icon: SprayCan },
   { name: "Team", href: "/team", icon: ShieldCheck },

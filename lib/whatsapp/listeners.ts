@@ -1,6 +1,11 @@
 import { eventBus, BookingEventPayload, TicketEventPayload } from "@/lib/events/bus";
 import { sendWhatsAppMessage } from "./client";
+import { sendOnce } from "./send-once";
+import { holdsSecret, roomSecrets } from "@/lib/guests/redact";
 import { prisma } from "@/lib/prisma";
+import { isInternalTicket } from "@/lib/tickets/guest-visibility";
+import { feedbackConfig } from "@/lib/feedback/config";
+import { arrivalWifiPlaceholder } from "@/lib/guests/arrival-wifi";
 
 export function initWhatsAppListeners() {
   // 1. Booking Confirmation / Pre-arrival
@@ -16,22 +21,24 @@ export function initWhatsAppListeners() {
 
       const messageContent = `Hi ${guest.name},\n\nThanks for booking ${unit?.unit.name || 'our property'}! We are thrilled to host you and aim to deliver a seamless 5-star experience.\n\nQuick Details:\nCheck-in: After 1PM ${payload.checkIn.toLocaleDateString()}\nCheck-out: Before 10AM ${payload.checkOut.toLocaleDateString()}\nDirections to the Studio : ${unit?.unit?.googleMapsUrl || unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl'}\nAddress: ${unit?.property?.address || 'Ritumbhara Property'}\n\nAction Required: To ensure an uninterrupted check-in, please fill out our Guest Form here:\nhttps://forms.gle/NnCHqpCz1aj6c9T26\n\nManage Your Stay:\nAccess your directions, Wi-Fi password, AI support, and housekeeping requests at your personalized Guest Portal:\n${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}\n\nIf you have any questions or need recommendations, just send us a message. We're here to help!\n\nBest, Ritumbhara Hospitality`;
 
-      await sendWhatsAppMessage(
-        guest.phone,
-        'template',
-        messageContent,
-        'booking_confirmation',
-        'Reservation',
-        payload.reservationId,
-        {
-          '1': guest.name,
-          '2': unit?.unit.name || 'our property',
-          '3': payload.checkIn.toLocaleDateString(),
-          '4': payload.checkOut.toLocaleDateString(),
-          '5': unit?.unit?.googleMapsUrl || unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
-          '6': unit?.property?.address || 'Ritumbhara Property',
-          '7': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
-        }
+      await sendOnce(`booking_confirmation:${payload.reservationId}`, () =>
+        sendWhatsAppMessage(
+          guest.phone,
+          'template',
+          messageContent,
+          'booking_confirmation',
+          'Reservation',
+          payload.reservationId,
+          {
+            '1': guest.name,
+            '2': unit?.unit.name || 'our property',
+            '3': payload.checkIn.toLocaleDateString(),
+            '4': payload.checkOut.toLocaleDateString(),
+            '5': unit?.unit?.googleMapsUrl || unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
+            '6': unit?.property?.address || 'Ritumbhara Property',
+            '7': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
+          }
+        ),
       );
     } catch (error) {
       console.error("[WhatsApp Listener Error - BOOKING_CREATED]", error);
@@ -42,19 +49,30 @@ export function initWhatsAppListeners() {
   // 3. Post-stay / Review
   eventBus.on<BookingEventPayload>('GUEST_CHECKED_OUT', async (payload) => {
     try {
+      // With post-checkout feedback on, the feedback request replaces this thank-you (lib/feedback).
+      if (feedbackConfig().enabled) return;
+
+      // A repeated "checked out" click must not thank the guest twice.
+      const alreadyThanked = await prisma.whatsAppMessage.findFirst({
+        where: { templateName: 'post_stay_thank_you', relatedEntityId: payload.reservationId, status: { not: 'FAILED' } }
+      });
+      if (alreadyThanked) return;
+
       const guest = await prisma.guest.findUnique({ where: { id: payload.guestId } });
       if (!guest?.phone) return;
 
       const messageContent = `Thank you for staying with us, ${guest.name}! We hope you had a wonderful time. Please let us know how we did. Have a safe journey home!`;
 
-      await sendWhatsAppMessage(
-        guest.phone,
-        'template',
-        messageContent,
-        'post_stay_thank_you',
-        'Reservation',
-        payload.reservationId,
-        { '1': guest.name }
+      await sendOnce(`thank_you:${payload.reservationId}`, () =>
+        sendWhatsAppMessage(
+          guest.phone,
+          'template',
+          messageContent,
+          'post_stay_thank_you',
+          'Reservation',
+          payload.reservationId,
+          { '1': guest.name }
+        ),
       );
     } catch (error) {
       console.error("[WhatsApp Listener Error - GUEST_CHECKED_OUT]", error);
@@ -82,28 +100,29 @@ export function initWhatsAppListeners() {
       });
       if (!guest?.phone) return;
 
-      const wifiNetwork = unit?.unit?.wifiNetwork || unit?.property?.wifiNetwork || 'N/A';
-      const wifiPassword = unit?.unit?.wifiPassword || unit?.property?.wifiPassword || 'N/A';
+      const { network: wifiNetwork, password: wifiPassword } = arrivalWifiPlaceholder();
 
       const messageContent = `Hi ${guest.name},\n\nYour stay at ${unit?.unit?.name || 'our property'} is coming up!\nCheck-in: anytime after 1PM on ${payload.checkIn.toLocaleDateString()}.\n\nWifi:\nNetwork: ${wifiNetwork}\nPassword: ${wifiPassword}\n\nAction Required: Please share photos of IDs for all guests in this chat. This is required by local regulations to complete your registration.\n\nGood to know:\nHousekeeping: Complimentary, available in designated time slot on request.\n\nFriendly House Rules:\nQuiet Hours: 10PM - 8AM\nSmoking: Strictly NO smoking indoors\nEnergy: Please turn off AC/lights when leaving\nVisitors: Only registered guests allowed overnight\nDelivery: For safety, delivery persons are not allowed inside. Please self-pick up orders from the Gate.\n\nSupport: If you need anything, message us or use the call button!\n\nBest, Ritumbhara Hospitality`;
 
-      await sendWhatsAppMessage(
-        guest.phone,
-        'template',
-        messageContent,
-        'pre_arrival_instructions',
-        'Reservation',
-        payload.reservationId,
-        {
-          '1': guest.name,
-          '2': unit?.unit?.name || 'our property',
-          '3': payload.checkIn.toLocaleDateString(),
-          '4': wifiNetwork,
-          '5': wifiPassword,
-          '6': unit?.property?.address || 'Ritumbhara Property',
-          '7': unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
-          '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
-        }
+      await sendOnce(`pre_arrival:${payload.reservationId}`, () =>
+        sendWhatsAppMessage(
+          guest.phone,
+          'template',
+          messageContent,
+          'pre_arrival_instructions',
+          'Reservation',
+          payload.reservationId,
+          {
+            '1': guest.name,
+            '2': unit?.unit?.name || 'our property',
+            '3': payload.checkIn.toLocaleDateString(),
+            '4': wifiNetwork,
+            '5': wifiPassword,
+            '6': unit?.property?.address || 'Ritumbhara Property',
+            '7': unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
+            '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
+          }
+        ),
       );
     } catch (error) {
       console.error("[WhatsApp Listener Error - UPCOMING_CHECK_IN]", error);
@@ -129,28 +148,29 @@ export function initWhatsAppListeners() {
       });
       if (!guest?.phone) return;
 
-      const wifiNetwork = unit?.unit?.wifiNetwork || unit?.property?.wifiNetwork || 'N/A';
-      const wifiPassword = unit?.unit?.wifiPassword || unit?.property?.wifiPassword || 'N/A';
+      const { network: wifiNetwork, password: wifiPassword } = arrivalWifiPlaceholder();
 
       const messageContent = `Hi ${guest.name},\n\nYour stay at ${unit?.unit?.name || 'our property'} is coming up!\nCheck-in: anytime after 1PM on ${payload.checkIn.toLocaleDateString()}.\n\nWifi:\nNetwork: ${wifiNetwork}\nPassword: ${wifiPassword}\n\nAction Required: Please share photos of IDs for all guests in this chat. This is required by local regulations to complete your registration.\n\nGood to know:\nHousekeeping: Complimentary, available in designated time slot on request.\n\nFriendly House Rules:\nQuiet Hours: 10PM - 8AM\nSmoking: Strictly NO smoking indoors\nEnergy: Please turn off AC/lights when leaving\nVisitors: Only registered guests allowed overnight\nDelivery: For safety, delivery persons are not allowed inside. Please self-pick up orders from the Gate.\n\nSupport: If you need anything, message us or use the call button!\n\nBest, Ritumbhara Hospitality`;
 
-      await sendWhatsAppMessage(
-        guest.phone,
-        'template',
-        messageContent,
-        'pre_arrival_instructions',
-        'Reservation',
-        payload.reservationId,
-        {
-          '1': guest.name,
-          '2': unit?.unit?.name || 'our property',
-          '3': payload.checkIn.toLocaleDateString(),
-          '4': wifiNetwork,
-          '5': wifiPassword,
-          '6': unit?.property?.address || 'Ritumbhara Property',
-          '7': unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
-          '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
-        }
+      await sendOnce(`pre_arrival:${payload.reservationId}`, () =>
+        sendWhatsAppMessage(
+          guest.phone,
+          'template',
+          messageContent,
+          'pre_arrival_instructions',
+          'Reservation',
+          payload.reservationId,
+          {
+            '1': guest.name,
+            '2': unit?.unit?.name || 'our property',
+            '3': payload.checkIn.toLocaleDateString(),
+            '4': wifiNetwork,
+            '5': wifiPassword,
+            '6': unit?.property?.address || 'Ritumbhara Property',
+            '7': unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
+            '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
+          }
+        ),
       );
     } catch (error) {
       console.error("[WhatsApp Listener Error - TODAY_CHECK_IN]", error);
@@ -176,16 +196,18 @@ export function initWhatsAppListeners() {
 
       const messageContent = `Hi ${guest.name}\n\nWe hope you enjoyed your stay with us! Just a friendly reminder that checkout is today at 10AM.\nTo help our cleaning team prepare for the next guest, we would truly appreciate it if you could follow these quick steps before heading out:\n\nLights & AC: Please turn off all lights and the air conditioning.\nTrash: Place any bagged trash in the bin\nDishes: Please leave any used dishes in the sink\nFinal Check: Double-check for any chargers or personal items!\n\nPlease send us a quick message once you have officially checked out so we can give our housekeeping team a head start.\n\nSafe travels, and we hope to see you again soon!\n\nBest, Ritumbhara Hospitality`;
 
-      await sendWhatsAppMessage(
-        guest.phone,
-        'template',
-        messageContent,
-        'checkout_instructions',
-        'Reservation',
-        payload.reservationId,
-        { 
-          '1': guest.name
-        }
+      await sendOnce(`checkout:${payload.reservationId}`, () =>
+        sendWhatsAppMessage(
+          guest.phone,
+          'template',
+          messageContent,
+          'checkout_instructions',
+          'Reservation',
+          payload.reservationId,
+          { 
+            '1': guest.name
+          }
+        ),
       );
     } catch (error) {
       console.error("[WhatsApp Listener Error - UPCOMING_CHECK_OUT]", error);
@@ -203,7 +225,8 @@ export function initWhatsAppListeners() {
         include: { unit: { include: { property: true } } }
       });
       
-      if (!teamMember?.whatsappNumber || !ticket) return;
+      // Someone who has left must not keep receiving guest requests.
+      if (!teamMember?.isActive || !teamMember.whatsappNumber || !ticket) return;
 
       // MUST EXACTLY MATCH TEMPLATE 4
       const locationName = ticket.unit ? `${ticket.unit.name} - ${ticket.unit.property?.name || ''}`.trim().replace(/ -$/, '') : 'Property';
@@ -236,7 +259,7 @@ export function initWhatsAppListeners() {
           include: { unit: { include: { property: true } }, assignedTo: true }
         });
         
-        if (!ticket || !ticket.assignedTo?.whatsappNumber) return;
+        if (!ticket || !ticket.assignedTo?.isActive || !ticket.assignedTo.whatsappNumber) return;
 
         // MUST EXACTLY MATCH TEMPLATE 4 (since we reuse ticket assignment/update template)
         // Or if we don't have a template, send a text message or reuse ticket_assigned
@@ -267,8 +290,11 @@ export function initWhatsAppListeners() {
     try {
       const ticket = await prisma.ticket.findUnique({
         where: { id: payload.ticketId },
-        include: { guest: true }
+        include: { guest: true, unit: { include: { property: true } } }
       });
+
+      // Complaints hold internal notes: resolving one never messages the guest.
+      if (ticket && isInternalTicket(ticket)) return;
 
       // Only notify if the ticket was raised by a GUEST and we have their phone
       if (ticket?.reporterType === 'GUEST' && ticket.guest?.phone) {
@@ -286,37 +312,32 @@ export function initWhatsAppListeners() {
 
         if (existingMsg && (Date.now() - existingMsg.createdAt.getTime() < 60000)) return; // debounce 1 min
 
-        let messageType: 'template' | 'text' = 'template';
-        let templateName: string | undefined = 'ticket_resolved';
-        let templateVariables: any = {
+        // Changes if the ticket is worked on again, so a second resolution is announced; a repeated click is not.
+        const statusChanges = await prisma.ticketAuditLog.count({ where: { ticketId: ticket.id, toStatus: { not: 'RESOLVED' } } });
+
+        const secrets = roomSecrets(ticket.unit);
+        const issue = holdsSecret(ticket.description, secrets) ? 'your request' : ticket.description;
+        // Staff words are never passed on: the guest gets the fixed message only.
+        const messageType = 'template' as const;
+        const templateName = 'ticket_resolved';
+        const templateVariables = {
             '1': ticket.guest.name,
-            '2': ticket.description
+            '2': issue
         };
-        
-        let messageContent = `Hi ${ticket.guest.name}, your request "${ticket.description}" has been resolved by our team. Please let us know if you need anything else!`;
+        const messageContent = `Hi ${ticket.guest.name}, your request "${issue}" has been resolved by our team. Please let us know if you need anything else!`;
 
-        // If front desk provided a custom resolution note, use the custom template!
-        if (payload.resolutionNote && payload.resolutionNote.toLowerCase() !== "resolved") {
-           messageType = 'template';
-           templateName = 'ticket_resolved_custom';
-           templateVariables = {
-               '1': ticket.guest.name,
-               '2': ticket.description,
-               '3': payload.resolutionNote
-           };
-           messageContent = `Hi ${ticket.guest.name}, regarding your request "${ticket.description}", our team says:\n\n"${payload.resolutionNote}"\n\nPlease let us know if you need anything else!`;
-        }
-
-        await sendWhatsAppMessage(
-          ticket.guest.phone,
-          messageType,
-          messageContent,
-          templateName,
-          'Ticket',
-          ticket.id,
-          templateVariables
+        await sendOnce(`ticket_resolved:${ticket.id}:${statusChanges}`, () =>
+          sendWhatsAppMessage(
+            ticket.guest!.phone,
+            messageType,
+            messageContent,
+            templateName,
+            'Ticket',
+            ticket.id,
+            templateVariables
+          ),
         );
-        console.log(`[WhatsApp Listener] Sent ticket resolution notification to guest ${ticket.guest.name} for ticket ${ticket.id}`);
+        console.log(`[WhatsApp Listener] Sent ticket resolution notification for ticket ${ticket.id}`);
       }
     } catch (error) {
       console.error("[WhatsApp Listener Error - TICKET_RESOLVED]", error);

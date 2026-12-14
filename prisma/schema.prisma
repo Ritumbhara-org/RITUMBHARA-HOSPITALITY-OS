@@ -103,6 +103,9 @@ model Property {
   inboxConversations InboxConversation[]
   longStayBookings LongStayBooking[]
   pointTransactions PointTransaction[]
+  feedbackRequests FeedbackRequest[]
+  feedbacks        Feedback[]
+  safetyIncidents SafetyIncident[]
 }
 
 model Unit {
@@ -156,6 +159,8 @@ model Guest {
   tickets      Ticket[]
   membership   Membership?
   inboxConversations InboxConversation[]
+  feedbackRequests FeedbackRequest[]
+  feedbacks        Feedback[]
 
   @@index([phone])
   @@index([email])
@@ -189,6 +194,10 @@ model Reservation {
   property Property @relation(fields: [propertyId], references: [id])
   inboxConversations InboxConversation[]
   pointTransactions  PointTransaction[]
+  feedbackRequest FeedbackRequest?
+  feedback        Feedback?
+  accessChecks    BookingAccessCheck[]
+  arrivalWifiSend ArrivalWifiSend?
 
   @@index([propertyId])
   @@index([guestId])
@@ -250,6 +259,8 @@ model Ticket {
   inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id])
   assignedTo TeamMember? @relation("AssignedTickets", fields: [assignedToId], references: [id])
   auditLogs TicketAuditLog[]
+  feedback Feedback?
+  safetyIncidents SafetyIncident[]
 
   @@index([propertyId])
   @@index([inventoryItemId])
@@ -1069,4 +1080,350 @@ model HostexCalendarDay {
   @@id([hostexPropertyId, date])
   @@index([unitId, date])
   @@index([date])
+}
+
+// ---------------------------------------------------------------------------
+// Week 8: post-checkout feedback and complaints (lib/feedback, prisma/sql/2026-12-13_guest_feedback.sql)
+// ---------------------------------------------------------------------------
+
+enum FeedbackRequestStatus {
+  SCHEDULED // a send is due at nextSendAt
+  AWAITING // sent, waiting for the guest
+  SUBMITTED
+  OPTED_OUT
+  SUPPRESSED // the phone had already opted out when this stay ended
+  EXHAUSTED // both reminders used
+  CANCELLED
+  FAILED
+}
+
+enum FeedbackSendStatus {
+  CLAIMED // reserved before calling Twilio; stays like this only if the process died mid-send
+  SENT // accepted by Twilio
+  FAILED
+}
+
+enum FeedbackSource {
+  WHATSAPP
+  PORTAL
+}
+
+enum FeedbackSentiment {
+  POSITIVE
+  NEUTRAL
+  NEGATIVE
+}
+
+enum FeedbackClassification {
+  PENDING
+  DONE
+  FAILED // gave up after retries; needs a person
+}
+
+// Global "never remind me". Keyed by phone on purpose (no link to Guest: phones are not unique there and guest
+// rows can be re-created by booking syncs). Never deleted by cleanup jobs.
+model GuestMessagingPreference {
+  phone            String    @id // E.164
+  feedbackOptOut   Boolean   @default(false)
+  optedOutAt       DateTime?
+  optOutSource     String? // BUTTON | TEXT
+  optOutMessageSid String?
+  optedInAt        DateTime? // lifted by an admin only
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model FeedbackRequest {
+  id               String                @id @default(cuid())
+  reservationId    String                @unique
+  guestId          String
+  propertyId       String
+  phone            String
+  status           FeedbackRequestStatus @default(SCHEDULED)
+  statusReason     String?
+  remindersSent    Int                   @default(0) // 0..2 (CHECK constraint)
+  nextSendAt       DateTime?
+  lastSentAt       DateTime?
+  shareRequestedAt DateTime? // guest tapped "Share Feedback"
+  submittedAt      DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  reservation Reservation    @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  guest       Guest          @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  property    Property       @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  sends       FeedbackSend[]
+  feedbacks   Feedback[]
+
+  @@index([status, nextSendAt])
+  @@index([phone, status])
+}
+
+model FeedbackSend {
+  id          String             @id @default(cuid())
+  requestId   String
+  sequence    Int // 0 = first request, 1 and 2 = reminders
+  status      FeedbackSendStatus @default(CLAIMED)
+  attempts    Int                @default(1)
+  providerSid String?            @unique
+  error       String?
+  // What Twilio's status callback says happened after it accepted the message.
+  deliveryStatus    String?
+  deliveryErrorCode String?
+  deliveredAt       DateTime?
+  statusUpdatedAt   DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  request FeedbackRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, sequence])
+}
+
+model Feedback {
+  id            String         @id @default(cuid())
+  source        FeedbackSource
+  externalId    String // Twilio MessageSid, or "portal:<reservationId>"
+  requestId     String?
+  reservationId String?        @unique // one feedback per booking
+  guestId       String?
+  propertyId    String
+  text          String         @db.Text
+  rating        Int?
+
+  sentiment      FeedbackSentiment?
+  issueTypes     String[]               @default([])
+  isComplaint    Boolean?
+  summary        String? // safe summary for tickets and email: no names or contact details
+  suggestedReply String?                @db.Text // shown to staff, never sent automatically
+  classifyStatus FeedbackClassification @default(PENDING)
+  classifyTries  Int                    @default(0)
+  classifyError  String?
+  nextClassifyAt DateTime?
+  lockedUntil    DateTime?
+
+  ticketId          String?   @unique // one complaint ticket per feedback
+  ticketTries       Int       @default(0)
+  nextTicketAt      DateTime?
+  bellTries         Int       @default(0)
+  nextBellAt        DateTime?
+  alertCount        Int       @default(0) // bumped each time the team must be told again
+  bellNotifiedAt    DateTime?
+  teamEmailedAt     DateTime?
+  teamEmailAttempts Int       @default(0)
+  nextEmailAt       DateTime?
+  emailError        String?
+
+  senderVerified Boolean? // portal only: had the sender proved the booking's number
+  reviewReasons  String[]  @default([]) // why a person should look first (lib/feedback/review-reasons.ts)
+  reviewedAt     DateTime?
+  reviewedBy     String?
+  repeats        Int       @default(0) // the same words sent again
+  lastRepeatAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  request     FeedbackRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  reservation Reservation?     @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  guest       Guest?           @relation(fields: [guestId], references: [id], onDelete: SetNull)
+  property    Property         @relation(fields: [propertyId], references: [id])
+  ticket      Ticket?          @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  updates     FeedbackUpdate[]
+
+  @@unique([source, externalId])
+  @@index([propertyId, createdAt])
+  @@index([classifyStatus, nextClassifyAt])
+}
+
+// Anything sent for a stay after the first feedback. Rows are only added: the original Feedback is never edited.
+model FeedbackUpdate {
+  id             String             @id @default(cuid())
+  feedbackId     String
+  sequence       Int // the original is 1
+  source         FeedbackSource
+  externalId     String?            @unique // Twilio MessageSid
+  kind           String             @default("ADDITION") // ADDITION | CORRECTION (CHECK constraint)
+  text           String             @db.Text
+  rating         Int?
+  senderVerified Boolean
+  contentHash    String
+  repeats        Int                @default(0) // the same words sent again
+  lastRepeatAt   DateTime?
+  flags          String[]           @default([])
+  sentiment      FeedbackSentiment?
+  summary        String?
+  isComplaint    Boolean?
+  lockedUntil    DateTime?
+  processedAt    DateTime?
+  createdAt      DateTime           @default(now())
+
+  feedback Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+
+  @@unique([feedbackId, sequence])
+  @@unique([feedbackId, contentHash])
+  @@index([processedAt, createdAt])
+}
+
+// One row per inbound Twilio message, so a retried webhook is processed once. Pruned after 30 days.
+model TwilioInboundEvent {
+  messageSid  String    @id
+  signature   String // VALID | INVALID | MISSING | UNCONFIGURED
+  status      String    @default("RECEIVED") // RECEIVED | DONE | FAILED
+  receivedAt  DateTime  @default(now())
+  completedAt DateTime?
+  // Kept only while saving a guest's message failed, so it can be retried. Cleared once saved.
+  fromPhone    String?
+  text         String?   @db.Text
+  repliedToSid String?
+  retryTries   Int       @default(0)
+  nextRetryAt  DateTime?
+
+  @@index([receivedAt])
+  @@index([status, nextRetryAt])
+}
+
+// A sender who quoted (or is being asked for) a booking's reference before gate and door codes (lib/guests/access-check).
+model BookingAccessCheck {
+  id             String    @id @default(cuid())
+  reservationId  String
+  phone          String
+  failedAttempts Int       @default(0)
+  verifiedAt     DateTime?
+  lockedAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@unique([reservationId, phone])
+}
+
+// One arrival-day Wi-Fi message per booking (lib/guests/arrival-wifi-job). No credential is stored here.
+model ArrivalWifiSend {
+  id             String    @id @default(cuid())
+  reservationId  String    @unique
+  status         String // CLAIMED, SENT, REJECTED (retried), UNKNOWN, UNDELIVERED
+  attempts       Int       @default(0)
+  providerSid    String?
+  deliveryStatus String?
+  error          String?
+  claimedAt      DateTime?
+  sentAt         DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@index([providerSid])
+}
+
+// One automated message per event (lib/whatsapp/send-once.ts).
+model MessageClaim {
+  key       String   @id
+  createdAt DateTime @default(now())
+}
+
+// Week 8: an urgent guest message being chased until a person acknowledges it.
+model SafetyIncident {
+  id             String    @id @default(cuid())
+  code           String    @unique // short reference shown to staff
+  phone          String
+  propertyId     String?
+  unitId         String?
+  reservationId  String?
+  guestId        String?
+  ticketId       String?
+  createdAt      DateTime  @default(now())
+  lastMessageAt  DateTime  @default(now())
+  lastAlertAt    DateTime?
+  lastFailedAt   DateTime?
+  notifiedAt     DateTime? // first time a channel accepted an alert
+  nextAlertAt    DateTime?
+  reAlerts       Int       @default(0)
+  overdueAt      DateTime?
+  acknowledgedAt DateTime?
+  acknowledgedBy String?
+  category       String    @default("OTHER") // FIRE | MEDICAL | SECURITY | OTHER
+  alertSeq       Int       @default(0) // number of the last alert claimed
+  resolvedAt     DateTime?
+  resolvedBy     String?
+  resolutionNote String?
+
+  property Property?           @relation(fields: [propertyId], references: [id])
+  ticket   Ticket?             @relation(fields: [ticketId], references: [id])
+  messages GuestMessage[]
+  audits   GuestMessageAudit[]
+  attempts SafetyAlertAttempt[]
+
+  @@index([resolvedAt, createdAt])
+  @@index([phone, lastMessageAt])
+  @@index([acknowledgedAt, nextAlertAt])
+  @@index([ticketId])
+}
+
+// A guest message kept for a person: urgent, unclear, possibly a complaint, or media.
+model GuestMessage {
+  id            String    @id @default(cuid())
+  externalId    String    @unique // provider message id
+  phone         String
+  text          String    @default("")
+  media         String[]  @default([])
+  mediaTypes    String[]  @default([])
+  reasons       String[]  @default([])
+  status        String    @default("NEEDS_REVIEW") // NEEDS_REVIEW | ATTACHED | DISMISSED
+  incidentId    String?
+  reservationId String?
+  propertyId    String?
+  feedbackId    String?
+  ticketId      String?
+  handledBy     String?
+  handledAt     DateTime?
+  handledReason String?
+  createdAt     DateTime  @default(now())
+
+  incident SafetyIncident?     @relation(fields: [incidentId], references: [id])
+  audits   GuestMessageAudit[]
+
+  @@index([status, createdAt])
+  @@index([incidentId])
+}
+
+model GuestMessageAudit {
+  id         String   @id @default(cuid())
+  incidentId String?
+  messageId  String?
+  action     String
+  channel    String?
+  outcome    String?
+  actor      String   @default("system")
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  incident SafetyIncident? @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  message  GuestMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt])
+  @@index([messageId, createdAt])
+}
+
+// One alert to one place. Written before sending, completed with what the channel said.
+model SafetyAlertAttempt {
+  id          String    @id @default(cuid())
+  incidentId  String?
+  code        String
+  seq         Int
+  stage       String
+  channel     String
+  recipient   String    @default("") // team member id for WhatsApp; never a number
+  status      String    @default("PENDING") // PENDING | ACCEPTED | FAILED | NOT_CONFIGURED | NO_RECIPIENT | UNKNOWN
+  detail      String?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  incident SafetyIncident? @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@unique([code, seq, channel, recipient])
+  @@index([incidentId, createdAt])
+  @@index([status, createdAt])
 }

@@ -22,8 +22,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { FeedbackCard } from "./feedback-card";
+import { EmergencyCard } from "./emergency-card";
+import { VerifyCard } from "./verify-card";
+import type { PortalStay } from "@/lib/guests/portal";
 
-export function GuestPortalClient({ reservation, whatsappNumber }: { reservation: any, whatsappNumber: string }) {
+export function GuestPortalClient({ stay, whatsappNumber, feedback = "closed" }: { stay: PortalStay, whatsappNumber: string, feedback?: "open" | "submitted" | "closed" }) {
   const router = useRouter();
   const [isHousekeepingOpen, setIsHousekeepingOpen] = useState(false);
   const [isIssueOpen, setIsIssueOpen] = useState(false);
@@ -33,17 +37,34 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
   
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([
-    { role: "assistant", content: `Hi ${reservation.guest.name.split(' ')[0]}! I'm your AI assistant. How can I help you today?` }
+    { role: "assistant", content: `Hi ${stay.guestFirstName ?? "there"}! I'm your AI assistant. How can I help you today?` }
   ]);
   const [chatInput, setChatInput] = useState("");
   const [isChatLoading, setIsChatLoading] = useState(false);
 
-  const membership = reservation.guest.membership;
+  const membership = stay.membership;
+
+  // Routine requests need a verified number. Emergencies don't.
+  const askToVerify = () => {
+    toast.info("Verify your number first. Can't get the code? Message us on WhatsApp.");
+    document.getElementById("verify")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const showRequestError = async (res: Response, fallback: string) => {
+    const data = await res.json().catch(() => null);
+    if (data?.code === "VERIFY_REQUIRED") {
+      // The session ran out while the page was open.
+      setIsHousekeepingOpen(false);
+      setIsIssueOpen(false);
+      router.refresh();
+    }
+    toast.error(data?.error || fallback);
+  };
 
   const handleJoinMembership = async () => {
     setIsJoining(true);
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/membership/join`, {
+      const res = await fetch(`/api/stay/${stay.id}/membership/join`, {
         method: "POST"
       });
       if (res.ok) {
@@ -69,7 +90,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
     setIsChatLoading(true);
     
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/chat`, {
+      const res = await fetch(`/api/stay/${stay.id}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: newMessages })
@@ -93,7 +114,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
   const handleHousekeeping = async () => {
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/tickets`, {
+      const res = await fetch(`/api/stay/${stay.id}/tickets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -106,7 +127,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
         toast.success("Housekeeping requested! Our team will be there soon.");
         setIsHousekeepingOpen(false);
       } else {
-        toast.error("Failed to request housekeeping. Please try again.");
+        await showRequestError(res, "Failed to request housekeeping. Please try again.");
       }
     } catch (e) {
       toast.error("An error occurred.");
@@ -120,7 +141,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
     if (!issueDesc.trim()) return;
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/stay/${reservation.id}/tickets`, {
+      const res = await fetch(`/api/stay/${stay.id}/tickets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -130,11 +151,11 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
         })
       });
       if (res.ok) {
-        toast.success("Issue reported! Our team has been notified via WhatsApp.");
+        toast.success("Issue reported! Our team has been notified.");
         setIsIssueOpen(false);
         setIssueDesc("");
       } else {
-        toast.error("Failed to report issue. Please try again.");
+        await showRequestError(res, "Failed to report issue. Please try again.");
       }
     } catch (e) {
       toast.error("An error occurred.");
@@ -195,7 +216,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
             transition={{ delay: 0.4 }}
             className="text-3xl font-bold mb-6"
           >
-            Welcome, {reservation.guest.name.split(' ')[0]}!
+            {stay.guestFirstName ? `Welcome, ${stay.guestFirstName}!` : "Welcome!"}
           </motion.h1>
           
           <motion.div 
@@ -206,23 +227,27 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
           >
             <h2 className="font-semibold text-lg flex items-center gap-2">
               <MapPin className="w-5 h-5 text-rose-400" />
-              {reservation.unit.name}
+              {stay.unitName ?? stay.propertyName}
             </h2>
-            <p className="text-gray-300 text-sm mt-1 mb-4">{reservation.unit.property?.name}</p>
+            {stay.unitName && <p className="text-gray-300 text-sm mt-1 mb-4">{stay.propertyName}</p>}
             
-            <div className="flex items-center justify-between border-t border-white/10 pt-4 mt-2">
-              <div>
-                <p className="text-xs text-gray-400 uppercase tracking-wider">Check-in</p>
-                <p className="font-medium mt-0.5">{format(new Date(reservation.checkIn), "MMM d, yyyy")}</p>
-                <p className="text-sm text-gray-300">After 1:00 PM</p>
+            {stay.checkIn && stay.checkOut ? (
+              <div className="flex items-center justify-between border-t border-white/10 pt-4 mt-2">
+                <div>
+                  <p className="text-xs text-gray-400 uppercase tracking-wider">Check-in</p>
+                  <p className="font-medium mt-0.5">{format(new Date(stay.checkIn!), "MMM d, yyyy")}</p>
+                  <p className="text-sm text-gray-300">After 1:00 PM</p>
+                </div>
+                <div className="h-10 w-px bg-white/20 mx-4"></div>
+                <div className="text-right">
+                  <p className="text-xs text-gray-400 uppercase tracking-wider">Check-out</p>
+                  <p className="font-medium mt-0.5">{format(new Date(stay.checkOut!), "MMM d, yyyy")}</p>
+                  <p className="text-sm text-gray-300">Before 10:00 AM</p>
+                </div>
               </div>
-              <div className="h-10 w-px bg-white/20 mx-4"></div>
-              <div className="text-right">
-                <p className="text-xs text-gray-400 uppercase tracking-wider">Check-out</p>
-                <p className="font-medium mt-0.5">{format(new Date(reservation.checkOut), "MMM d, yyyy")}</p>
-                <p className="text-sm text-gray-300">Before 10:00 AM</p>
-              </div>
-            </div>
+            ) : (
+              <p className="text-sm text-gray-300 mt-3">Verify your number below to see your booking details.</p>
+            )}
           </motion.div>
         </div>
       </motion.div>
@@ -233,13 +258,17 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
         animate="show"
         className="px-6 mt-8 max-w-md mx-auto space-y-6"
       >
+        {feedback !== "closed" && <FeedbackCard reservationId={stay.id} initialState={feedback} />}
+        {!stay.verified && <VerifyCard reservationId={stay.id} />}
+        <EmergencyCard reservationId={stay.id} />
+
         
         {/* At a glance section */}
         <motion.div variants={itemVariants} className="grid grid-cols-2 gap-4">
           <motion.a 
             whileHover={{ scale: 1.05, y: -5 }}
             whileTap={{ scale: 0.95 }}
-            href={reservation.unit.property?.googleMapsUrl || "#"} 
+            href={stay.mapsUrl || "#"} 
             target="_blank" 
             rel="noreferrer"
             className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-2 hover:shadow-lg transition-all"
@@ -253,9 +282,11 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
             whileHover={{ scale: 1.05, y: -5 }}
             whileTap={{ scale: 0.95 }}
             onClick={() => {
-              const wifiNetwork = reservation.unit.wifiNetwork || reservation.unit.property?.wifiNetwork || 'N/A';
-              const wifiPassword = reservation.unit.wifiPassword || reservation.unit.property?.wifiPassword || 'N/A';
-              alert(`Network: ${wifiNetwork}\nPassword: ${wifiPassword}`);
+              alert(stay.wifi
+                ? `Network: ${stay.wifi.network}\nPassword: ${stay.wifi.password}`
+                : !stay.verified
+                  ? "Please verify your number on this page to see Wi-Fi details."
+                  : "Wi-Fi details are shown here from the day before check-in until check-out. If you are staying now, please ask our team.");
             }}
             className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-2 hover:shadow-lg transition-all"
           >
@@ -271,7 +302,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
           <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-3">At your service</h3>
           <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
             <button 
-              onClick={() => setIsHousekeepingOpen(true)}
+              onClick={() => (stay.verified ? setIsHousekeepingOpen(true) : askToVerify())}
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors border-b border-gray-50 text-left group"
             >
               <motion.div 
@@ -288,7 +319,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
             </button>
 
             <button 
-              onClick={() => setIsIssueOpen(true)}
+              onClick={() => (stay.verified ? setIsIssueOpen(true) : askToVerify())}
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors border-b border-gray-50 text-left group"
             >
               <motion.div 
@@ -305,7 +336,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
             </button>
 
             <a 
-              href={`https://wa.me/${whatsappNumber}?text=Hi, I am staying at ${reservation.unit.name} (Booking ${reservation.id}). I have a question.`}
+              href={`https://wa.me/${whatsappNumber}?text=Hi, I have a question about my booking (${stay.id}).`}
               target="_blank"
               rel="noreferrer"
               className="w-full p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors text-left group"
@@ -328,7 +359,20 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
         {/* Membership Section */}
         <motion.div variants={itemVariants}>
           <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-3">Ritumbhara Rewards</h3>
-          {membership ? (
+          {!stay.verified ? (
+            <p className="bg-white rounded-2xl p-5 border border-gray-100 text-sm text-gray-600">
+              <a href="#verify" className="font-semibold underline">Verify your number</a> to see or join Ritumbhara Rewards.
+            </p>
+          ) : membership && !membership.signedIn ? (
+            <motion.div className="bg-gradient-to-br from-[#5c0a20] to-[#3a0312] rounded-3xl p-6 text-white shadow-lg">
+              <div className="flex items-center gap-2 mb-2">
+                <Crown className="w-5 h-5 text-yellow-400" />
+                <span className="font-bold tracking-widest uppercase text-yellow-400 text-sm">Member</span>
+              </div>
+              <p className="text-sm text-gray-300">Sign in with your mobile number to see your points and referral code. We&apos;ll send a code on WhatsApp.</p>
+              <a href="/member" className="mt-4 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 py-2 font-semibold text-white transition-colors">Sign in</a>
+            </motion.div>
+          ) : membership ? (
             <motion.div 
               className="bg-gradient-to-br from-[#5c0a20] to-[#3a0312] rounded-3xl p-6 text-white shadow-lg relative overflow-hidden flex flex-col gap-6"
             >
@@ -376,7 +420,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
                 <div>
                   <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Recent Transactions</h4>
                   <div className="space-y-3 max-h-48 overflow-y-auto pr-2" style={{ scrollbarWidth: 'thin' }}>
-                    {membership.transactions?.map((tx: any) => (
+                    {membership.transactions.map((tx) => (
                       <div key={tx.id} className="flex items-center justify-between">
                         <div className="flex-1">
                           <p className="text-sm font-medium">{tx.description}</p>
@@ -417,7 +461,7 @@ export function GuestPortalClient({ reservation, whatsappNumber }: { reservation
                     const form = new FormData(e.currentTarget);
                     const refCode = form.get("referralCode") as string;
                     const { joinMembership } = await import("@/app/actions/membership");
-                    const res = await joinMembership(reservation.id, refCode);
+                    const res = await joinMembership(stay.id, refCode);
                     setIsJoining(false);
                     if (res.success) {
                       toast.success("Welcome to Ritumbhara Rewards!");

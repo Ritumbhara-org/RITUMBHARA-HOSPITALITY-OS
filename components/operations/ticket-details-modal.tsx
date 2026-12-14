@@ -1,7 +1,8 @@
 import { useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { updateTicketStatus, assignTicket } from "@/app/actions/operations"
+import { updateTicketStatus, assignTicket, verifyGuestReport } from "@/app/actions/operations"
+import { toast } from "sonner"
 import { formatDistanceToNow, isPast, addMinutes, differenceInMinutes } from "date-fns"
 import { AlertCircle, Clock, CheckCircle2, User, Wrench, Building, History, TimerReset } from "lucide-react"
 import { TicketStatus } from "@prisma/client"
@@ -35,6 +36,7 @@ export function TicketDetailsModal({
 }) {
   const tr = useTr()
   const [isUpdating, setIsUpdating] = useState(false)
+  const [verification, setVerification] = useState("")
 
   if (!ticket) return null
 
@@ -48,6 +50,16 @@ export function TicketDetailsModal({
     setIsUpdating(true)
     await assignTicket(ticket.id, teamMemberId)
     setIsUpdating(false)
+  }
+
+  const handleVerify = async () => {
+    setIsUpdating(true)
+    const result = await verifyGuestReport(ticket.id, verification)
+    setIsUpdating(false)
+    if (!result.success) return void toast.error(result.error)
+    toast.success(tr("Guest verified"))
+    setVerification("")
+    onClose()
   }
 
   const slaDeadline = ticket.slaDeadline ? new Date(ticket.slaDeadline) : new Date()
@@ -121,6 +133,24 @@ export function TicketDetailsModal({
         </DialogHeader>
 
         <div className="grid gap-6 py-4">
+          {ticket.subcategory === "EMERGENCY_UNVERIFIED" && (
+            <div className="grid gap-3 p-4 rounded-xl border border-red-500/30 bg-red-500/5">
+              <p className="text-sm font-semibold text-red-600">{tr("UNVERIFIED: sent without a WhatsApp code")}</p>
+              <p className="text-xs text-muted-foreground">{tr("Deal with the danger first. Confirm the guest and booking before sharing anything or letting anyone in.")}</p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={verification}
+                  onChange={(e) => setVerification(e.target.value)}
+                  maxLength={300}
+                  placeholder={tr("How did you check? e.g. called the booking's number")}
+                  className="flex-1 min-w-0 rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+                <button type="button" disabled={isUpdating || verification.trim().length < 5} onClick={handleVerify} className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                  {tr("Mark guest verified")}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="text-sm leading-relaxed text-foreground/80 bg-muted/30 p-4 rounded-xl border border-border/40">
             {ticket.description ? ticket.description.replace(/\[.*?\]\s*/, '') : tr("No description provided.")}
           </div>

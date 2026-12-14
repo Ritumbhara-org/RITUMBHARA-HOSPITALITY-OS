@@ -105,7 +105,7 @@ export async function assignTicketRoundRobin(ticketId: string, excludeMemberId?:
     // Notify original assignee if it's an escalation
     if (excludeMemberId) {
       const oldAssignee = await prisma.teamMember.findUnique({ where: { id: excludeMemberId } });
-      if (oldAssignee) {
+      if (oldAssignee?.isActive) {
          await sendWhatsAppMessage(
             oldAssignee.whatsappNumber,
             'text',
@@ -201,7 +201,7 @@ export async function assignHousekeepingTaskRoundRobin(taskId: string) {
     });
 
     // 5. Notify via WhatsApp
-    const messageContent = `🧹 *NEW HOUSEKEEPING TASK*\nProperty: ${task.property.name}\nUnit: ${task.unit.name}\nPriority: HIGH\n\nReply ACCEPT to assign it to yourself. Reply COMPLETE when finished.`;
+    const messageContent = `🧹 *NEW HOUSEKEEPING TASK*\nProperty: ${task.property.name}\nUnit: ${task.unit.name}\nPriority: HIGH\n\nReply ACCEPT to assign it to yourself. Reply DONE when finished.`;
     
     await sendWhatsAppMessage(
       nextAssignee.whatsappNumber,

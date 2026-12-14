@@ -12,13 +12,16 @@ export async function sendWhatsAppMessage(
   templateName?: string,
   relatedEntityType?: string,
   relatedEntityId?: string,
-  templateVariables?: Record<string, string>
+  templateVariables?: Record<string, string>,
+  // logContent: stored in the message log instead of the text, for messages that carry passwords or codes.
+  options: { logContent?: string } = {}
 ) {
+  const logged = options.logContent ?? content;
   // Meta WhatsApp runs alongside Twilio. Only when the provider resolves to "meta" (a message that arrived on the
   // Meta number, or WHATSAPP_PROVIDER=meta after an approved cutover) does this hand off; otherwise the Twilio code
   // below runs exactly as before.
   if (resolveWhatsAppProvider() === "meta") {
-    return sendWhatsAppMessageViaMeta(toPhone, messageType, content, templateName, relatedEntityType, relatedEntityId, templateVariables);
+    return sendWhatsAppMessageViaMeta(toPhone, messageType, content, templateName, relatedEntityType, relatedEntityId, templateVariables, options);
   }
 
   // Preview Twilio guard (fail closed): Preview deployments never send through Twilio. Production is unaffected
@@ -27,7 +30,7 @@ export async function sendWhatsAppMessage(
     console.warn("[Twilio Preview Guard] " + TWILIO_BLOCKED_MESSAGE);
     try {
       await prisma.whatsAppMessage.create({
-        data: { direction: 'OUTBOUND', from: 'SYSTEM', to: toPhone, messageType, content, templateName, status: TWILIO_BLOCKED_STATUS, relatedEntityType, relatedEntityId }
+        data: { direction: 'OUTBOUND', from: 'SYSTEM', to: toPhone, messageType, content: logged, templateName, status: TWILIO_BLOCKED_STATUS, relatedEntityType, relatedEntityId }
       });
     } catch (dbError) {
       console.error('[WhatsApp DB Logging Error]', dbError);
@@ -43,7 +46,8 @@ export async function sendWhatsAppMessage(
 
   try {
     if (!accountSid || !authToken || !fromNumber) {
-      console.log(`[WhatsApp Sandbox Fallback] Missing Twilio credentials. Mock sending to ${toPhone}: ${content}`);
+      // Never the text: it can hold Wi-Fi passwords and names.
+      console.log(`[WhatsApp Sandbox Fallback] Missing Twilio credentials. Mock sending to ***${toPhone.slice(-4)}`);
       deliveryStatus = 'SANDBOX_DELIVERED';
     } else {
       const client = twilio(accountSid, authToken);
@@ -91,11 +95,12 @@ export async function sendWhatsAppMessage(
 
       const message = await client.messages.create(createParams);
 
-      console.log(`[Twilio Success] Message sent to ${formattedTo}. SID: ${message.sid}`);
+      console.log(`[Twilio Success] Message sent to ***${cleanToPhone.slice(-4)}. SID: ${message.sid}`);
       deliveryStatus = 'DELIVERED';
     }
   } catch (error: any) {
-    console.error('[WhatsApp Client Error]', error.message);
+    // Twilio puts the number in its error text, so only the codes are logged.
+    console.error('[WhatsApp Client Error]', error.status ?? '', error.code ?? error.name);
     deliveryStatus = 'FAILED';
   }
 
@@ -107,7 +112,7 @@ export async function sendWhatsAppMessage(
         from: fromNumber || 'SYSTEM',
         to: toPhone,
         messageType,
-        content,
+        content: logged,
         templateName,
         status: deliveryStatus,
         relatedEntityType,

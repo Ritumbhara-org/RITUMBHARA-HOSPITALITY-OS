@@ -382,6 +382,7 @@ function ReservationsClientContent({
                     {getStatusBadge(res.status)}
                     <span className="text-sm font-semibold tabular-nums">₹{res.totalAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
                     <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">{res.source}</span>
+                    {res.bookingCode && <span className="text-[11px] text-muted-foreground font-mono">Ref {res.bookingCode}</span>}
                   </div>
                 </div>
               </li>
@@ -439,6 +440,7 @@ function ReservationsClientContent({
                     <td className="px-6 py-3.5">
                       <div className="font-semibold">₹{res.totalAmount.toFixed(2)}</div>
                       <div className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">{res.source}</div>
+                      {res.bookingCode && <div className="text-[11px] text-muted-foreground font-mono">Ref {res.bookingCode}</div>}
                     </td>
                     <td className="px-6 py-3.5 text-right">
                       {renderActions(res)}

@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache"
 import { TicketCategory, TicketPriority, ReporterType, TicketStatus } from "@prisma/client"
 import { eventBus } from "@/lib/events/bus"
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin"
+import { verifyEmergencyReport } from "@/lib/guests/requests"
 import { sendWhatsAppMessage } from "@/lib/whatsapp/client"
 
 export async function createTicket(formData: FormData) {
@@ -185,7 +186,7 @@ export async function updateTicketStatus(ticketId: string, newStatus: TicketStat
       where: { id: ticketId },
       data: updateData
     })
-    
+
     await eventBus.emit('TICKET_UPDATED', {
       ticketId: ticket.id,
       assignedToId: ticket.assignedToId || undefined,
@@ -209,5 +210,19 @@ export async function updateTicketStatus(ticketId: string, newStatus: TicketStat
     return { success: true }
   } catch (error: any) {
     return { success: false, error: error.message }
+  }
+}
+
+/** Staff confirm who sent an emergency report that arrived without a code. */
+export async function verifyGuestReport(ticketId: string, how: string) {
+  const session = await requireAdmin()
+  try {
+    const result = await verifyEmergencyReport(ticketId, session.u, how)
+    if (!result.ok) return { success: false, error: result.error }
+    revalidatePath("/operations")
+    return { success: true }
+  } catch (error) {
+    console.error("[Verify Report Error]", (error as Error)?.name)
+    return { success: false, error: "Could not verify the report." }
   }
 }

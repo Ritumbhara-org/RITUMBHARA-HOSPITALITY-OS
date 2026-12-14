@@ -125,6 +125,7 @@ export function GuestsClient({
       <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4 shrink-0">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{tr("Guest Directory")}</h1>
+          <Link href="/guests/hostex-review" className="text-sm underline text-muted-foreground">{tr("Check Hostex guests")}</Link>
           <p className="text-sm text-muted-foreground mt-1">{tr("Manage guest profiles, memberships, and history.")}</p>
         </div>
         

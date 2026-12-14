@@ -41,7 +41,7 @@ export async function sendWhatsAppMessageViaMeta(
   relatedEntityType?: string,
   relatedEntityId?: string,
   templateVariables?: Record<string, string>,
-  deps: Deps = {}
+  deps: Deps & { logContent?: string } = {}
 ): Promise<{ success: boolean; status: string }> {
   const send = deps.send || { text: sendMetaText, template: sendMetaTemplate };
   let status = "PENDING";
@@ -75,7 +75,7 @@ export async function sendWhatsAppMessageViaMeta(
       from: cfg.ok ? cfg.config.displayNumber : metaDisplayNumber(),
       to: toPhone,
       messageType,
-      content,
+      content: deps.logContent ?? content,
       templateName,
       status,
       relatedEntityType,

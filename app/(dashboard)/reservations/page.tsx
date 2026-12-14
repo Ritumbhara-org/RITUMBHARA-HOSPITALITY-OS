@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { ReservationsClient } from "@/components/reservations/reservations-client"
 import { requireAdminPage } from "@/lib/auth/guard"
+import { bookingCode } from "@/lib/guests/booking-code"
 
 export const revalidate = 15
 
@@ -54,7 +55,7 @@ export default async function ReservationsPage(props: {
   const totalPages = Math.ceil(totalCount / limit)
 
   return <ReservationsClient 
-    initialData={reservations} 
+    initialData={reservations.map((r) => ({ ...r, bookingCode: bookingCode(r.id) }))} 
     stats={stats} 
     guests={guests} 
     units={units} 

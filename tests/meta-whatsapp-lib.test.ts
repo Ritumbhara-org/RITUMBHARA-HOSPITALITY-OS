@@ -322,6 +322,7 @@ function pipelineDeps(over: Record<string, unknown> = {}) {
   const deps = Object.assign({
     logInbound: async () => { trace.push("inbound"); },
     resolveMedia: async (id: string | null) => (id ? "https://blob/" + id : null),
+    safety: async () => null,
     staffAction: async () => { trace.push("staff"); return null; },
     guestMessages: async () => { trace.push("guest"); return null; },
     leadBot: async () => { trace.push("lead"); return null; },

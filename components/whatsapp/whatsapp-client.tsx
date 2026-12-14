@@ -381,8 +381,8 @@ export function WhatsAppClient({ initialThreads, initialBroadcasts, properties, 
                                     if (property) {
                                       content = content.replace(/\[Google Maps URL\]/g, property.googleMapsUrl || 'https://maps.app.goo.gl');
                                       content = content.replace(/\[Address\]/g, property.address || 'Ritumbhara Property');
-                                      content = content.replace(/\[Wifi Network\]/g, property.wifiNetwork || 'Ritumbhara_Guest');
-                                      content = content.replace(/\[Wifi Password\]/g, property.wifiPassword || 'Ritumbhara@123');
+                                      content = content.replace(/\[Wifi Network\]/g, tr('Not shared in advance'));
+                                      content = content.replace(/\[Wifi Password\]/g, tr('Reply WIFI'));
                                     }
                                   }
                                   return <span key={i} className="whitespace-pre-wrap">{content}</span>;
