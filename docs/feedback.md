@@ -173,7 +173,7 @@ Unverified web feedback is still saved, ticketed and sent to the team. **Never r
 
 ## Urgent messages and Needs review (`lib/safety/`)
 
-Runs on the Twilio webhook, before the feedback, lead bot and chat code, for every sender and whether or not `FEEDBACK_ENABLED` is on. A team member's message that starts with a task command (DONE, RESOLVE, ACCEPT ...) runs as a command; if it mentions something safety-related it is also put in Needs review.
+Runs on the Twilio webhook, before the feedback, lead bot and chat code, for every sender and whether or not `FEEDBACK_ENABLED` is on. A team member's message is checked before any task command (`lib/safety/team-gate.ts`): urgent raises an alert, unclear goes to Needs review, and in both cases no task moves and nothing reaches the guest. Only a message with no detected concern is run as a command, so wording the check misses is still run. A bare DONE or an exact `ACK <ref>` is not checked.
 
 **Detection**
 - Word rules in English, Hindi and Hinglish (`detect.ts`). They work with the AI off.
