@@ -270,7 +270,7 @@ export async function POST(req: Request) {
     });
 
     // ACCEPT works tickets as before and never acknowledges a safety alert: say what does.
-    if (isStaff && /^\s*accept\b/i.test(originalText)) {
+    if (isStaff && /^\s*accept(ed)?\b/i.test(originalText)) {
       const hint = await acceptHint(senderPhone).catch(() => null);
       if (hint) responseMessage = responseMessage ? `${responseMessage}\n${hint}` : hint;
     }
