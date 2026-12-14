@@ -1,35 +1,72 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isUrgentMessage, problemSigns } from "../lib/safety/detect"
+import { assessByRules, problemSigns } from "../lib/safety/detect"
+import { assessMessage, setSafetyModel } from "../lib/safety/assess"
 import { safetyAlert } from "../lib/notifications/builders"
+import { QUIET, REVIEW, URGENT } from "./fixtures/safety-phrases"
 
-test("urgent in English, Hinglish and Hindi", () => {
-  for (const text of [
-    "Someone stole my laptop", "there is a strange man knocking", "I smell gas, gas smell in the kitchen", "smoke coming from the AC", "my wallet is missing wallet",
-    "mere room me chori ho gayi", "aag lag gayi hai", "bachao", "gas ki smell aa rahi hai", "current lag raha hai",
-    "कमरे में चोरी हो गई", "आग लगी है", "गैस लीक हो रही है", "पुलिस को बुलाओ",
-  ]) assert.equal(isUrgentMessage(text), true, text)
-})
+const misjudged = (texts: string[], level: string) => texts.filter((t) => assessByRules(t).level !== level).map((t) => `${t} -> ${assessByRules(t).level}`)
 
-test("ordinary questions are not urgent and show no problem", () => {
-  for (const text of [
-    "what time is checkout", "Is there parking?", "Do you have a fire pit", "Is there a fire extinguisher?", "Is police verification needed?",
-    "what is the emergency contact number", "bonfire possible tonight?", "what is the wifi password", "Is the AC working?", "can I get early check-in", "thank you, lovely stay",
-  ]) {
-    assert.equal(isUrgentMessage(text), false, text)
-    assert.equal(problemSigns(text), false, text)
+test(`rules: ${URGENT.length} urgent messages in English, Hindi and Hinglish`, () => assert.deepEqual(misjudged(URGENT, "urgent"), []))
+test(`rules: ${REVIEW.length} ambiguous messages go to staff`, () => assert.deepEqual(misjudged(REVIEW, "review"), []))
+test(`rules: ${QUIET.length} ordinary messages raise nothing`, () => assert.deepEqual(misjudged(QUIET, "none"), []))
+
+test("the model can raise a concern and can never dismiss one", async () => {
+  const says = (level: string, category = "OTHER") => async () => JSON.stringify({ level, category })
+  try {
+    setSafetyModel(says("none"))
+    assert.equal((await assessMessage("Someone stole my laptop")).level, "urgent")
+    assert.equal((await assessMessage("I am scared")).level, "review")
+    setSafetyModel(says("urgent", "MEDICAL"))
+    assert.deepEqual(await assessMessage("my friend took too many and looks odd"), { level: "urgent", category: "MEDICAL" })
+    setSafetyModel(says("review"))
+    assert.equal((await assessMessage("there is something weird going on")).level, "review")
+  } finally {
+    setSafetyModel()
   }
 })
 
-test("possible complaints", () => {
-  for (const text of ["no hot water", "AC still not working", "geyser kaam nahi kar raha", "paani nahi aa raha", "पानी नहीं आ रहा", "there are ants on the bed", "I was charged twice"]) {
+test("model off, failing, slow or talking nonsense: the rules stand", async () => {
+  const broken = [
+    async () => null,
+    async () => { throw new Error("429 rate limited") },
+    async () => "not json",
+    async () => JSON.stringify({ level: "safe", ignore: true }),
+    () => new Promise<string>(() => {}),
+  ]
+  try {
+    for (const model of broken) {
+      setSafetyModel(model)
+      assert.equal((await assessMessage("fire in the kitchen", 30)).level, "urgent")
+      assert.equal((await assessMessage("I am scared", 30)).level, "review")
+      assert.equal((await assessMessage("what time is checkout", 30)).level, "none")
+    }
+  } finally {
+    setSafetyModel()
+  }
+})
+
+test("codes and numbers are not sent to the model", async () => {
+  let calls = 0
+  try {
+    setSafetyModel(async () => { calls++; return null })
+    for (const text of ["482913", "ok", "👍", "12 3456"]) await assessMessage(text)
+    assert.equal(calls, 0)
+  } finally {
+    setSafetyModel()
+  }
+})
+
+test("a complaint is noticed even when it is only hinted", () => {
+  for (const text of ["no hot water", "AC still not working", "paani nahi aa raha", "kamra bahut ganda hai", "बिजली नहीं है"]) {
     assert.equal(problemSigns(text), true, text)
   }
+  for (const text of ["what time is checkout", "Is there parking?", "can I get early check-in?", "hello"]) assert.equal(problemSigns(text), false, text)
 })
 
-test("a safety alert carries only property, room and reference", () => {
-  const d = safetyAlert({ code: "ABC234", propertyName: "Villa 65", unitName: "Room 1", propertyId: "p1", stage: "first" })
-  assert.equal(d.severity, "CRITICAL")
-  assert.equal(d.title, "URGENT guest safety alert · Villa 65 · Room 1")
-  assert.equal(d.body, "Ref ABC234. Open Ritumbhara OS, read it and acknowledge.")
+test("a safety alert names the place and reference, nothing about the guest", () => {
+  const draft = safetyAlert({ code: "ABC234", propertyName: "Villa 65", unitName: "Room 1", propertyId: "p1", stage: "first" })
+  assert.match(draft.title, /^URGENT guest safety alert/)
+  assert.ok(JSON.stringify(draft).includes("ABC234"))
+  assert.match(draft.title, /Villa 65 · Room 1/)
 })

@@ -6,6 +6,8 @@ export const REVIEW_LABELS = {
   POSSIBLE_COMPLAINT: "Possible complaint",
   AI_UNAVAILABLE: "Assistant could not answer",
   MEDIA: "Voice note or file",
+  LOCATION: "Shared location",
+  SAFETY_CHECK: "May be about safety",
 } as const
 
 export type QueueReason = keyof typeof REVIEW_LABELS

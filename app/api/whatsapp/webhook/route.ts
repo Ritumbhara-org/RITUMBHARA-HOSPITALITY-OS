@@ -13,10 +13,11 @@ import { FeedbackSaveError, REPLIES, feedbackButton, handleFeedbackInbound, type
 import { keepForRetry } from "@/lib/feedback/retry";
 import { processFeedback } from "@/lib/feedback/process";
 import { splitOptOut } from "@/lib/feedback/optout";
-import { isUrgentMessage, problemSigns } from "@/lib/safety/detect";
-import { acknowledgeFromWhatsApp, escalate } from "@/lib/safety/incidents";
+import { assessByRules, problemSigns, type Assessment } from "@/lib/safety/detect";
+import { assessMessage } from "@/lib/safety/assess";
+import { acceptHint, acknowledgeFromWhatsApp, escalate } from "@/lib/safety/incidents";
 import { queueMessage } from "@/lib/safety/review";
-import { MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, urgentReply } from "@/lib/safety/replies";
+import { LOCATION_SAVED, LOCATION_UNSAVED, MEDIA_SAVED, MEDIA_UNSAVED, STAFF_MEDIA, urgentReply } from "@/lib/safety/replies";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 
 export const maxDuration = 60;
@@ -66,7 +67,7 @@ async function replyWithTwiml(to: string, message: string, about: string = 'FEED
   return xml(`<Response><Message>${escapeXml(message)}</Message></Response>`);
 }
 
-// Staff messages are commands or notes to the team, not guest reports.
+// Who is writing. A team member can report an emergency too; only their task commands are treated differently.
 async function isTeamNumber(phone: string): Promise<boolean> {
   try {
     const sender = normalizePhoneNumber(phone);
@@ -93,6 +94,17 @@ function mediaOf(params: URLSearchParams): Media {
     types.push(params.get(`MediaContentType${i}`) || "unknown");
   }
   return { urls, types };
+}
+
+// A task command from a team member ("DONE", "RESOLVE the geyser is fixed"), not a report.
+const STAFF_COMMAND = /^\s*(ack|accept|start|resolve|complete|done|noted|reject)\b/i;
+
+function locationOf(params: URLSearchParams): string | null {
+  const lat = Number(params.get("Latitude"));
+  const lng = Number(params.get("Longitude"));
+  if (!params.get("Latitude") || !params.get("Longitude") || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const place = [params.get("Label"), params.get("Address")].filter(Boolean).join(", ").slice(0, 200);
+  return `[Location] ${place ? place + " " : ""}https://maps.google.com/?q=${lat},${lng}`;
 }
 
 // Work that should not delay Twilio's reply. Outside a request (tests) after() is not available.
@@ -124,15 +136,17 @@ export async function POST(req: Request) {
 
     const media = mediaOf(params);
 
-    // A voice note or a photo has no text.
-    if (!from || (!body && !media.urls.length)) {
+    const location = locationOf(params);
+
+    // A voice note, a photo or a shared location has no text.
+    if (!from || (!body && !media.urls.length && !location)) {
       return NextResponse.json({ error: "Invalid Twilio payload" }, { status: 400 });
     }
 
     // Clean the phone number (remove "whatsapp:" prefix)
     const senderPhone = from.replace("whatsapp:", "");
     const originalText = (body || "").trim();
-    const logged = originalText || `[Media: ${media.types.join(", ")}]`;
+    const logged = originalText || location || `[Media: ${media.types.join(", ")}]`;
     const commandText = originalText.toUpperCase();
 
     console.log(`[Twilio Webhook] Received message from ***${senderPhone.slice(-4)}`);
@@ -149,11 +163,23 @@ export async function POST(req: Request) {
     const claim = await claimInbound(messageSid, signature, { reclaimFailed: !!feedbackButton(buttonPayload) });
     if (claim === "DUPLICATE") return xml(EMPTY_TWIML);
 
-    // Theft, safety and injury reports are looked for first, before feedback, the lead bot or the chat AI,
-    // and whether or not feedback is switched on.
+    // Theft, safety and injury reports are looked for first, before feedback, the lead bot or the chat AI, from
+    // everyone, and whether or not feedback is switched on.
     const isStaff = await isTeamNumber(senderPhone);
-    const urgent = !isStaff && !feedbackButton(buttonPayload) && isUrgentMessage(originalText);
-    const report = (externalId: string) => ({ phone: senderPhone, externalId, text: originalText, media: media.urls, mediaTypes: media.types });
+    const button = !!feedbackButton(buttonPayload);
+    const command = isStaff && STAFF_COMMAND.test(originalText);
+    let verdict: Assessment = { level: "none", category: "OTHER" };
+    if (!button) {
+      if (command) {
+        // "RESOLVE short circuit fixed" is a task note: it runs as a command, and a person checks the words.
+        const words = assessByRules(originalText.replace(STAFF_COMMAND, ""));
+        if (words.level !== "none") verdict = { level: "review", category: words.category };
+      } else {
+        verdict = await assessMessage(originalText);
+      }
+    }
+    const urgent = verdict.level === "urgent";
+    const report = (externalId: string) => ({ phone: senderPhone, externalId, text: originalText || location || "", media: media.urls, mediaTypes: media.types, category: verdict.category });
     // An urgent message must reach a person even when the message log is down.
     const logSafely = async (status: "RECEIVED" | "QUARANTINED") => {
       try {
@@ -183,18 +209,24 @@ export async function POST(req: Request) {
     // Escalate now. The message is still recorded as feedback below, if it is that too.
     const escalated = urgent ? await escalate(report(messageSid)) : null;
 
+    // What a person must see whatever else happens to the message: a possible safety matter, and anything the OS
+    // cannot read. An urgent message is already on the safety board with its files.
+    let saved = true;
+    if (!urgent) {
+      if (verdict.level === "review") await queueMessage({ ...report(messageSid), reason: "SAFETY_CHECK" });
+      if (location) saved = await queueMessage({ ...report(messageSid), reason: "LOCATION" });
+      // A team member's "DONE" photo is how a task is closed: it is a command, not a message.
+      if (media.urls.length && !command) saved = await queueMessage({ ...report(messageSid), reason: "MEDIA" });
+    }
+
     if (!originalText) {
-      if (isStaff) {
-        await finishInbound(claimedSid, true);
-        return await replyWithTwiml(from, STAFF_MEDIA, "SAFETY");
-      }
-      const saved = await queueMessage({ ...report(messageSid), reason: "MEDIA" });
       await finishInbound(claimedSid, saved);
-      return await replyWithTwiml(from, saved ? MEDIA_SAVED : MEDIA_UNSAVED, "GUEST_MESSAGE");
+      if (media.urls.length) return await replyWithTwiml(from, isStaff ? STAFF_MEDIA : saved ? MEDIA_SAVED : MEDIA_UNSAVED, "GUEST_MESSAGE");
+      return await replyWithTwiml(from, saved ? LOCATION_SAVED : LOCATION_UNSAVED, "GUEST_MESSAGE");
     }
 
     // A team member answering a safety alert.
-    if (isStaff) {
+    if (isStaff && !urgent) {
       const answer = await acknowledgeFromWhatsApp(normalizePhoneNumber(senderPhone), originalText).catch(() => null);
       if (answer) {
         await finishInbound(claimedSid, true);
@@ -241,7 +273,13 @@ export async function POST(req: Request) {
     }
 
     // Process the action (ACCEPT, START, COMPLETE)
-    const responseMessage = await handleWhatsAppAction(senderPhone, commandText, mediaUrl);
+    let responseMessage = await handleWhatsAppAction(senderPhone, commandText, mediaUrl);
+
+    // ACCEPT works tickets as before and never acknowledges a safety alert: say what does.
+    if (isStaff && /^\s*accept\b/i.test(originalText)) {
+      const hint = await acceptHint(senderPhone).catch(() => null);
+      if (hint) responseMessage = responseMessage ? `${responseMessage}\n${hint}` : hint;
+    }
 
     // If no response is needed (e.g., standard guest chat), forward to AI!
     if (!responseMessage) {

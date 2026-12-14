@@ -98,7 +98,7 @@ Sample values: `{{1}}` = Priya, `{{2}}` = Villa 65. Submit both for WhatsApp app
 
 ## Scheduler
 
-On cron-job.org: `GET https://<your-os-domain>/api/cron/feedback` every 15 minutes, header `Authorization: Bearer <CRON_SECRET>`. It is safe if two runs overlap.
+On cron-job.org: `GET https://<your-os-domain>/api/cron/feedback` every 5 minutes (safety re-alerts depend on it), header `Authorization: Bearer <CRON_SECRET>`. It is safe if two runs overlap.
 
 ## Rollout
 
@@ -173,22 +173,34 @@ Unverified web feedback is still saved, ticketed and sent to the team. **Never r
 
 ## Urgent messages and Needs review (`lib/safety/`)
 
-Runs on the Twilio webhook, before the feedback, lead bot and chat code, and whether or not `FEEDBACK_ENABLED` is on. Staff numbers are excluded, so test with a number that is not in the team list.
+Runs on the Twilio webhook, before the feedback, lead bot and chat code, for every sender and whether or not `FEEDBACK_ENABLED` is on. A team member's message that starts with a task command (DONE, RESOLVE, ACCEPT ...) runs as a command; if it mentions something safety-related it is also put in Needs review.
 
-**Urgent message** (theft, safety, injury; English, Hinglish, Hindi)
-- One incident per sender and one CRITICAL internal ticket. The guest gets a fixed reply with 112 and the support number. It says the team was told only if WhatsApp, email or push accepted an alert.
-- Alerts carry property, room and a reference only.
-- Alerts go to: dashboard bell, admin web push, `FEEDBACK_TEAM_EMAIL`, and active team WhatsApp numbers of that property (`ticket_assigned` template). There is no backup contact.
-- Re-alerts at 10, 20 and 30 minutes. At 40 the case is marked overdue and stays open.
-- Staff acknowledge on `/feedback`, by replying `ACCEPT` or `ACK <ref>`, or by moving the ticket on the Operations board.
-- "Accepted" by a provider does not mean anyone read it.
+**Detection**
+- Word rules in English, Hindi and Hinglish (`detect.ts`). They work with the AI off.
+- A model (`assess.ts`, Groq, 4 s limit, `SAFETY_AI_MODEL` optional) reads messages the rules did not flag as urgent. It can only raise a concern. Message text is sent to Groq.
+- Urgent: alert. Ambiguous: Needs review, no alert.
+- Test phrases are in `tests/fixtures/safety-phrases.ts`. Add real misses there, without personal details.
+
+**Alerts**
+- One incident per sender and kind of emergency while it is being chased. After acknowledgement, after it goes overdue, or for another kind, a new incident opens.
+- Fixed reply with 112 and the support number. It says the team was told only if WhatsApp, email or push accepted an alert.
+- Sent to the dashboard bell, admin web push, `FEEDBACK_TEAM_EMAIL` and the property's active team numbers. No backup contact. Alerts carry property, room and reference only.
+- Re-alerts are due 10, 20 and 30 minutes after the incident opens, overdue at 40. One per scheduler run, so a slow scheduler makes them late.
+- Each attempt is saved before sending. One cut off mid-send is marked UNKNOWN, and resent if nothing is known to have got through.
+- ACCEPTED means the provider took the message, not that anyone got or read it.
+
+**Acknowledge and resolve**
+- Acknowledge: the button on `/feedback`, or WhatsApp `ACK <ref>` from an active team member of that property. `ACCEPT` and Operations board actions do not acknowledge.
+- Resolve: on `/feedback`, after acknowledging, with a note. The ticket is closed separately.
+- Unresolved cases stay listed, with pages. Resolved ones are under "Show resolved".
 
 **Needs review**
-- Unclear stay, possible complaint with no ticket, assistant failure, voice note or photo, and urgent messages from unmatched numbers.
-- Stays there until staff attach it to a booking or dismiss it with a reason. Name, reason and time are recorded.
+- Unclear stay, possible complaint with no ticket, assistant failure, ambiguous safety wording, voice notes, photos (captioned or not), shared locations, urgent messages from unmatched numbers.
+- Stays until staff attach it to a booking or dismiss it with a reason.
+- If the stay has an open ticket, staff can add to it or raise a new issue.
 - A message from a number that is not on the booking never becomes the guest's feedback.
-- Media stays in Twilio; only the links are stored. Voice notes are not transcribed, so they are not checked for urgency.
+- Media stays in Twilio; only links are stored. It is not transcribed or checked for urgency unless its caption is.
 
 **Needs**
-- `prisma/sql/2026-12-18_safety_and_review.sql`, run before deploying.
-- A scheduler calling `/api/cron/escalate-tickets` or `/api/cron/feedback` every 5 minutes or so. Without it there are no re-alerts.
+- `prisma/sql/2026-12-18_safety_and_review.sql`, then `2026-12-19_safety_followup.sql`, run before deploying.
+- A scheduler calling `/api/cron/escalate-tickets` or `/api/cron/feedback` every 5 minutes. `vercel.json` does not include one. Without it there are no re-alerts.

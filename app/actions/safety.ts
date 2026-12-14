@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { requireAdmin } from "@/lib/auth/guard"
-import { acknowledge } from "@/lib/safety/incidents"
+import { acknowledge, resolve } from "@/lib/safety/incidents"
 import { attachMessage, dismissMessage } from "@/lib/safety/review"
 
 type ActionResult = { ok: true } | { ok: false; error: string }
@@ -21,14 +21,24 @@ export async function acknowledgeSafetyAlert(incidentId: string, staffName: stri
   if (!actor) return NEEDS_NAME
   const result = await acknowledge(String(incidentId), actor)
   revalidatePath("/feedback")
-  return result.ok ? { ok: true } : { ok: false, error: "Alert not found" }
+  return result.ok ? { ok: true } : { ok: false, error: result.error }
 }
 
-export async function attachGuestMessage(messageId: string, input: { reservationId: string; staffName: string; reason: string; complaint: boolean }): Promise<ActionResult> {
+export async function resolveSafetyAlert(incidentId: string, staffName: string, note: string): Promise<ActionResult> {
+  const session = await requireAdmin()
+  const actor = actorName(staffName, session.u)
+  if (!actor) return NEEDS_NAME
+  const result = await resolve(String(incidentId), actor, String(note || ""))
+  revalidatePath("/feedback")
+  revalidatePath("/operations")
+  return result.ok ? { ok: true } : { ok: false, error: result.error }
+}
+
+export async function attachGuestMessage(messageId: string, input: { reservationId: string; staffName: string; reason: string; complaint: boolean; ticket?: string }): Promise<ActionResult> {
   const session = await requireAdmin()
   const actor = actorName(input.staffName, session.u)
   if (!actor) return NEEDS_NAME
-  const result = await attachMessage(String(messageId), String(input.reservationId), { actor, reason: String(input.reason || ""), complaint: !!input.complaint })
+  const result = await attachMessage(String(messageId), String(input.reservationId), { actor, reason: String(input.reason || ""), complaint: !!input.complaint, ticket: String(input.ticket || "") })
   revalidatePath("/feedback")
   revalidatePath("/operations")
   return result.ok ? { ok: true } : { ok: false, error: result.error }

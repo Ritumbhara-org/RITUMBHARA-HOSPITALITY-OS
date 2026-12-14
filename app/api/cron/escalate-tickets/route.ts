@@ -7,6 +7,9 @@ import { runSafetyJobs } from '@/lib/safety/incidents';
 // Note: To prevent cron-job.org from disabling this endpoint on error,
 // we will return 200 OK on failures with a JSON payload explaining the error,
 // as done in other cron jobs.
+// Alert providers can be slow; a run that is cut off leaves attempts to be recovered by the next one.
+export const maxDuration = 60
+
 export async function GET(req: Request) {
   // Cron service only: requires "Authorization: Bearer <CRON_SECRET>"; refused if CRON_SECRET is not configured.
   const denied = cronGuard(req);

@@ -1,13 +1,14 @@
 // Urgent messages, the Needs review list, the complaint fallback, voice notes and assistant failures, through the
 // real Twilio webhook against a real PostgreSQL database. Twilio, the AI model, push and email are faked. Needs
 // FEEDBACK_TEST_DATABASE_URL (a scratch database with the OS schema and the prisma/sql files of 2026-12-13 to
-// 2026-12-18). The tests TRUNCATE tables.
+// 2026-12-19). The tests TRUNCATE tables.
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 import { test, mock, before, beforeEach, after } from "node:test"
 import assert from "node:assert/strict"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import twilio from "twilio"
+import { QUIET } from "./fixtures/safety-phrases"
 
 const root = path.resolve(__dirname, "..")
 const mod = (p: string) => pathToFileURL(path.join(root, p)).href
@@ -15,7 +16,7 @@ const DB_URL = process.env.FEEDBACK_TEST_DATABASE_URL || ""
 const skip = !DB_URL && "FEEDBACK_TEST_DATABASE_URL not set"
 
 const TABLES = [
-  "GuestMessageAudit", "GuestMessage", "SafetyIncident", "FeedbackUpdate", "Feedback", "FeedbackSend", "FeedbackRequest",
+  "SafetyAlertAttempt", "GuestMessageAudit", "GuestMessage", "SafetyIncident", "FeedbackUpdate", "Feedback", "FeedbackSend", "FeedbackRequest",
   "GuestMessagingPreference", "TwilioInboundEvent", "TicketAuditLog", "Ticket", "HousekeepingTask", "AdminNotification",
   "WhatsAppMessage", "TeamMember", "Reservation", "Guest", "Unit", "Property",
 ]
@@ -34,6 +35,7 @@ let L: {
   classify: typeof import("../lib/feedback/classify")
   visibility: typeof import("../lib/tickets/guest-visibility")
   process: typeof import("../lib/feedback/process")
+  assess: typeof import("../lib/safety/assess")
 }
 
 type Sent = { to: string; template?: string; content: string; variables?: Record<string, string> }
@@ -45,6 +47,8 @@ let whatsappStatus = "DELIVERED"
 let emailStatus = 200
 let pushAccepts = 1
 let chatAnswer: () => string
+let onSend: (() => Promise<void>) | null = null
+let cookie: string | undefined
 const chatCalls: string[] = []
 const realFetch = globalThis.fetch
 
@@ -79,9 +83,13 @@ before(async () => {
     prisma = new PrismaClient({ datasourceUrl: DB_URL })
   }
   mock.module(mod("lib/prisma.ts"), { namedExports: { prisma } })
+  // The real admin guard, with the cookie and the page cache faked.
+  mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => (cookie ? { value: cookie } : undefined) }), headers: async () => new Headers() } })
+  mock.module("next/cache", { namedExports: { revalidatePath: () => {}, revalidateTag: () => {} } })
   mock.module(mod("lib/whatsapp/client.ts"), {
     namedExports: {
       sendWhatsAppMessage: async (to: string, _type: string, content: string, template?: string, _e?: string, _id?: string, variables?: Record<string, string>) => {
+        if (template === "ticket_assigned" && onSend) await onSend()
         ;(template === "ticket_assigned" ? staffAlerts : guestTexts).push({ to, content, template, variables })
         return { success: whatsappStatus !== "FAILED", status: whatsappStatus }
       },
@@ -118,7 +126,9 @@ before(async () => {
     classify: await import("../lib/feedback/classify"),
     visibility: await import("../lib/tickets/guest-visibility"),
     process: await import("../lib/feedback/process"),
+    assess: await import("../lib/safety/assess"),
   }
+  L.assess.setSafetyModel(async () => null) // the rules alone, unless a test says otherwise
   // Post-checkout classifier: says "not feedback" and "no complaint" unless a test says otherwise.
   L.classify.setFeedbackModel(async () => JSON.stringify({ isFeedback: false }))
   globalThis.fetch = (async (url: any, init: any) => {
@@ -143,6 +153,9 @@ beforeEach(async () => {
   emailStatus = 200
   pushAccepts = 1
   chatAnswer = () => answer()
+  onSend = null
+  cookie = undefined
+  L.assess.setSafetyModel(async () => null)
   process.env.FEEDBACK_ENABLED = "true"
   for (const [id, name] of [["p1", "Villa 65"], ["p2", "Lake House"]]) {
     await prisma.property.create({ data: { id, name, slug: id, address: "a", city: "Alwar", state: "RJ", country: "IN", phone: "1", email: "a@b.c", timezone: "Asia/Kolkata" } })
@@ -172,12 +185,13 @@ const past = (from: number, to: number, unit: "u1" | "u2" = "u1") => stay({ from
 let sid = 0
 const nextSid = () => "SM" + String(++sid).padStart(32, "0")
 
-async function send(text: string, over: { from?: string; sid?: string; media?: string[] } = {}) {
+async function send(text: string, over: { from?: string; sid?: string; media?: string[]; extra?: Record<string, string> } = {}) {
   const params: Record<string, string> = {
     From: "whatsapp:" + (over.from ?? GUEST),
     Body: text,
     MessageSid: over.sid ?? nextSid(),
     NumMedia: String(over.media?.length ?? 0),
+    ...over.extra,
   }
   over.media?.forEach((type, i) => {
     params["MediaUrl" + i] = "https://api.twilio.com/media/" + i
@@ -194,7 +208,7 @@ async function send(text: string, over: { from?: string; sid?: string; media?: s
   return { status: res.status, body }
 }
 
-const incidents = () => prisma.safetyIncident.findMany({ include: { ticket: true, audits: true, messages: true }, orderBy: { createdAt: "asc" } })
+const incidents = () => prisma.safetyIncident.findMany({ include: { ticket: true, audits: true, messages: true, attempts: true }, orderBy: { createdAt: "asc" } })
 const tickets = () => prisma.ticket.findMany()
 const queued = () => prisma.guestMessage.findMany({ where: { status: "NEEDS_REVIEW" } })
 const THEFT = "Someone stole my laptop from the room"
@@ -216,26 +230,27 @@ test("urgent message in a stay: one critical internal ticket, the property's tea
   assert.equal((await tickets()).length, 1)
   assert.deepEqual(staffAlerts.map((a) => a.to), [STAFF], "only this property's team")
   assert.deepEqual(
-    i.audits.filter((a: any) => a.action === "ALERT_FIRST").map((a: any) => `${a.channel}:${a.outcome}`).sort(),
-    ["dashboard:accepted", "email:accepted", "push:accepted", "whatsapp:accepted"],
+    i.attempts.map((a: any) => `${a.stage}:${a.channel}:${a.status}`).sort(),
+    ["first:dashboard:ACCEPTED", "first:email:ACCEPTED", "first:push:ACCEPTED", "first:whatsapp:ACCEPTED"],
   )
+  assert.match(staffAlerts[0].variables!["2"], new RegExp(`ACK ${i.code}`))
 
   const bells = await prisma.adminNotification.findMany()
-  const outgoing = JSON.stringify([staffAlerts.map((a) => [a.content, a.variables]), emails, pushes, bells.map((b: any) => [b.title, b.body]), i.audits, i.ticket.description])
+  const outgoing = JSON.stringify([staffAlerts.map((a) => [a.content, a.variables]), emails, pushes, bells.map((b: any) => [b.title, b.body]), i.audits, i.attempts, i.ticket.description])
   for (const secret of ["Asha", "Rao", "9876543210", "laptop", "secret-wifi-77"]) assert.equal(outgoing.includes(secret), false, secret)
   assert.ok(outgoing.includes("Villa 65") && outgoing.includes("Room 1") && outgoing.includes(i.code))
 })
 
 test("one channel failing does not stop the others, and the guest is told the truth", { skip }, async () => {
   for (const broken of ["whatsapp", "email", "push"]) {
-    await prisma.$executeRawUnsafe(`TRUNCATE "GuestMessageAudit", "GuestMessage", "SafetyIncident", "TicketAuditLog", "Ticket", "Reservation", "Guest" CASCADE`)
+    await prisma.$executeRawUnsafe(`TRUNCATE "SafetyAlertAttempt", "GuestMessageAudit", "GuestMessage", "SafetyIncident", "TicketAuditLog", "Ticket", "Reservation", "Guest" CASCADE`)
     await stay()
     whatsappStatus = broken === "whatsapp" ? "FAILED" : "DELIVERED"
     emailStatus = broken === "email" ? 500 : 200
     pushAccepts = broken === "push" ? 0 : 1
     assert.ok(says(await send(THEFT), L.replies.URGENT_NOTIFIED), broken)
     const [i] = await incidents()
-    assert.ok(i.audits.some((a: any) => a.channel === broken && a.outcome === "failed"), broken)
+    assert.ok(i.attempts.some((a: any) => a.channel === broken && a.status === "FAILED"), broken)
   }
 })
 
@@ -266,7 +281,7 @@ test("a sandbox or blocked WhatsApp send is not counted as an alert", { skip }, 
   pushAccepts = 0
   assert.ok(says(await send(THEFT), L.replies.URGENT_UNCONFIRMED))
   const [i] = await incidents()
-  assert.ok(i.audits.some((a: any) => a.channel === "whatsapp" && a.outcome === "not_configured"))
+  assert.ok(i.attempts.some((a: any) => a.channel === "whatsapp" && a.status === "NOT_CONFIGURED"))
 })
 
 test("urgency is checked with feedback switched off, in Hinglish and Hindi", { skip }, async () => {
@@ -274,8 +289,8 @@ test("urgency is checked with feedback switched off, in Hinglish and Hindi", { s
   await stay()
   assert.ok(says(await send("mere room me chori ho gayi"), L.replies.URGENT_NOTIFIED))
   assert.ok(says(await send("कमरे में आग लग गई है"), L.replies.URGENT_NOTIFIED))
-  assert.equal((await incidents()).length, 1)
-  assert.equal((await tickets()).length, 1)
+  assert.deepEqual((await incidents()).map((i: any) => i.category).sort(), ["FIRE", "SECURITY"], "a different emergency is its own case")
+  assert.equal((await tickets()).length, 2)
 })
 
 test("redelivery and messages arriving together make one incident and one ticket", { skip }, async () => {
@@ -325,7 +340,7 @@ test("re-alerts at 10, 20 and 30 minutes, then overdue at 40; runs at the same t
   await stay()
   await send(THEFT)
   const [{ createdAt: start }] = await incidents()
-  assert.deepEqual(await L.incidents.runSafetyJobs(minutes(start, 9)), { reAlerted: 0, overdue: 0 })
+  assert.deepEqual(await L.incidents.runSafetyJobs(minutes(start, 9)), { reAlerted: 0, overdue: 0, interrupted: 0 })
   for (const [n, at] of [[1, 10], [2, 20], [3, 30]]) {
     const runs = await Promise.all([L.incidents.runSafetyJobs(minutes(start, at)), L.incidents.runSafetyJobs(minutes(start, at))])
     assert.equal(runs[0].reAlerted + runs[1].reAlerted, 1)
@@ -334,7 +349,7 @@ test("re-alerts at 10, 20 and 30 minutes, then overdue at 40; runs at the same t
   assert.equal(L.incidents.isOverdue((await incidents())[0], minutes(start, 39)), false)
   const last = await Promise.all([L.incidents.runSafetyJobs(minutes(start, 40)), L.incidents.runSafetyJobs(minutes(start, 40))])
   assert.equal(last[0].overdue + last[1].overdue, 1)
-  assert.deepEqual(await L.incidents.runSafetyJobs(minutes(start, 500)), { reAlerted: 0, overdue: 0 })
+  assert.deepEqual(await L.incidents.runSafetyJobs(minutes(start, 500)), { reAlerted: 0, overdue: 0, interrupted: 0 })
   const [i] = await incidents()
   assert.ok(i.overdueAt)
   assert.equal(i.acknowledgedAt, null)
@@ -346,10 +361,11 @@ test("re-alerts at 10, 20 and 30 minutes, then overdue at 40; runs at the same t
 test("the scheduled route runs the re-alerts", { skip }, async () => {
   await stay()
   await send(THEFT)
-  await prisma.safetyIncident.updateMany({ data: { nextAlertAt: new Date(Date.now() - 1000) } })
+  const ago = new Date(Date.now() - 11 * 60_000)
+  await prisma.safetyIncident.updateMany({ data: { createdAt: ago, lastAlertAt: ago, nextAlertAt: new Date(Date.now() - 60_000) } })
   const { GET } = await import("../app/api/cron/escalate-tickets/route")
   const res = await GET(new Request("https://os.example.com/api/cron/escalate-tickets", { headers: { authorization: "Bearer cron-test-secret-0123456789" } }))
-  assert.deepEqual((await res.json()).safety, { reAlerted: 1, overdue: 0 })
+  assert.deepEqual((await res.json()).safety, { reAlerted: 1, overdue: 0, interrupted: 0 })
 })
 
 test("acknowledgement is recorded once and stops the re-alerts", { skip }, async () => {
@@ -357,42 +373,48 @@ test("acknowledgement is recorded once and stops the re-alerts", { skip }, async
   await send(THEFT)
   const [i] = await incidents()
   const results = await Promise.all([L.incidents.acknowledge(i.id, "Ravi (admin)"), L.incidents.acknowledge(i.id, "Meena (admin)")])
-  assert.equal(results.filter((r) => r.already).length, 1)
+  assert.equal(results.filter((r) => r.ok && r.already).length, 1)
   const [after1] = await incidents()
   assert.equal(after1.audits.filter((a: any) => a.action === "ACKNOWLEDGED").length, 1)
   assert.match(after1.acknowledgedBy, /^(Ravi|Meena)/)
   assert.equal(after1.ticket.status, "ACKNOWLEDGED")
-  assert.deepEqual(await L.incidents.runSafetyJobs(minutes(i.createdAt, 60)), { reAlerted: 0, overdue: 0 })
+  assert.deepEqual(await L.incidents.runSafetyJobs(minutes(i.createdAt, 60)), { reAlerted: 0, overdue: 0, interrupted: 0 })
 })
 
-test("staff acknowledge by replying ACCEPT; another property's staff cannot; two open alerts ask for the reference", { skip }, async () => {
+test("only ACK <ref> from that property's staff acknowledges; ACCEPT and bad references never do", { skip }, async () => {
   await stay()
   await send(THEFT)
-  await send("ACCEPT", { from: OTHER_PROPERTY_STAFF })
-  assert.equal((await incidents())[0].acknowledgedAt, null)
+  const [{ code }] = await incidents()
+  const open = async () => (await incidents())[0].acknowledgedAt === null
 
-  await stay({ phone: "+919876500002" })
-  await send("fire in the kitchen", { from: "+919876500002" })
-  const open = await incidents()
-  const asked = await send("ACCEPT", { from: STAFF })
-  assert.ok(asked.body.includes(open[0].code) && asked.body.includes(open[1].code))
-  assert.equal((await incidents()).filter((x: any) => x.acknowledgedAt).length, 0)
+  const hint = await send("ACCEPT", { from: STAFF })
+  assert.ok(hint.body.includes(`ACK ${code}`) && hint.body.includes("does not acknowledge"))
+  for (const text of ["accept " + code, `ACCEPT ${code}`, "ACK", `ACK ${code}X`, "ACK ZZZZZZ", `please ack ${code}`, `ACK ${code} and ${code}`]) {
+    await send(text, { from: STAFF })
+    assert.equal(await open(), true, text)
+  }
+  await send(`ACK ${code}`, { from: OTHER_PROPERTY_STAFF })
+  await send(`ACK ${code}`, { from: "+919800000055" })
+  await prisma.teamMember.update({ where: { id: "t1" }, data: { isActive: false } })
+  await send(`ACK ${code}`, { from: STAFF })
+  assert.equal(await open(), true, "another property, a stranger and an inactive member cannot")
+  await prisma.teamMember.update({ where: { id: "t1" }, data: { isActive: true } })
 
-  const done = await send(`ACK ${open[0].code}`, { from: STAFF })
-  assert.ok(done.body.includes("acknowledged"))
+  assert.ok((await send(`ack ${code.toLowerCase()}`, { from: STAFF })).body.includes("acknowledged"))
   const [one] = await incidents()
   assert.equal(one.acknowledgedBy, "Staff t1 (WhatsApp)")
-  assert.ok((await send(`ack ${open[0].code}`, { from: STAFF })).body.includes("already"))
-  await send("accept", { from: STAFF })
-  assert.equal((await incidents()).filter((x: any) => x.acknowledgedAt).length, 2)
+  assert.equal(one.resolvedAt, null, "acknowledging does not resolve")
+  assert.ok((await send(`ACK ${code}`, { from: STAFF })).body.includes("already"))
 })
 
-test("working the ticket on the board counts as acknowledging it", { skip }, async () => {
+test("ACCEPT still accepts a task and leaves the safety alert open", { skip }, async () => {
   await stay()
   await send(THEFT)
-  const [i] = await incidents()
-  await L.incidents.acknowledgeByTicket(i.ticketId, "admin (Operations board)")
-  assert.equal((await incidents())[0].acknowledgedBy, "admin (Operations board)")
+  await prisma.ticket.create({ data: { id: "work", propertyId: "p1", reporterId: "x", reporterType: "TEAM", category: "MAINTENANCE", description: "Fix tap", priority: "LOW", status: "ASSIGNED", assignedToId: "t1", slaDeadline: days(1) } })
+  const res = await send("ACCEPT", { from: STAFF })
+  assert.equal((await prisma.ticket.findUnique({ where: { id: "work" } })).status, "ACKNOWLEDGED")
+  assert.equal((await incidents())[0].acknowledgedAt, null)
+  assert.ok(res.body.includes("does not acknowledge"))
 })
 
 test("an incident that cannot be saved is still alerted", { skip }, async () => {
@@ -579,4 +601,335 @@ test("opt-out in an urgent message is still honoured", { skip }, async () => {
   assert.ok(res.body.includes("send feedback reminders"))
   assert.equal((await prisma.guestMessagingPreference.findUnique({ where: { phone: GUEST } })).feedbackOptOut, true)
   assert.equal((await incidents()).length, 1)
+})
+
+const report = (text: string, externalId = nextSid()) => ({ phone: GUEST, externalId, text })
+
+for (const every of [5, 10, 15]) {
+  test(`a scheduler every ${every} minutes, at any phase and with jitter: three re-alerts, then overdue`, { skip }, async () => {
+    const table: string[] = []
+    for (const phase of [0.2, every / 2, every - 0.1]) {
+      await prisma.$executeRawUnsafe(`TRUNCATE "SafetyAlertAttempt", "GuestMessageAudit", "GuestMessage", "SafetyIncident", "TicketAuditLog", "Ticket", "Reservation", "Guest" CASCADE`)
+      staffAlerts.length = 0
+      await stay()
+      const start = new Date()
+      await L.incidents.escalate(report(THEFT), start)
+      const sentAt: number[] = []
+      let overdueAt = 0
+      for (let run = 0; phase + run * every <= 90; run++) {
+        const at = phase + run * every + (run % 2 ? 0.5 : -0.15) // up to half a minute of jitter
+        const done = await L.incidents.runSafetyJobs(minutes(start, at))
+        if (done.reAlerted) sentAt.push(at)
+        if (done.overdue) overdueAt = at
+      }
+      table.push(`phase ${phase.toFixed(1)}: re-alerts at ${sentAt.map((t) => t.toFixed(1)).join(", ")}; overdue at ${overdueAt.toFixed(1)}`)
+      assert.equal(sentAt.length, 3, table.at(-1))
+      assert.equal(staffAlerts.length, 4)
+      sentAt.forEach((t, n) => {
+        assert.ok(t >= (n + 1) * 10 - 0.75, `early: ${table.at(-1)}`)
+        // One alert per run, never a burst: behind a slow scheduler each one waits for the next run.
+        assert.ok(t <= 10 + every + n * Math.max(10, every) + 0.75, `late: ${table.at(-1)}`)
+      })
+      assert.ok(overdueAt >= 39.25 && overdueAt <= 40 + every + 0.75, table.at(-1))
+      assert.equal((await incidents())[0].acknowledgedAt, null)
+    }
+    console.log(`scheduler every ${every} min\n  ${table.join("\n  ")}`)
+  })
+}
+
+test("a follow-up just before the scheduler, or at the same moment, is the one re-alert", { skip }, async () => {
+  for (const together of [false, true]) {
+    await prisma.$executeRawUnsafe(`TRUNCATE "SafetyAlertAttempt", "GuestMessageAudit", "GuestMessage", "SafetyIncident", "TicketAuditLog", "Ticket", "Reservation", "Guest" CASCADE`)
+    staffAlerts.length = 0
+    await stay()
+    const start = new Date()
+    await L.incidents.escalate(report(THEFT), start)
+    const at = minutes(start, 10)
+    if (together) {
+      await Promise.all([L.incidents.escalate(report("theft, still here"), at), L.incidents.runSafetyJobs(at), L.incidents.runSafetyJobs(at), L.incidents.escalate(report("police please"), at)])
+    } else {
+      await L.incidents.escalate(report("theft, still here"), new Date(at.getTime() - 10_000))
+      await L.incidents.runSafetyJobs(at)
+    }
+    assert.equal(staffAlerts.length, 2, String(together))
+    assert.equal((await incidents())[0].reAlerts, 1)
+  }
+})
+
+test("a new emergency after acknowledgement, or after the chase ended, is a new case that is chased again", { skip }, async () => {
+  await stay()
+  const start = new Date()
+  await L.incidents.escalate(report(THEFT), start)
+  await L.incidents.acknowledge((await incidents())[0].id, "Ravi (admin)", minutes(start, 1))
+  await L.incidents.escalate(report("someone stole my phone too"), minutes(start, 2))
+  let all = await incidents()
+  assert.equal(all.length, 2)
+  assert.equal(staffAlerts.length, 2)
+  assert.equal((await tickets()).length, 1, "same matter, same ticket")
+  assert.equal(all[1].acknowledgedAt, null)
+  assert.equal((await L.incidents.runSafetyJobs(minutes(start, 12))).reAlerted, 1)
+
+  await L.incidents.runSafetyJobs(minutes(start, 43))
+  await L.incidents.escalate(report("theft again"), minutes(start, 44))
+  all = await incidents()
+  assert.equal(all.length, 3)
+  await L.incidents.escalate(report("now there is a fire"), minutes(start, 45))
+  assert.equal((await incidents()).length, 4, "another kind of emergency is its own case")
+  assert.equal((await tickets()).length, 2)
+})
+
+test("every attempt is written before it is sent", { skip }, async () => {
+  await stay()
+  const seen: string[] = []
+  onSend = async () => {
+    seen.push(...(await prisma.safetyAlertAttempt.findMany()).map((a: any) => `${a.channel}:${a.channel === "whatsapp" ? a.status : "row"}`))
+  }
+  await send(THEFT)
+  assert.deepEqual(seen.sort(), ["dashboard:row", "email:row", "push:row", "whatsapp:PENDING"])
+})
+
+test("an interrupted send is kept as unknown and, if nothing got through, sent again once", { skip }, async () => {
+  await stay()
+  const start = new Date()
+  await L.incidents.escalate(report(THEFT), start)
+  // As a process killed between claiming and sending leaves it.
+  await prisma.safetyAlertAttempt.updateMany({ data: { status: "PENDING", completedAt: null } })
+  await prisma.safetyIncident.updateMany({ data: { notifiedAt: null } })
+  staffAlerts.length = 0
+  assert.equal((await L.incidents.runSafetyJobs(minutes(start, 1))).interrupted, 0, "a send may still be running")
+  const runs = await Promise.all([L.incidents.runSafetyJobs(minutes(start, 3)), L.incidents.runSafetyJobs(minutes(start, 3))])
+  assert.equal(runs[0].interrupted + runs[1].interrupted, 4)
+  const [i] = await incidents()
+  assert.equal(i.attempts.filter((a: any) => a.status === "UNKNOWN").length, 4)
+  assert.equal(i.attempts.filter((a: any) => a.stage === "retry").length, 4)
+  assert.equal(staffAlerts.length, 1)
+  assert.ok(i.notifiedAt)
+
+  // One that is known to have got through is not repeated just because another channel was cut off.
+  await prisma.safetyAlertAttempt.updateMany({ where: { channel: "email", stage: "retry" }, data: { status: "PENDING" } })
+  staffAlerts.length = 0
+  assert.equal((await L.incidents.runSafetyJobs(minutes(start, 6))).interrupted, 1)
+  assert.equal(staffAlerts.length, 0)
+})
+
+test("a case that cannot be saved still leaves its attempts", { skip }, async () => {
+  await stay()
+  await prisma.$executeRawUnsafe(`ALTER TABLE "SafetyIncident" RENAME TO "SafetyIncident_away"`)
+  try {
+    await send(THEFT)
+    const rows = await prisma.safetyAlertAttempt.findMany()
+    assert.deepEqual(rows.map((a: any) => [a.seq, a.incidentId, a.status]), Array(4).fill([0, null, "ACCEPTED"]))
+  } finally {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "SafetyIncident_away" RENAME TO "SafetyIncident"`)
+  }
+})
+
+test("resolving needs an acknowledgement and a note, is recorded once, and leaves the ticket alone", { skip }, async () => {
+  await stay()
+  await send(THEFT)
+  const [i] = await incidents()
+  assert.deepEqual(await L.incidents.resolve(i.id, "Ravi (admin)", "Police called"), { ok: false, error: "Acknowledge it first" })
+  await L.incidents.acknowledge(i.id, "Ravi (admin)")
+  assert.equal((await L.incidents.resolve(i.id, "Ravi (admin)", "  ")).ok, false)
+  assert.equal((await L.incidents.safetyBoard()).total, 1, "acknowledged is still open")
+  const both = await Promise.all([L.incidents.resolve(i.id, "Ravi (admin)", "Laptop found"), L.incidents.resolve(i.id, "Meena (admin)", "Laptop found")])
+  assert.equal(both.filter((r) => r.ok && !r.already).length, 1)
+  const [done] = await incidents()
+  assert.ok(done.resolvedAt && done.resolvedBy && done.resolutionNote === "Laptop found")
+  assert.deepEqual(done.audits.map((a: any) => a.action).sort(), ["ACKNOWLEDGED", "INCIDENT_OPENED", "RESOLVED"])
+  assert.equal(done.ticket.status, "ACKNOWLEDGED")
+  assert.equal((await L.incidents.safetyBoard()).total, 0)
+  assert.equal((await L.incidents.safetyBoard({ view: "resolved" })).total, 1)
+})
+
+test("working or closing the ticket on the board does not acknowledge the alert", { skip }, async () => {
+  await stay()
+  await send(THEFT)
+  const [i] = await incidents()
+  cookie = await session()
+  const { updateTicketStatus } = await import("../app/actions/operations")
+  await updateTicketStatus(i.ticketId, "CLOSED")
+  assert.equal((await incidents())[0].acknowledgedAt, null)
+})
+
+async function session() {
+  const salt = "0".repeat(32)
+  process.env.ADMIN_USERNAME = "desk"
+  process.env.ADMIN_SESSION_SECRET = "s".repeat(40)
+  const auth = await import("../lib/auth/session")
+  process.env.ADMIN_PASSWORD_HASH ||= await auth.hashPassword("test-password-" + salt)
+  const config = auth.getAuthConfig()
+  assert.ok(config.ok)
+  return auth.createSessionToken(config.config).token
+}
+
+test("every safety action and booking attachment is refused without an admin session", { skip }, async () => {
+  const r = await stay()
+  await send(THEFT)
+  await send("no hot water")
+  const [i] = await incidents()
+  const [m] = await queued()
+  const actions = await import("../app/actions/safety")
+  const attempts = [
+    () => actions.acknowledgeSafetyAlert(i.id, "Mallory"),
+    () => actions.resolveSafetyAlert(i.id, "Mallory", "done"),
+    () => actions.attachGuestMessage(m.id, { reservationId: r.id, staffName: "Mallory", reason: "x", complaint: true }),
+    () => actions.dismissGuestMessage(m.id, "Mallory", "x"),
+  ]
+  await session() // configured, but the visitor has no cookie
+  for (const forged of [undefined, "forged.token"]) {
+    cookie = forged
+    for (const attempt of attempts) await assert.rejects(attempt, /Not signed in/)
+  }
+  assert.equal((await incidents())[0].acknowledgedAt, null)
+  assert.equal((await queued()).length, 1)
+
+  cookie = await session()
+  assert.equal((await actions.acknowledgeSafetyAlert(i.id, "  ")).ok, false)
+  assert.equal((await actions.acknowledgeSafetyAlert(i.id, "Ravi")).ok, true)
+  assert.equal((await actions.resolveSafetyAlert(i.id, "Ravi", "Sorted with the guest")).ok, true)
+  assert.equal((await actions.attachGuestMessage(m.id, { reservationId: r.id, staffName: "Ravi", reason: "", complaint: false })).ok, true)
+  assert.equal((await incidents())[0].acknowledgedBy, "Ravi (desk)")
+})
+
+test("every open case and waiting message can be reached by paging", { skip }, async () => {
+  const at = (n: number) => new Date(Date.now() - n * 3_600_000)
+  for (let n = 0; n < 45; n++) {
+    await prisma.safetyIncident.create({ data: { code: "C" + String(n).padStart(5, "0"), phone: GUEST, createdAt: at(n), lastMessageAt: at(n), acknowledgedAt: n % 2 ? at(n) : null } })
+    await prisma.guestMessage.create({ data: { externalId: "m" + n, phone: GUEST, text: "x", reasons: ["MEDIA"], createdAt: at(n) } })
+  }
+  const cases = new Set<string>()
+  const messages = new Set<string>()
+  for (let page = 1; page <= 3; page++) {
+    const board = await L.incidents.safetyBoard({ page })
+    assert.deepEqual([board.total, board.pages, board.unacknowledged], [45, 3, 23])
+    if (page === 1) assert.ok(board.items.every((i) => !i.acknowledgedAt) && board.items[0].code === "C00044", "unacknowledged first, oldest first")
+    board.items.forEach((i) => cases.add(i.code))
+    ;(await L.review.reviewQueue({ page })).messages.forEach((m: any) => messages.add(m.externalId))
+  }
+  assert.deepEqual([cases.size, messages.size], [45, 45])
+})
+
+test("ordinary messages, including ones with alarming words, raise no alert, ticket or safety check", { skip }, async () => {
+  await stay()
+  for (const text of QUIET) await send(text)
+  assert.equal((await incidents()).length, 0)
+  assert.equal((await tickets()).length, 0)
+  assert.equal(staffAlerts.length, 0)
+  assert.equal(await prisma.guestMessage.count({ where: { reasons: { has: "SAFETY_CHECK" } } }), 0)
+})
+
+test("an ambiguous message goes to staff; the model can turn it into an alert but not hide a rule's alert", { skip }, async () => {
+  await stay()
+  await send("I am scared")
+  assert.deepEqual((await queued())[0].reasons, ["SAFETY_CHECK"])
+  assert.equal((await incidents()).length, 0)
+
+  L.assess.setSafetyModel(async () => JSON.stringify({ level: "urgent", category: "MEDICAL" }))
+  assert.ok(says(await send("my friend looks very odd after the food"), L.replies.URGENT_NOTIFIED))
+  assert.equal((await incidents())[0].category, "MEDICAL")
+
+  L.assess.setSafetyModel(async () => JSON.stringify({ level: "none" }))
+  assert.ok(says(await send(THEFT), L.replies.URGENT_NOTIFIED))
+  L.assess.setSafetyModel(async () => { throw new Error("model down") })
+  assert.ok(says(await send("fire in the kitchen"), L.replies.URGENT_NOTIFIED))
+})
+
+test("a team number gets the same safety handling; only its task commands are treated as notes", { skip }, async () => {
+  const res = await send("there is a fire in the corridor", { from: STAFF })
+  assert.ok(says(res, L.replies.URGENT_NOTIFIED))
+  const [i] = await incidents()
+  assert.equal(i.propertyId, "p1")
+
+  await send("RESOLVE the short circuit is fixed now", { from: STAFF })
+  assert.equal((await incidents()).length, 1)
+  assert.ok(await prisma.guestMessage.findFirst({ where: { phone: STAFF, reasons: { has: "SAFETY_CHECK" } } }))
+})
+
+test("captioned media, staff voice notes and shared locations reach staff review", { skip }, async () => {
+  await stay()
+  await send("here is a photo of the tap", { media: ["image/jpeg"] })
+  const [photo] = await queued()
+  assert.deepEqual([photo.reasons.includes("MEDIA"), photo.media.length, photo.text], [true, 1, "here is a photo of the tap"])
+  assert.equal(chatCalls.length, 1, "the caption is still answered")
+
+  const res = await send("", { extra: { Latitude: "27.55", Longitude: "76.63" } })
+  assert.equal(res.status, 200)
+  assert.ok(res.body.includes("saved your location"))
+  const location = await prisma.guestMessage.findFirst({ where: { reasons: { has: "LOCATION" } } })
+  assert.match(location.text, /27\.55,76\.63/)
+
+  await send("look at this corridor", { from: STAFF, media: ["image/jpeg"] })
+  assert.ok(await prisma.guestMessage.findFirst({ where: { phone: STAFF, text: "look at this corridor" } }))
+  await send("DONE", { from: STAFF, media: ["image/jpeg"] })
+  assert.equal(await prisma.guestMessage.findFirst({ where: { phone: STAFF, text: "DONE" } }), null)
+
+  await send("", { from: STAFF, media: ["audio/ogg"] })
+  assert.ok(await prisma.guestMessage.findFirst({ where: { phone: STAFF, reasons: { has: "MEDIA" } } }))
+})
+
+test("a complaint ticket staff raised from a message is the one the post-stay feedback uses", { skip }, async () => {
+  const r = await past(-3, -1)
+  await L.review.queueMessage({ phone: "+919811122233", externalId: nextSid(), text: "The AC was broken", reason: "POSSIBLE_COMPLAINT" })
+  const [m] = await queued()
+  assert.equal((await L.review.attachMessage(m.id, r.id, { actor: "Ravi (admin)", reason: "Spouse", complaint: true })).ok, true)
+  await prisma.feedbackRequest.create({ data: { reservationId: r.id, guestId: r.guestId, propertyId: "p1", phone: GUEST, status: "AWAITING", lastSentAt: new Date() } })
+  L.classify.setFeedbackModel(async () => JSON.stringify({ isFeedback: true, isComplaint: true, sentiment: "NEGATIVE", summary: "AC broken" }))
+  try {
+    await send("The AC never worked, very disappointing stay")
+    const f = await prisma.feedback.findUnique({ where: { reservationId: r.id } })
+    await L.process.processFeedback(f.id)
+    await new Promise((done) => setTimeout(done, 200))
+    const all = await tickets()
+    assert.equal(all.length, 1)
+    assert.equal((await prisma.feedback.findUnique({ where: { id: f.id } })).ticketId, all[0].id)
+  } finally {
+    L.classify.setFeedbackModel(async () => JSON.stringify({ isFeedback: false }))
+  }
+})
+
+test("after the assistant's ticket, staff choose it or a new issue; nothing is doubled by default", { skip }, async () => {
+  const r = await stay()
+  chatAnswer = () => answer({ intent: "ESCALATE_ISSUE", escalationCategory: "MAINTENANCE", ticketDescription: "No hot water" })
+  await send("no hot water")
+  await send("no hot water")
+  assert.equal((await tickets()).length, 1, "a repeat joins the open ticket")
+  const [ticket] = await tickets()
+  await L.review.queueMessage({ phone: GUEST, externalId: nextSid(), text: "still cold", reason: "POSSIBLE_COMPLAINT" })
+  const [m] = await queued()
+  const refused = await L.review.attachMessage(m.id, r.id, { actor: "Ravi (admin)", complaint: true })
+  assert.match((refused as any).error, /already has an open ticket/)
+  assert.equal((await L.review.attachMessage(m.id, r.id, { actor: "Ravi (admin)", complaint: true, ticket: "nope" })).ok, false)
+  assert.equal((await L.review.attachMessage(m.id, r.id, { actor: "Ravi (admin)", complaint: true, ticket: ticket.id })).ok, true)
+  assert.equal((await tickets()).length, 1)
+  await L.review.queueMessage({ phone: GUEST, externalId: nextSid(), text: "also the fan", reason: "POSSIBLE_COMPLAINT" })
+  const [next] = await queued()
+  assert.equal((await L.review.attachMessage(next.id, r.id, { actor: "Ravi (admin)", complaint: true, ticket: "new" })).ok, true)
+  assert.equal((await tickets()).length, 2)
+})
+
+test("complaints the assistant files at the same moment make one ticket", { skip }, async () => {
+  await stay()
+  chatAnswer = () => answer({ intent: "ESCALATE_ISSUE", escalationCategory: "GUEST_COMPLAINT", ticketDescription: "Dirty room" })
+  await Promise.all([send("room is dirty"), send("very dirty room"), send("bathroom dirty too")])
+  assert.equal((await tickets()).length, 1)
+  assert.equal(await prisma.ticketAuditLog.count({ where: { action: "GUEST_MESSAGE_ADDED" } }), 2)
+})
+
+test("WhatsApp and the guest portal report the same emergency on one ticket, in either order or together", { skip }, async () => {
+  const { reportEmergency } = await import("../lib/guests/requests")
+  for (const order of ["whatsapp", "portal", "together"]) {
+    await prisma.$executeRawUnsafe(`TRUNCATE "SafetyAlertAttempt", "GuestMessageAudit", "GuestMessage", "SafetyIncident", "TicketAuditLog", "Ticket", "Reservation", "Guest" CASCADE`)
+    const r = await stay()
+    const full = await prisma.reservation.findUnique({ where: { id: r.id }, include: { unit: true } })
+    const portal = () => reportEmergency(full, { type: "FIRE", details: "kitchen", verified: true })
+    const chat = () => send("fire in the kitchen")
+    if (order === "together") await Promise.all([portal(), chat()])
+    else if (order === "portal") { await portal(); await chat() }
+    else { await chat(); await portal() }
+    assert.equal((await tickets()).length, 1, order)
+    assert.equal((await incidents()).length, 1, order)
+    // However it arrived, the team member was messaged by WhatsApp.
+    assert.ok(staffAlerts.length >= 1, order)
+  }
 })

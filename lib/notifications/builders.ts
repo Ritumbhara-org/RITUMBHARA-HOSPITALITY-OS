@@ -247,12 +247,12 @@ export function complaintEmailFailed(t: { ticketId: string; propertyId?: string 
   }
 }
 
-export type SafetyStage = "first" | `repeat${number}` | "overdue"
+export type SafetyStage = "first" | "retry" | `repeat${number}` | "overdue"
 
 /** Property, room and a reference only: nothing about the guest or what they wrote. */
 export function safetyAlert(t: { code: string; propertyName: string | null; unitName: string | null; propertyId: string | null; stage: SafetyStage }): NotificationDraft {
   const where = [t.propertyName ?? "property not matched", t.unitName].filter(Boolean).join(" · ")
-  const head = t.stage === "overdue" ? "OVERDUE, not acknowledged" : t.stage === "first" ? "URGENT guest safety alert" : "URGENT, still not acknowledged"
+  const head = t.stage === "overdue" ? "OVERDUE, not acknowledged" : t.stage === "first" || t.stage === "retry" ? "URGENT guest safety alert" : "URGENT, still not acknowledged"
   return {
     type: "SAFETY_ALERT",
     severity: "CRITICAL",

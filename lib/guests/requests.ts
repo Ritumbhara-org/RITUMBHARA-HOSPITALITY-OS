@@ -14,7 +14,8 @@ import { eventBus } from "@/lib/events/bus"
 import { ticketCreated } from "@/lib/notifications/builders"
 import { recordNotification } from "@/lib/notifications/service"
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin"
-import { EMERGENCY_SUBCATEGORY, UNVERIFIED_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
+import { EMERGENCY_SUBCATEGORY, SAFETY_SUBCATEGORY, UNVERIFIED_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
+import { lockStayTickets } from "@/lib/tickets/stay-ticket"
 import { CALL_NOW, EMERGENCY_TYPES, TEAM_PHONE, type EmergencyType } from "./emergency-types"
 
 const MINUTE = 60 * 1000
@@ -121,6 +122,26 @@ export async function reportEmergency(
       await tx.ticketAuditLog.create({ data: { ticketId: same.id, action: FOLLOW_UP, actorId, actorType: "GUEST", notes: note } })
       return { ticket: same, duplicate: true, alert: details }
     }
+    // The guest may already have written about this on WhatsApp: add to that ticket and tell the team again.
+    // Only for a verified guest, and only while the alert is unacknowledged; a later one is a new emergency.
+    if (verified) {
+      await lockStayTickets(tx, stay.id)
+      const open = await tx.ticket.findFirst({
+        where: {
+          guestId: stay.guestId, unitId: stay.unitId, subcategory: SAFETY_SUBCATEGORY, status: { notIn: [...FINISHED] },
+          createdAt: { gte: new Date(now - HOUR) },
+        },
+        orderBy: { createdAt: "desc" },
+      })
+      const incidents = open ? await tx.safetyIncident.findMany({ where: { ticketId: open.id }, select: { acknowledgedAt: true, category: true } }) : []
+      const kind = input.type === "GAS" || input.type === "ELECTRICAL" ? "FIRE" : ["FIRE", "MEDICAL", "SECURITY"].includes(input.type) ? input.type : "OTHER"
+      if (open && incidents.some((i) => !i.acknowledgedAt && (i.category === "OTHER" || kind === "OTHER" || i.category === kind))) {
+        const report = `EMERGENCY - ${label}.${details ? " " + details : ""}`
+        await tx.ticketAuditLog.create({ data: { ticketId: open.id, action, actorId, actorType: "GUEST", notes } })
+        await tx.ticketAuditLog.create({ data: { ticketId: open.id, action: FOLLOW_UP, actorId, actorType: "GUEST", notes: report } })
+        return { ticket: open, duplicate: true, alert: report as string | null, firstFromPortal: true }
+      }
+    }
     const limit = verified ? LIMITS.emergency : LIMITS.unverified
     if (await overLimit(tx, [action], { startsWith: `booking:${stay.id} ` }, limit, now)) return null
     const prefix = verified ? "EMERGENCY" : "UNVERIFIED EMERGENCY"
@@ -140,7 +161,7 @@ export async function reportEmergency(
   })
 
   if (!result) return { ok: false, status: 429, error: `We already have several reports for this booking. ${CALL_NOW}` }
-  const alerted = result.alert === null ? true : await alertTeam(result.ticket, stay.unit.name, result.alert, !result.duplicate)
+  const alerted = result.alert === null ? true : await alertTeam(result.ticket, stay.unit.name, result.alert, !result.duplicate || "firstFromPortal" in result)
   return { ok: true, duplicate: result.duplicate, alerted }
 }
 

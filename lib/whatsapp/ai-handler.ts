@@ -1,4 +1,6 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { lockStayTickets } from "@/lib/tickets/stay-ticket";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { FINISHED_STATUSES, checkReopen, isAlreadyReopened, isFinished, isSenderPhone } from "@/lib/tickets/ownership";
 import { ai } from "@/lib/ai/groq";
@@ -22,6 +24,36 @@ const HIDDEN = "[Access details sent to guest. Hidden from the log.]";
 const REOPEN_REFUSED_STAFF = "I couldn't reopen that ticket from chat. Please use the Operations board.";
 
 /** What became of a chat message, so the webhook can put unanswered problems in front of a person. */
+type NewTicket = Prisma.TicketUncheckedCreateInput
+
+const REPEAT_WINDOW_MS = 10 * 60 * 1000
+
+/**
+ * Creates the assistant's ticket unless the same matter is already open: any open complaint for the stay when this
+ * is a complaint, otherwise the same category and wording within a few minutes. Messages for one stay take turns.
+ */
+async function fileTicket(data: NewTicket, reservationId: string | null, message: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockStayTickets(tx, reservationId ?? `team:${data.reporterId}`)
+    const open = await tx.ticket.findMany({
+      where: { propertyId: data.propertyId, unitId: data.unitId ?? null, guestId: data.guestId ?? null, reporterId: data.reporterId, status: { notIn: [...FINISHED_STATUSES] } },
+      orderBy: { createdAt: "desc" },
+    })
+    const since = Date.now() - REPEAT_WINDOW_MS
+    const same = open.find((t) =>
+      t.category === data.category &&
+      (data.category === "GUEST_COMPLAINT" || (t.createdAt.getTime() >= since && t.description.trim().toLowerCase() === String(data.description).trim().toLowerCase())),
+    )
+    if (same) {
+      await tx.ticketAuditLog.create({
+        data: { ticketId: same.id, action: "GUEST_MESSAGE_ADDED", actorId: data.reporterId, actorType: data.reporterType === "GUEST" ? "GUEST" : "TEAM", notes: message.slice(0, 500) },
+      })
+      return { ticket: same, created: false }
+    }
+    return { ticket: await tx.ticket.create({ data }), created: true }
+  })
+}
+
 export interface ChatOutcome {
   /** A ticket was raised, reopened or asked for: the team has it. */
   ticketed?: boolean
@@ -216,9 +248,8 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
          }
        }
 
-       // Create a ticket!
-       const ticket = await prisma.ticket.create({
-         data: {
+       // One ticket for one matter: a repeat joins the open one.
+       const filed = await fileTicket({
            description: parsed.ticketDescription || messageText,
            priority: "MEDIUM",
            status: "OPEN",
@@ -230,23 +261,25 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
            unitId: unitId,
            slaDeadline,
            responseSlaDeadline
-         }
-       });
+       }, filing?.id ?? null, messageText);
+       const ticket = filed.ticket;
        
        outcome.ticketed = true;
 
-       // Tell the admin a new request came in (bell notification).
-       const { eventBus: bus } = await import("@/lib/events/bus");
-       await bus.emit('TICKET_CREATED', {
-         ticketId: ticket.id,
-         propertyId: ticket.propertyId,
-         category: ticket.category,
-         priority: ticket.priority,
-         description: ticket.description
-       });
+       if (filed.created) {
+         // Tell the admin a new request came in (bell notification).
+         const { eventBus: bus } = await import("@/lib/events/bus");
+         await bus.emit('TICKET_CREATED', {
+           ticketId: ticket.id,
+           propertyId: ticket.propertyId,
+           category: ticket.category,
+           priority: ticket.priority,
+           description: ticket.description
+         });
 
-       // Automatically assign it to a team member in round-robin
-       await assignTicketRoundRobin(ticket.id);
+         // Automatically assign it to a team member in round-robin
+         await assignTicketRoundRobin(ticket.id);
+       }
     } else if (parsed.intent === "REOPEN_ISSUE") {
        // The ticket ID comes from the model, which a sender can influence, so it is checked against who sent this.
        const records = (await prisma.guest.findMany({ select: { id: true, name: true, phone: true } }))

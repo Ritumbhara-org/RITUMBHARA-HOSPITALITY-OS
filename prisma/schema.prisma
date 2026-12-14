@@ -1344,12 +1344,19 @@ model SafetyIncident {
   overdueAt      DateTime?
   acknowledgedAt DateTime?
   acknowledgedBy String?
+  category       String    @default("OTHER") // FIRE | MEDICAL | SECURITY | OTHER
+  alertSeq       Int       @default(0) // number of the last alert claimed
+  resolvedAt     DateTime?
+  resolvedBy     String?
+  resolutionNote String?
 
   property Property?           @relation(fields: [propertyId], references: [id])
   ticket   Ticket?             @relation(fields: [ticketId], references: [id])
   messages GuestMessage[]
   audits   GuestMessageAudit[]
+  attempts SafetyAlertAttempt[]
 
+  @@index([resolvedAt, createdAt])
   @@index([phone, lastMessageAt])
   @@index([acknowledgedAt, nextAlertAt])
   @@index([ticketId])
@@ -1398,4 +1405,25 @@ model GuestMessageAudit {
 
   @@index([incidentId, createdAt])
   @@index([messageId, createdAt])
+}
+
+// One alert to one place. Written before sending, completed with what the channel said.
+model SafetyAlertAttempt {
+  id          String    @id @default(cuid())
+  incidentId  String?
+  code        String
+  seq         Int
+  stage       String
+  channel     String
+  recipient   String    @default("") // team member id for WhatsApp; never a number
+  status      String    @default("PENDING") // PENDING | ACCEPTED | FAILED | NOT_CONFIGURED | NO_RECIPIENT | UNKNOWN
+  detail      String?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  incident SafetyIncident? @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@unique([code, seq, channel, recipient])
+  @@index([incidentId, createdAt])
+  @@index([status, createdAt])
 }

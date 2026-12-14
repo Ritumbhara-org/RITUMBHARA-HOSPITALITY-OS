@@ -12,7 +12,9 @@ const HELP = "If it is urgent, call 9503002629. In immediate danger, call 112."
 
 export const MEDIA_SAVED = `Thank you. We have saved your voice note or file for our team to check. We cannot read it automatically, so please also type your message. ${HELP}`
 export const MEDIA_UNSAVED = `Sorry, we could not save your voice note or file. Please type your message. ${HELP}`
-export const STAFF_MEDIA = "Photo or voice note received without a caption, so nothing was changed. To close a task, send it with the caption DONE."
+export const STAFF_MEDIA = "Photo or voice note received without a caption, so no task was changed. It is saved for review in the OS. To close a task, send it with the caption DONE."
+export const LOCATION_SAVED = `Thank you. We have saved your location for our team to see. Please also type what you need. ${HELP}`
+export const LOCATION_UNSAVED = `Sorry, we could not save your location. Please type your message. ${HELP}`
 
 /** What a guest sees when the assistant fails. No provider or system detail, ever. */
 export const AI_UNAVAILABLE = `Sorry, I could not answer that just now. Our team can help. ${HELP}`

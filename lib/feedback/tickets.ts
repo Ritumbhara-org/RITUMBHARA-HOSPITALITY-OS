@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { FEEDBACK_SUBCATEGORY, SAFETY_SUBCATEGORY } from "@/lib/tickets/guest-visibility"
 import { HOUR } from "./rules"
 import { lockKey, type Tx } from "./store"
+import { lockStayTickets, openStayTickets } from "@/lib/tickets/stay-ticket"
 import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
 
 export type TicketPriorityName = "CRITICAL" | "HIGH" | "MEDIUM"
@@ -72,6 +73,21 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
       await tx.ticketAuditLog.create({ data: { ticketId: safety, action: "LINKED_TO_FEEDBACK", actorId: "system", actorType: "MANAGEMENT", notes: `Feedback ${feedback.id}.` } })
       return { ticketId: safety, created: false }
     }
+    // A complaint already raised for this stay, from a message staff or the assistant filed, is the same case.
+    const existing = await stayComplaintTicket(tx, feedback)
+    if (existing) {
+      const raised = RANK[priority] > RANK[existing.priority]
+      await tx.ticket.update({
+        where: { id: existing.id },
+        data: {
+          priority: raised ? priority : existing.priority,
+          description: `${existing.description}\n${await ticketDescription(tx, feedback)}`,
+          auditLogs: { create: { action: "LINKED_TO_FEEDBACK", actorId: "system", actorType: "MANAGEMENT", notes: `Feedback ${feedback.id}.` } },
+        },
+      })
+      await tx.feedback.update({ where: { id: feedbackId }, data: { ticketId: existing.id } })
+      return { ticketId: existing.id, created: false }
+    }
     const openTickets = feedback.guestId
       ? await tx.ticket.count({ where: { guestId: feedback.guestId, status: { notIn: ["RESOLVED", "VERIFIED", "CLOSED"] } } })
       : 0
@@ -107,6 +123,16 @@ export async function ensureComplaintTicket(feedbackId: string, now: Date = new 
     await tx.feedback.update({ where: { id: feedbackId }, data: { ticketId: ticket.id } })
     return { ticketId: ticket.id, created: true }
   })
+}
+
+async function stayComplaintTicket(tx: Tx, feedback: { reservationId: string; guestId: string | null; reservation: { unitId: string } | null }) {
+  await lockStayTickets(tx, feedback.reservationId)
+  const open = await openStayTickets(tx, { reservationId: feedback.reservationId, guestId: feedback.guestId, unitId: feedback.reservation?.unitId ?? null })
+  const complaints = open.filter((t) => t.category === "GUEST_COMPLAINT")
+  if (!complaints.length) return null
+  // A ticket carries one feedback record.
+  const taken = await tx.feedback.findMany({ where: { ticketId: { in: complaints.map((t) => t.id) } }, select: { ticketId: true } })
+  return complaints.find((t) => !taken.some((f: { ticketId: string | null }) => f.ticketId === t.id)) ?? null
 }
 
 async function openSafetyTicket(tx: Tx, reservationId: string): Promise<string | null> {

@@ -11,12 +11,14 @@ import { checkoutTime, feedbackPhone } from "@/lib/feedback/rules"
 import { notifyAdmin } from "@/lib/notifications/service"
 import { guestMessageReview } from "@/lib/notifications/builders"
 import { normalizePhoneNumber } from "@/lib/utils/phone"
+import { FINISHED, lockStayTickets, openStayTickets } from "@/lib/tickets/stay-ticket"
+import type { SafetyCategory } from "./detect"
 import { alertNewPlace, ticketFor } from "./incidents"
 import { REVIEW_LABELS, type QueueReason } from "./review-labels"
 
 const CLAIM_MS = 2 * 60 * 1000
 const DAY = 24 * 60 * 60 * 1000
-const FINISHED = ["RESOLVED", "VERIFIED", "CLOSED"]
+export const QUEUE_PAGE_SIZE = 20
 
 export interface QueuedMessage {
   phone: string
@@ -68,6 +70,8 @@ export interface StayOption {
   label: string
   /** The booking is under the number that sent the message. */
   sameNumber: boolean
+  /** Unfinished tickets for this stay, so staff can add to one instead of raising another. */
+  tickets: { id: string; label: string }[]
 }
 
 const samePhone = (stored: string, sender: string) =>
@@ -79,32 +83,45 @@ const day = (d: Date) => new Intl.DateTimeFormat("en-IN", { day: "numeric", mont
 export async function stayOptions(now: Date = new Date()) {
   const rows = await prisma.reservation.findMany({
     where: { status: { notIn: ["CANCELLED", "NO_SHOW"] }, checkOut: { gte: new Date(now.getTime() - 90 * DAY) }, checkIn: { lte: new Date(now.getTime() + 30 * DAY) } },
-    select: { id: true, checkIn: true, checkOut: true, guest: { select: { name: true, phone: true } }, unit: { select: { name: true } }, property: { select: { name: true } } },
+    select: { id: true, guestId: true, unitId: true, checkIn: true, checkOut: true, guest: { select: { name: true, phone: true } }, unit: { select: { name: true } }, property: { select: { name: true } } },
     orderBy: { checkIn: "desc" },
     take: 500,
   })
+  const tickets = rows.length
+    ? await prisma.ticket.findMany({
+        where: { guestId: { in: rows.map((r) => r.guestId) }, status: { notIn: FINISHED as never } },
+        select: { id: true, guestId: true, unitId: true, category: true, description: true },
+        orderBy: { createdAt: "desc" },
+      })
+    : []
   return (sender: string): StayOption[] =>
     rows
       .map((r) => ({
         id: r.id,
         label: `${r.guest.name} · ${r.property.name} ${r.unit.name} · ${day(r.checkIn)} to ${day(r.checkOut)}`,
         sameNumber: samePhone(r.guest.phone, sender),
+        tickets: tickets
+          .filter((t) => t.guestId === r.guestId && t.unitId === r.unitId)
+          .map((t) => ({ id: t.id, label: `#${t.id.slice(-6)} · ${t.category.replace(/_/g, " ").toLowerCase()} · ${t.description.slice(0, 50)}` })),
       }))
       .sort((a, b) => Number(b.sameNumber) - Number(a.sameNumber))
 }
 
-export async function reviewQueue(now: Date = new Date()) {
-  const [messages, total] = await Promise.all([
-    prisma.guestMessage.findMany({
-      where: { status: "NEEDS_REVIEW" },
-      include: { incident: { select: { code: true } } },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    }),
-    prisma.guestMessage.count({ where: { status: "NEEDS_REVIEW" } }),
-  ])
-  const options = messages.length ? await stayOptions(now) : () => []
-  return { total, messages: messages.map((m) => ({ ...m, options: options(m.phone) })) }
+/** Every waiting message can be reached by paging. Oldest first, so nothing sinks. */
+export async function reviewQueue(options: { page?: number } = {}, now: Date = new Date()) {
+  const where = { status: "NEEDS_REVIEW" }
+  const total = await prisma.guestMessage.count({ where })
+  const pages = Math.max(1, Math.ceil(total / QUEUE_PAGE_SIZE))
+  const page = Math.min(Math.max(1, Math.floor(options.page || 1)), pages)
+  const messages = await prisma.guestMessage.findMany({
+    where,
+    include: { incident: { select: { code: true } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    skip: (page - 1) * QUEUE_PAGE_SIZE,
+    take: QUEUE_PAGE_SIZE,
+  })
+  const forSender = messages.length ? await stayOptions(now) : () => []
+  return { total, page, pages, messages: messages.map((m) => ({ ...m, options: forSender(m.phone) })) }
 }
 
 export type HandleResult = { ok: true; ticketId?: string | null } | { ok: false; error: string }
@@ -136,23 +153,16 @@ export async function dismissMessage(messageId: string, actor: string, reason: s
   })
 }
 
-/** The stay's unfinished complaint ticket: from its feedback, or from a message staff attached earlier. */
-async function openStayTicket(tx: Tx, reservationId: string): Promise<{ id: string; status: string } | null> {
-  const feedback = await tx.feedback.findUnique({ where: { reservationId }, include: { ticket: true } })
-  if (feedback?.ticket && !FINISHED.includes(feedback.ticket.status)) return feedback.ticket
-  const attached = await tx.guestMessage.findMany({ where: { reservationId, ticketId: { not: null } }, select: { ticketId: true } })
-  if (!attached.length) return null
-  return tx.ticket.findFirst({
-    where: { id: { in: attached.map((m: { ticketId: string }) => m.ticketId) }, status: { notIn: FINISHED as never } },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, status: true },
-  })
-}
+export const NEW_TICKET = "new"
+const CHOOSE = "This stay already has an open ticket. Choose it, or choose New issue"
+const GONE = "That ticket is not an open ticket of this stay. Choose again"
+
+class Refused extends Error {}
 
 export async function attachMessage(
   messageId: string,
   reservationId: string,
-  input: { actor: string; reason?: string; complaint?: boolean },
+  input: { actor: string; reason?: string; complaint?: boolean; ticket?: string },
   now: Date = new Date(),
 ): Promise<HandleResult> {
   const why = (input.reason ?? "").trim().slice(0, 500)
@@ -164,6 +174,15 @@ export async function attachMessage(
   if (!stay) return { ok: false, error: "Choose a reservation" }
   const sameNumber = samePhone(stay.guest.phone, message.phone)
   if (!sameNumber && !why) return { ok: false, error: "The number is not the one on this booking. Say why it belongs there" }
+  const ref = { reservationId: stay.id, guestId: stay.guestId, unitId: stay.unitId }
+  const choice = (input.ticket ?? "").trim()
+  const chosen = choice && choice !== NEW_TICKET ? choice : null
+  // An urgent message keeps its own safety ticket, so there is nothing to choose.
+  if (!message.incidentId && !message.ticketId) {
+    const open = await openStayTickets(prisma, ref)
+    if (chosen && !open.some((t) => t.id === chosen)) return { ok: false, error: GONE }
+    if (input.complaint && !choice && open.length && !open.some((t) => t.category === "GUEST_COMPLAINT")) return { ok: false, error: CHOOSE }
+  }
   if (!(await claim(messageId, input.actor, now))) return { ok: false, error: ALREADY }
 
   try {
@@ -180,6 +199,20 @@ export async function attachMessage(
         now,
       )
       feedbackId = saved?.feedbackId ?? null
+      // Staff picked a ticket: the feedback belongs to it, so no second one is raised.
+      if (feedbackId && chosen) {
+        await prisma.$transaction(async (tx: Tx) => {
+          await lockKey(tx, "feedback-ticket:" + feedbackId)
+          await lockStayTickets(tx, stay.id)
+          const [feedback, ticket] = await Promise.all([
+            tx.feedback.findUnique({ where: { id: feedbackId }, select: { ticketId: true } }),
+            tx.ticket.findUnique({ where: { id: chosen }, include: { feedback: { select: { id: true } } } }),
+          ])
+          if (feedback?.ticketId || !ticket || ticket.feedback) return
+          await tx.feedback.update({ where: { id: feedbackId }, data: { ticketId: chosen } })
+          await tx.ticketAuditLog.create({ data: { ticketId: chosen, action: "LINKED_TO_FEEDBACK", actorId: input.actor, actorType: "MANAGEMENT", notes: `Feedback ${feedbackId}. Description before linking: ${ticket.description}` } })
+        })
+      }
     }
 
     if (feedbackId) {
@@ -197,23 +230,26 @@ export async function attachMessage(
       const incident = message.incidentId ? await tx.safetyIncident.findUnique({ where: { id: message.incidentId } }) : null
       if (incident) {
         const place = { propertyId: stay.propertyId, unitId: stay.unitId, reservationId: stay.id, guestId: stay.guestId }
-        ticketId = incident.ticketId ?? (await ticketFor(tx, incident.code, place, now))
+        ticketId = incident.ticketId ?? (await ticketFor(tx, incident.code, incident.category as SafetyCategory, place, incident.phone, now))
         // Attaching corrects where the case is filed, so the right team sees it.
         if (incident.propertyId !== stay.propertyId) newPlace = incident.id
         if (incident.ticketId) {
           await tx.ticket.updateMany({ where: { id: incident.ticketId, subcategory: "SAFETY_ESCALATION" }, data: { propertyId: stay.propertyId, unitId: stay.unitId, guestId: stay.guestId } })
         }
         await tx.safetyIncident.update({ where: { id: incident.id }, data: { ...place, ticketId } })
-        if (!incident.acknowledgedAt && !incident.overdueAt && newPlace) {
-          await tx.safetyIncident.update({ where: { id: incident.id }, data: { lastAlertAt: now } })
+      } else if (!ticketId && (input.complaint || chosen)) {
+        // Looked up again under the lock: another attach may have just raised one.
+        await lockStayTickets(tx, stay.id)
+        const open = await openStayTickets(tx, ref)
+        let existing = chosen ? open.find((t) => t.id === chosen) : undefined
+        if (chosen && !existing) throw new Refused(GONE)
+        if (!choice) {
+          existing = open.find((t) => t.category === "GUEST_COMPLAINT")
+          if (!existing && open.length) throw new Refused(CHOOSE)
         }
-      } else if (input.complaint && !ticketId) {
-        // One open complaint ticket per stay, however many messages staff attach and however close together.
-        await lockKey(tx, "stay-ticket:" + stay.id)
-        const open = await openStayTicket(tx, stay.id)
-        if (open) {
-          ticketId = open.id
-          await tx.ticketAuditLog.create({ data: { ticketId: open.id, action: "GUEST_MESSAGE_ADDED", actorId: input.actor, actorType: "MANAGEMENT", fromStatus: open.status, toStatus: open.status, notes: `Message ${message.id}.` } })
+        if (existing) {
+          ticketId = existing.id
+          await tx.ticketAuditLog.create({ data: { ticketId: existing.id, action: "GUEST_MESSAGE_ADDED", actorId: input.actor, actorType: "MANAGEMENT", fromStatus: existing.status, toStatus: existing.status, notes: `Message ${message.id}.` } })
         } else {
           const ticket = await tx.ticket.create({
             data: {
@@ -253,8 +289,9 @@ export async function attachMessage(
     if (newPlace) await alertNewPlace(newPlace, now)
     return { ok: true, ticketId }
   } catch (error) {
-    console.error("[Review] could not attach a message:", (error as Error)?.name)
     await release(messageId)
+    if (error instanceof Refused) return { ok: false, error: error.message }
+    console.error("[Review] could not attach a message:", (error as Error)?.name)
     return { ok: false, error: "Could not attach it. Please try again" }
   }
 }
