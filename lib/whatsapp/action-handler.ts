@@ -78,7 +78,7 @@ export async function handleWhatsAppAction(
     const closing = closesJob(command);
     let job: (typeof all)[number] | undefined;
     if (command.ref) {
-      const named = all.filter((j) => refOf(j.id) === command.ref);
+      const named = all.filter((j) => j.id.toLowerCase().endsWith(command.ref!));
       if (named.length !== 1) return staffHeldReply(await queue("STAFF_UPDATE"), "No open job of yours has that reference.");
       job = named[0];
     } else if (closing) {

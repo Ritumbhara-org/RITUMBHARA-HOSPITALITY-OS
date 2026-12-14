@@ -1,11 +1,11 @@
 // The only staff messages that act on a job: the command word, on its own or with a job reference.
 // Anything else, however it starts, changes nothing. No server imports.
 
-const COMMAND = /^\s*(done|resolve|accept|start)(?:\s+#?([a-z0-9]{6}))?\s*$/i
+const COMMAND = /^\s*(done|resolve|accept|start)(?:\s+#?([a-z0-9]{4,6}))?\s*$/i
 
 export interface TaskCommand {
   verb: "DONE" | "RESOLVE" | "ACCEPT" | "START"
-  /** The last six characters of the job's id, as the OS shows it. */
+  /** The end of the job's id: the board shows four characters, replies here show six. */
   ref: string | null
 }
 

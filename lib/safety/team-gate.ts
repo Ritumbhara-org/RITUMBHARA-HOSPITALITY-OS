@@ -3,7 +3,6 @@
 // Only a message with no safety concern may close a task or be passed on to a guest. An urgent one takes the
 // emergency path. An unclear one is held for a person. Every route to the task commands goes through here.
 
-import { parseTaskCommand } from "@/lib/whatsapp/task-command"
 import { assessMessage } from "./assess"
 import type { Assessment } from "./detect"
 import { escalate } from "./incidents"
@@ -14,7 +13,7 @@ import { queueMessage } from "./review"
 const BARE = /^\s*((accept|start|resolve|resolved|complete|completed|done|noted|fixed|reject)|ack\b[\s#:-]*[a-z0-9]{6})\s*[.!]*\s*$/i
 
 export async function assessTeamMessage(text: string): Promise<Assessment> {
-  return BARE.test(text) || parseTaskCommand(text) ? { level: "none", category: "OTHER" } : assessMessage(text)
+  return BARE.test(text) ? { level: "none", category: "OTHER" } : assessMessage(text)
 }
 
 export interface TeamMessage {

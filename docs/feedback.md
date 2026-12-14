@@ -179,7 +179,7 @@ A guest message that may be about safety gets a fixed reply with 112 and is save
 
 **Team messages and task commands**
 - Safety is checked first (`team-gate.ts`): urgent raises an alert, unclear is held.
-- Only an exact `DONE` or `RESOLVE`, alone or with the job's six-character reference, closes a job. `ACCEPT` and `START` follow the same rule and close nothing.
+- Only an exact `DONE` or `RESOLVE`, alone or with the job's reference (the last four to six characters of its number), closes a job. `ACCEPT` and `START` follow the same rule and close nothing.
 - With more than one open job, a reference is required. The reply lists them.
 - Anything else from a team member with open work, or that mentions a task, changes nothing and waits in Needs review. So safety does not depend on spotting every emergency.
 - Staff words are never sent to a guest. A resolved guest request gets one fixed message.

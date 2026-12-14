@@ -1079,6 +1079,23 @@ test("with two open jobs a bare DONE closes neither; the reference closes exactl
   assert.equal(await statusOf(task.id), "RESOLVED")
 })
 
+for (const text of ["DONE stolen", "resolve attack"]) {
+  test(`a word that looks like a reference is still checked for safety: ${text}`, { skip }, async () => {
+    const task = await assigned()
+    await send(text, { from: STAFF })
+    await settle()
+    assert.equal(await statusOf(task.id), "ASSIGNED")
+    assert.equal((await own()).length, 1)
+  })
+}
+
+test("the four characters the board shows work as a reference", { skip }, async () => {
+  const task = await assigned()
+  await send(`DONE ${task.id.slice(-4)}`, { from: STAFF })
+  await settle()
+  assert.equal(await statusOf(task.id), "RESOLVED")
+})
+
 test("an unknown reference, or another property's staff, changes nothing", { skip }, async () => {
   const task = await assigned()
   const unknown = await send("DONE zzzzzz", { from: STAFF })
