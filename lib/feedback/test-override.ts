@@ -6,7 +6,9 @@
 // feedbackConfig(), never touches the bulk sweep (createDueRequests/sendAllDue), and is a pure, side-effect-free
 // read of two environment variables plus the current time.
 //
-// Rollback: delete this file and its three call sites (lib/feedback/requests.ts x2, lib/feedback/inbound.ts x2).
+// Rollback: delete this file, its three call sites (lib/feedback/requests.ts x2, lib/feedback/inbound.ts x2), and
+// the companion test-only trigger at app/api/admin/feedback-test-send/route.ts, which exists only to invoke this
+// override manually and has no reason to exist once the override itself is gone.
 // Until then, it is inert by default: with FEEDBACK_TEST_RESERVATION_ID and/or FEEDBACK_TEST_OVERRIDE_EXPIRES_AT
 // unset or invalid, isTestReservationId() always returns false, for every id, at every time - i.e. in Production,
 // where neither variable is set, this file changes nothing about current behavior.
