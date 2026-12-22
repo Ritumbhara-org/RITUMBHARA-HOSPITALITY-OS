@@ -363,7 +363,10 @@ test("signed out: every admin server action throws before touching the database"
 })
 
 test("signed out: every admin API route answers 401 before touching the database", async () => {
-  const routes = ["analytics", "dashboard", "fix-units", "guests", "loyalty/export", "properties", "reservations", "revalidate", "seo", "team", "tickets", "units"]
+  const routes = [
+    "analytics", "dashboard", "fix-units", "guests", "loyalty/export", "properties", "reservations", "revalidate", "seo", "team", "tickets", "units",
+    "admin/feedback-test-send",
+  ]
   let called = 0
   for (const r of routes) {
     const m = (await import(mod("app/api/" + r + "/route.ts"))) as Record<string, unknown>
@@ -377,7 +380,7 @@ test("signed out: every admin API route answers 401 before touching the database
       assert.deepEqual(await res.json(), { success: false, error: "unauthorized" })
     }
   }
-  assert.equal(called, 19)
+  assert.equal(called, 20)
   assert.deepEqual(prismaTouches, [])
 })
 
