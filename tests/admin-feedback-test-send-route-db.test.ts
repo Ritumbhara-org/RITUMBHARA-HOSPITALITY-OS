@@ -1,5 +1,9 @@
-// app/api/admin/feedback-test-send against a real PostgreSQL database: the successful exact-reservation path, and
-// that a repeat call cannot create a duplicate FeedbackRequest/FeedbackSend. Twilio is faked.
+// app/api/admin/feedback-test-send against a real PostgreSQL database: the successful exact-reservation path,
+// that a repeat call cannot create a duplicate FeedbackRequest/FeedbackSend, the existing-request "resume" path
+// (a request created earlier - e.g. outside the send window - gets sendDue() called on it instead of just being
+// reported as "exists"), that resuming is itself idempotent, that a request which is no longer SCHEDULED is never
+// resumed or sent, and that an expired test override blocks resuming before the existing request is even looked
+// up. Twilio is faked.
 // Needs FEEDBACK_TEST_DATABASE_URL (a scratch database with the OS schema and prisma/sql/2026-12-13_guest_feedback.sql).
 // The tests TRUNCATE tables: never point this at a real database. FEEDBACK_TEST_PRISMA_WASM=1: see helpers/loyalty-db.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
@@ -131,6 +135,104 @@ test("repeat calls cannot create a duplicate request or a duplicate send", { ski
   const allSends = await prisma.feedbackSend.findMany({ where: { requestId: requests[0].id } })
   assert.equal(allSends.length, 1)
   assert.equal(sends.length, 1) // Twilio was called exactly once across all three calls
+})
+
+test(
+  'existing SCHEDULED request (e.g. created earlier outside the send window): the route resumes it - instead of ' +
+    "just reporting \"exists\" - and sends exactly once",
+  { skip },
+  async () => {
+    // Simulate an earlier call that created the request but could not send yet: insert it directly, already due.
+    const existing = await prisma.feedbackRequest.create({
+      data: {
+        reservationId: RESERVATION_ID, guestId: "wk8test_guest_riyaan", propertyId: "p1", phone: PHONE,
+        status: "SCHEDULED", nextSendAt: new Date(NOON.getTime() - 60_000), createdAt: new Date(NOON.getTime() - 60_000),
+      },
+    })
+
+    const res = await route.POST()
+    const body = (await res.json()) as any
+    assert.equal(body.ok, true)
+    assert.equal(body.resumed, true)
+    assert.equal(body.requestId, existing.id)
+    assert.equal(body.status, "SCHEDULED") // the status at the moment it was looked up, before sendDue() ran
+    assert.equal(body.send, "sent")
+
+    const requests = await prisma.feedbackRequest.findMany({ where: { reservationId: RESERVATION_ID } })
+    assert.equal(requests.length, 1) // no duplicate FeedbackRequest was created
+    const allSends = await prisma.feedbackSend.findMany({ where: { requestId: existing.id } })
+    assert.equal(allSends.length, 1)
+    assert.equal(sends.length, 1)
+    assert.equal(sends[0].to, PHONE)
+  },
+)
+
+test("repeat calls on the resumed path cannot create a duplicate send", { skip }, async () => {
+  const existing = await prisma.feedbackRequest.create({
+    data: {
+      reservationId: RESERVATION_ID, guestId: "wk8test_guest_riyaan", propertyId: "p1", phone: PHONE,
+      status: "SCHEDULED", nextSendAt: new Date(NOON.getTime() - 60_000), createdAt: new Date(NOON.getTime() - 60_000),
+    },
+  })
+
+  const first = (await (await route.POST()).json()) as any
+  assert.equal(first.ok, true)
+  assert.equal(first.resumed, true)
+  assert.equal(sends.length, 1)
+
+  // The request is now AWAITING (claimed and sent), not SCHEDULED - it must not be resumed again.
+  const second = (await (await route.POST()).json()) as any
+  assert.equal(second.ok, false)
+  assert.notEqual(second.resumed, true)
+  const third = (await (await route.POST()).json()) as any
+  assert.equal(third.ok, false)
+  assert.notEqual(third.resumed, true)
+
+  const requests = await prisma.feedbackRequest.findMany({ where: { reservationId: RESERVATION_ID } })
+  assert.equal(requests.length, 1)
+  const allSends = await prisma.feedbackSend.findMany({ where: { requestId: existing.id } })
+  assert.equal(allSends.length, 1)
+  assert.equal(sends.length, 1) // Twilio was called exactly once across all three calls
+})
+
+test("an existing request that is no longer SCHEDULED (e.g. CANCELLED) is never resumed or sent", { skip }, async () => {
+  const existing = await prisma.feedbackRequest.create({
+    data: {
+      reservationId: RESERVATION_ID, guestId: "wk8test_guest_riyaan", propertyId: "p1", phone: PHONE,
+      status: "CANCELLED", statusReason: "Another request is already open for this number", createdAt: NOON,
+    },
+  })
+
+  const res = await route.POST()
+  const body = (await res.json()) as any
+  assert.equal(body.ok, false)
+  assert.notEqual(body.resumed, true)
+  assert.equal(sends.length, 0)
+
+  const row = await prisma.feedbackRequest.findUnique({ where: { id: existing.id } })
+  assert.equal(row.status, "CANCELLED") // untouched - sendDue() was never called
+})
+
+test("expired test override: an existing SCHEDULED, due request is not resumed - refused before it is even looked up", { skip }, async () => {
+  await prisma.feedbackRequest.create({
+    data: {
+      reservationId: RESERVATION_ID, guestId: "wk8test_guest_riyaan", propertyId: "p1", phone: PHONE,
+      status: "SCHEDULED", nextSendAt: new Date(NOON.getTime() - 60_000), createdAt: new Date(NOON.getTime() - 60_000),
+    },
+  })
+  const original = process.env.FEEDBACK_TEST_OVERRIDE_EXPIRES_AT
+  process.env.FEEDBACK_TEST_OVERRIDE_EXPIRES_AT = new Date(NOON.getTime() - 60_000).toISOString() // already expired
+  try {
+    const res = await route.POST()
+    assert.equal(res.status, 409)
+    assert.deepEqual(await res.json(), { ok: false, error: "test_override_not_active" })
+    assert.equal(sends.length, 0)
+
+    const row = await prisma.feedbackRequest.findUnique({ where: { reservationId: RESERVATION_ID } })
+    assert.equal(row.status, "SCHEDULED") // untouched - the route never reached the existing-request lookup
+  } finally {
+    process.env.FEEDBACK_TEST_OVERRIDE_EXPIRES_AT = original
+  }
 })
 
 test("signed out: refused before any database work, even with an active override", { skip }, async () => {
