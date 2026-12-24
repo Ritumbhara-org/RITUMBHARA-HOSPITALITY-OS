@@ -15,7 +15,6 @@ export type Detail =
   | { kind: "departures" }
   | { kind: "activeGuests" }
   | { kind: "availableUnits" }
-  | { kind: "occupancy" }
   | { kind: "tickets" }
   | { kind: "lowInventory" }
   | { kind: "unitStatus"; status: string }
@@ -30,7 +29,6 @@ export type DetailData = {
   units: any[]
   pendingOperations: any[]
   lowInventory: any[]
-  occupancyRate: string
 }
 
 export const UNIT_STATUSES = ["AVAILABLE", "OCCUPIED", "DIRTY", "CLEANING", "READY", "MAINTENANCE"]
@@ -99,32 +97,6 @@ export function DashboardDetails({
         description = tr("{n} of {total} units", { n: units.length, total: data.units.length })
         body = <List empty={tr("No units in this status.")}>{units.map(unitRow)}</List>
         link = { href: "/units", label: tr("Manage units") }
-        break
-      }
-      case "occupancy": {
-        const total = data.units.length
-        title = tr("Occupancy Rate")
-        description = tr("{rate} of {total} units are not available to sell", { rate: data.occupancyRate, total })
-        body = (
-          <div className="space-y-2">
-            {UNIT_STATUSES.map((status) => {
-              const n = data.units.filter((u) => u.status === status).length
-              const pct = total > 0 ? Math.round((n / total) * 100) : 0
-              return (
-                <button key={status} type="button" onClick={() => onPush({ kind: "unitStatus", status })} className="w-full rounded-xl border p-3 text-left hover:bg-muted/50 transition-colors">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium capitalize">{tr(status.toLowerCase())}</span>
-                    <span className="text-muted-foreground">{n} · {pct}%</span>
-                  </div>
-                  <div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden">
-                    <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        )
-        link = { href: "/analytics", label: tr("Open analytics") }
         break
       }
       case "tickets":
