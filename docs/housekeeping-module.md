@@ -56,3 +56,15 @@ Not built yet: admin review and approval, daily and monthly tracker, guest-prese
 - Guest already present: the housekeeper taps "Guest present" on a unit and gives a reason. The admin approves or rejects at `/hk-admin/exemptions`. Approved means excused for that unit and day.
 - `/hk-admin/tracker?month=YYYY-MM`: per housekeeper turnover counts, reviews and the bonus result. Rule (`lib/hk/bonus.ts`, tested): any rejected turnover, or any review below 5 stars, fails the whole month; stays with no review do not count against them; unreviewed turnovers keep the month pending. Admin enters guest review scores by hand; an override needs a reason and is shown on the tracker. A warning shows checkouts (from reservations) with no turnover or exemption logged. It does not fail the bonus by itself.
 - Not built yet: offline upload queue, private media storage. Review scores stay manual (entered by the admin on the tracker) by decision.
+
+## Cleaning tasks for checkouts
+
+Separate from the proof-of-work module above. Every checkout gets one `HousekeepingTask`, shown on `/operations`.
+
+- Code: `lib/housekeeping/checkout-tasks.ts`. The unique `reservationId` allows one task per booking.
+- Created by the "Check Out Guest" click, and by `GET /api/cron/housekeeping` (`Authorization: Bearer <CRON_SECRET>`) for bookings whose checkout time passed in the last 2 days, whatever staff clicked. Cancelled bookings are left out.
+- Due 3 hours after the booked checkout. A manual booking has only a date: its checkout is taken as 12:00 IST.
+- If the booked checkout changes before cleaning starts, the next run moves the task.
+- The run changes no booking or room status, raises no event and sends no message.
+- `HOUSEKEEPING_START_AT` (`2026-12-28` or a full timestamp) switches on both the click and the run. Unset or unreadable: no task is created. Checkouts before it never get one.
+- No schedule calls the route yet. Apply `prisma/sql/2026-12-24_housekeeping_checkout_tasks.sql` before deploying.
