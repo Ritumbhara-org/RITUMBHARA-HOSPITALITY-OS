@@ -24,12 +24,21 @@ export function initHousekeepingListeners() {
       });
       console.log(`[Housekeeping Listener] Unit ${reservation.unitId} updated to DIRTY.`);
 
-      // 3. One cleaning task for this booking. It is not assigned and nobody is messaged here.
+      // 3. One cleaning task for this booking. Nobody is messaged here.
       const result = await ensureCheckoutTask(payload.reservationId);
       console.log(`[Housekeeping Listener] Cleaning task for Reservation ${payload.reservationId}: ${result.outcome}.`);
 
     } catch (error) {
       console.error("[Housekeeping Listener Error - GUEST_CHECKED_OUT]", error);
+    }
+  });
+
+  // A cancelled booking must not leave cleaning work behind.
+  eventBus.on<BookingEventPayload>('BOOKING_CANCELLED', async (payload) => {
+    try {
+      await ensureCheckoutTask(payload.reservationId);
+    } catch (error) {
+      console.error("[Housekeeping Listener Error - BOOKING_CANCELLED]", (error as Error)?.name);
     }
   });
 

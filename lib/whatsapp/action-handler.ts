@@ -4,6 +4,7 @@ import { screenTeamMessage, type TeamMessage } from "@/lib/safety/team-gate";
 import { queueMessage } from "@/lib/safety/review";
 import { SAFETY_JOB, STAFF_MEDIA, STOCK_JOB, jobChoiceReply, staffHeldReply } from "@/lib/safety/replies";
 import { FINISHED_STATUSES } from "@/lib/tickets/ownership";
+import { bookingProblem } from "@/lib/housekeeping/task-rules";
 import { closesJob, mentionsTask, parseTaskCommand } from "./task-command";
 
 // A job is open until it is finished, so a reopened or escalated ticket still counts (docs/task-commands.md).
@@ -53,13 +54,20 @@ export async function handleWhatsAppAction(
 
     const ids = members.map((m) => m.id);
     const desks = members.filter((m) => m.role === "ADMIN" || m.department === "FRONT_DESK").map((m) => m.propertyId);
-    const [assigned, redemptions, tasks] = await Promise.all([
+    const [assigned, redemptions, openTasks] = await Promise.all([
       prisma.ticket.findMany({ where: { assignedToId: { in: ids }, status: UNFINISHED }, orderBy: { updatedAt: "desc" }, include: { unit: true } }),
       desks.length
         ? prisma.ticket.findMany({ where: { propertyId: { in: desks }, assignedToId: null, status: UNFINISHED, subcategory: "POINTS_REDEMPTION" }, orderBy: { createdAt: "desc" }, include: { unit: true } })
         : [],
-      prisma.housekeepingTask.findMany({ where: { assignedToId: { in: ids }, status: { in: [...OPEN_TASK] } }, orderBy: { createdAt: "asc" }, include: { unit: true } }),
+      prisma.housekeepingTask.findMany({
+        // Tasks from before Week 9 (no booking) that nobody accepted are stale: a plain ACCEPT must not pick one up.
+        where: { assignedToId: { in: ids }, status: { in: [...OPEN_TASK] }, OR: [{ reservationId: { not: null } }, { status: { not: "PENDING" } }] },
+        orderBy: { createdAt: "asc" },
+        include: { unit: true, reservation: { select: { status: true, unitId: true, propertyId: true } } },
+      }),
     ]);
+    // Not yet accepted, and the booking was cancelled or moved to another room: not a job until it is corrected.
+    const tasks = openTasks.filter((t) => t.status !== "PENDING" || !bookingProblem(t, t.reservation));
 
     const ticketJob = (t: (typeof assigned)[number]) => ({ kind: "ticket" as const, id: t.id, place: t.unit?.name ?? "No room", what: t.category.replace(/_/g, " ").toLowerCase(), ticket: t });
     const taskJob = (t: (typeof tasks)[number]) => ({ kind: "task" as const, id: t.id, place: t.unit.name, what: "cleaning", task: t });

@@ -141,6 +141,19 @@ export function slaBreached(t: { ticketId: string; description: string; priority
   }
 }
 
+/** A cleaning task nobody can be given: the property has no active housekeeper. Sent once per task. */
+export function housekeepingUnassigned(t: { taskId: string; unitName: string; propertyName: string; propertyId: string }): NotificationDraft {
+  return {
+    type: "HOUSEKEEPING_UNASSIGNED",
+    severity: "ACTION",
+    title: `Cleaning needs a housekeeper · ${t.unitName}`,
+    body: `${t.propertyName} has no active housekeeper. Assign the task in Operations, or add one on the Team page.`,
+    href: "/operations",
+    groupKey: `housekeeping-unassigned:${t.taskId}`,
+    propertyId: t.propertyId,
+  }
+}
+
 export function pointsRedeemed(p: { guestName?: string | null; pointsRedeemed: number; rupeeDiscount: number }): NotificationDraft {
   return {
     type: "POINTS_REDEEMED",

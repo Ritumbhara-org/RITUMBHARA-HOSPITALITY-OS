@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { updateTicketStatus, assignTicket, verifyGuestReport } from "@/app/actions/operations"
+import { assignHousekeepingTask } from "@/app/actions/housekeeping"
 import { toast } from "sonner"
 import { formatDistanceToNow, isPast, addMinutes, differenceInMinutes } from "date-fns"
 import { AlertCircle, Clock, CheckCircle2, User, Wrench, Building, History, TimerReset } from "lucide-react"
@@ -48,6 +49,13 @@ export function TicketDetailsModal({
 
   const handleAssignmentChange = async (teamMemberId: string) => {
     setIsUpdating(true)
+    if (ticket.isAutoTask) {
+      const result = await assignHousekeepingTask(ticket.id, teamMemberId)
+      setIsUpdating(false)
+      if (!result.success) return void toast.error(tr(result.error))
+      toast.success(tr("Housekeeper assigned"))
+      return onClose()
+    }
     await assignTicket(ticket.id, teamMemberId)
     setIsUpdating(false)
   }
@@ -187,20 +195,20 @@ export function TicketDetailsModal({
           </div>
 
           <div className="grid gap-4 pt-4 border-t border-border/40">
-            <h4 className="font-semibold text-sm">Ticket Management {isAutoTask && <span className="text-xs font-normal text-muted-foreground ml-2">{tr("(Read-only for Auto Tasks)")}</span>}</h4>
+            <h4 className="font-semibold text-sm">Ticket Management {isAutoTask && <span className="text-xs font-normal text-muted-foreground ml-2">{ticket.canAssign ? tr("(Only the assignee can be changed)") : tr("(Read-only for Auto Tasks)")}</span>}</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <label className="text-xs font-medium text-muted-foreground">
                   {tr("Assignee")} <span className="italic opacity-60">({expectedDepartment})</span>
                 </label>
-                <Select disabled={isUpdating || isAutoTask} value={ticket.assignedToId || "unassigned"} onValueChange={handleAssignmentChange}>
+                <Select disabled={isUpdating || (isAutoTask && !ticket.canAssign)} value={ticket.assignedToId || "unassigned"} onValueChange={handleAssignmentChange}>
                   <SelectTrigger className="w-full rounded-xl">
                     <SelectValue placeholder={tr("Select team member")}>
                       {ticket.assignedToId && ticket.assignedToId !== "unassigned" ? assigneeDisplayName : tr("Select team member")}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="unassigned" className="text-muted-foreground italic">{tr("Unassigned")}</SelectItem>
+                    <SelectItem value="unassigned" disabled={isAutoTask} className="text-muted-foreground italic">{tr("Unassigned")}</SelectItem>
                     {eligibleMembers.map((member) => (
                       <SelectItem key={member.id} value={member.id}>
                         {member.name.split(' ')[0]} ({member.id.substring(member.id.length - 4)})

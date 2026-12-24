@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { OperationsClient } from "@/components/operations/operations-client"
 import { requireAdminPage } from "@/lib/auth/guard"
 import { boardColumn } from "@/lib/tickets/board"
+import { bookingProblem } from "@/lib/housekeeping/task-rules"
 
 export const revalidate = 15
 
@@ -19,7 +20,7 @@ export default async function OperationsPage() {
       orderBy: { createdAt: 'desc' }
     }),
     prisma.housekeepingTask.findMany({
-      include: { property: true, unit: true, assignedTo: true },
+      include: { property: true, unit: true, assignedTo: true, reservation: { select: { status: true, unitId: true, propertyId: true } } },
       orderBy: { createdAt: 'desc' }
     }),
     prisma.property.findMany({
@@ -43,6 +44,10 @@ export default async function OperationsPage() {
     if (task.status === 'IN_PROGRESS') mappedStatus = 'IN_PROGRESS'
     if (task.status === 'COMPLETED') mappedStatus = 'RESOLVED'
 
+    const problem = bookingProblem(task, task.reservation)
+    // Finished tasks, tasks from before Week 9 (no booking) and tasks that no longer match their booking stay as they are.
+    const canAssign = !!task.reservationId && task.status !== 'COMPLETED' && !problem
+
     return {
       id: task.id,
       title: `[Auto Task] ${task.type.replace('_', ' ')}`,
@@ -59,7 +64,10 @@ export default async function OperationsPage() {
       assignedToId: task.assignedToId,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
-      isAutoTask: true
+      isAutoTask: true,
+      canAssign,
+      needsAssignment: canAssign && !task.assignedToId,
+      bookingProblem: task.status === 'COMPLETED' ? null : problem
     }
   })
 

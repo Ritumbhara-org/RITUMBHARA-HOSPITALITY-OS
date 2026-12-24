@@ -7,7 +7,7 @@ Approved 14 December 2026. Tests are in `tests/safety-db.test.ts` and `tests/saf
 For one team member, all of these together:
 
 - every ticket assigned to them that is not Resolved, Verified or Closed (this includes Reopened and Escalated)
-- every housekeeping task assigned to them that is not Completed
+- every housekeeping task assigned to them that is not Completed, except one nobody accepted yet that is from before Week 9 (no booking) or whose booking was cancelled or moved to another room
 - for front desk and admins, every unassigned points redemption at their property that is not finished
 
 ## Commands

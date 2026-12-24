@@ -74,6 +74,7 @@ beforeEach(async () => {
 
 after(async () => { if (prisma) await prisma.$disconnect() })
 
+const none = { enabled: true, created: 0, updated: 0, removed: 0, needsAssignment: 0, failed: 0 }
 const booking = (id: string, over: object = {}) =>
   prisma.reservation.create({ data: { id, guestId: "g1", unitId: "u1", propertyId: "p1", checkIn: new Date(CHECKOUT.getTime() - DAY), checkOut: CHECKOUT, status: "CHECKED_IN", source: "OTA", totalAmount: 0, ...over } })
 const tasks = (where: object = {}) => prisma.housekeepingTask.findMany({ where, orderBy: { dueAt: "asc" } })
@@ -81,14 +82,14 @@ const oldTask = () => prisma.housekeepingTask.create({ data: { propertyId: "p1",
 
 // ---------- the sweep ----------
 
-test("the sweep creates one unassigned task, due 3 hours after the booked checkout", { skip }, async () => {
+test("the sweep creates one task, due 3 hours after the booked checkout", { skip }, async () => {
   await booking("r1")
-  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { enabled: true, created: 1, rescheduled: 0, failed: 0 })
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, created: 1 })
   const [task, ...rest] = await tasks()
   assert.equal(rest.length, 0)
   assert.deepEqual(
     [task.reservationId, task.unitId, task.propertyId, task.type, task.status, task.assignedToId, task.overdueAlertedAt],
-    ["r1", "u1", "p1", "CHECKOUT_CLEAN", "PENDING", null, null],
+    ["r1", "u1", "p1", "CHECKOUT_CLEAN", "PENDING", "t1", null],
   )
   assert.equal(task.scheduledFor.getTime(), CHECKOUT.getTime())
   assert.equal(task.dueAt.getTime(), ist("2026-12-28T14:00:00").getTime())
@@ -126,7 +127,7 @@ test("the sweep does nothing while HOUSEKEEPING_START_AT is unset or unreadable"
   for (const value of [undefined, "", "tomorrow", "28-12-2026"]) {
     if (value === undefined) delete process.env.HOUSEKEEPING_START_AT
     else process.env.HOUSEKEEPING_START_AT = value
-    assert.deepEqual(await T.sweepCheckoutTasks(NOW), { enabled: false, created: 0, rescheduled: 0, failed: 0 }, String(value))
+    assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, enabled: false }, String(value))
   }
   assert.equal((await tasks()).length, 0)
 })
@@ -160,7 +161,7 @@ test("repeated runs change nothing, even after the task is finished", { skip }, 
   await booking("r1")
   await T.sweepCheckoutTasks(NOW)
   const [first] = await tasks()
-  for (let i = 1; i <= 5; i++) assert.deepEqual(await T.sweepCheckoutTasks(new Date(NOW.getTime() + i * 15 * MINUTE)), { enabled: true, created: 0, rescheduled: 0, failed: 0 })
+  for (let i = 1; i <= 5; i++) assert.deepEqual(await T.sweepCheckoutTasks(new Date(NOW.getTime() + i * 15 * MINUTE)), none)
   assert.deepEqual(await tasks(), [first])
   await prisma.housekeepingTask.update({ where: { id: first.id }, data: { status: "COMPLETED", completedAt: NOW } })
   assert.equal((await T.sweepCheckoutTasks(NOW)).created, 0)
@@ -191,11 +192,11 @@ test("an extended booking moves its task, and a later sweep does not add another
   await prisma.housekeepingTask.update({ where: { id: task.id }, data: { overdueAlertedAt: NOW } })
   const later = new Date(CHECKOUT.getTime() + 2 * DAY)
   await prisma.reservation.update({ where: { id: "r1" }, data: { checkOut: later } })
-  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { enabled: true, created: 0, rescheduled: 1, failed: 0 })
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, updated: 1 })
   const [moved, ...rest] = await tasks()
   assert.equal(rest.length, 0)
   assert.deepEqual([moved.id, moved.dueAt.getTime(), moved.scheduledFor.getTime(), moved.overdueAlertedAt], [task.id, later.getTime() + 3 * HOUR, later.getTime(), null])
-  assert.deepEqual(await T.sweepCheckoutTasks(new Date(later.getTime() + MINUTE)), { enabled: true, created: 0, rescheduled: 0, failed: 0 })
+  assert.deepEqual(await T.sweepCheckoutTasks(new Date(later.getTime() + MINUTE)), none)
 })
 
 test("a task that was started or finished is not moved", { skip }, async () => {
@@ -206,7 +207,7 @@ test("a task that was started or finished is not moved", { skip }, async () => {
     await prisma.reservation.update({ where: { id }, data: { checkOut: new Date(CHECKOUT.getTime() + DAY) } })
     assert.equal((await T.ensureCheckoutTask(id, NOW)).outcome, "exists", id)
   }
-  assert.equal((await T.sweepCheckoutTasks(NOW)).rescheduled, 0)
+  assert.equal((await T.sweepCheckoutTasks(NOW)).updated, 0)
   for (const t of await tasks()) assert.equal(t.dueAt.getTime(), CHECKOUT.getTime() + 3 * HOUR)
 })
 
@@ -231,7 +232,7 @@ test("the cron route needs the secret and runs the sweep", { skip }, async () =>
   assert.equal((await GET(new Request(url))).status, 401)
   assert.equal((await tasks()).length, 0)
   const res = await GET(new Request(url, { headers: { authorization: "Bearer " + SECRET } }))
-  assert.deepEqual(await res.json(), { success: true, enabled: true, created: 1, rescheduled: 0, failed: 0 })
+  assert.deepEqual(await res.json(), { success: true, ...none, created: 1 })
 })
 
 // ---------- the staff click (uses the real clock) ----------
@@ -246,7 +247,7 @@ test("Check Out Guest creates one task, and neither a second click nor the sweep
   const mine = await tasks({ reservationId: "r1" })
   assert.equal(mine.length, 1)
   assert.equal(mine[0].dueAt.getTime(), leaves.getTime() + 3 * HOUR)
-  assert.equal(mine[0].assignedToId, null)
+  assert.equal(mine[0].assignedToId, "t1")
   assert.equal((await prisma.unit.findUnique({ where: { id: "u1" } })).status, "DIRTY")
 })
 

@@ -64,7 +64,18 @@ Separate from the proof-of-work module above. Every checkout gets one `Housekeep
 - Code: `lib/housekeeping/checkout-tasks.ts`. The unique `reservationId` allows one task per booking.
 - Created by the "Check Out Guest" click, and by `GET /api/cron/housekeeping` (`Authorization: Bearer <CRON_SECRET>`) for bookings whose checkout time passed in the last 2 days, whatever staff clicked. Cancelled bookings are left out.
 - Due 3 hours after the booked checkout. A manual booking has only a date: its checkout is taken as 12:00 IST.
-- If the booked checkout changes before cleaning starts, the next run moves the task.
+- Assigned to the next active team member with department Housekeeping at that property, never to anyone else. With none, it shows "Needs assignment" on `/operations`, the admin gets one alert, and each run tries again.
+- An admin can change the assignee on `/operations`, to an active housekeeper of that property. Finished tasks and tasks from before this feature (no `reservationId`) are locked.
+- Until cleaning starts, the task follows its booking: a new checkout time or room moves it on the next run, and a cancelled booking removes it. A started task is not changed; the board shows "Booking cancelled" or "Room changed" and it can no longer be handed on.
 - The run changes no booking or room status, raises no event and sends no message.
+- Assigning locks the booking and checks its status, room and property again before writing (`assignIfCurrent` in `lib/operations/round-robin.ts`), so a task cannot be given out while its booking is being cancelled or moved.
 - `HOUSEKEEPING_START_AT` (`2026-12-28` or a full timestamp) switches on both the click and the run. Unset or unreadable: no task is created. Checkouts before it never get one.
 - No schedule calls the route yet. Apply `prisma/sql/2026-12-24_housekeeping_checkout_tasks.sql` before deploying.
+
+### Required before staff WhatsApp is ever switched on
+
+Staff WhatsApp for cleaning tasks is off. Do not enable it until all of these are done:
+
+1. **ACCEPT race.** `ACCEPT` in `lib/whatsapp/action-handler.ts` reads the task, then writes it without locking or checking the booking again. If the booking is cancelled or moved in between, the task starts anyway. It must use the same locked check as `assignIfCurrent`, with tests that hold the booking mid-change.
+2. One message per task (`sendOnce`), no reminders, 08:00 to 20:00 only, and a daily limit.
+3. A Hindi template that carries the task reference.
