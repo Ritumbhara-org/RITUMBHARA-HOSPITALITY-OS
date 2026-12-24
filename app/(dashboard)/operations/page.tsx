@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { OperationsClient } from "@/components/operations/operations-client"
 import { requireAdminPage } from "@/lib/auth/guard"
 import { boardColumn } from "@/lib/tickets/board"
-import { bookingProblem, startBlock } from "@/lib/housekeeping/task-rules"
+import { activeDeadline, bookingProblem, startBlock } from "@/lib/housekeeping/task-rules"
 
 export const revalidate = 15
 
@@ -66,6 +66,8 @@ export default async function OperationsPage() {
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       isAutoTask: true,
+      // The badge, the Overdue count, the filter and the details window treat it like a ticket's deadline.
+      slaDeadline: activeDeadline(task, task.reservation),
       canAssign,
       // null = cleaning can start. The action checks again.
       startBlock: startBlock(task, task.reservation, task.assignedTo, now),

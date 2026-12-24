@@ -154,6 +154,22 @@ export function housekeepingUnassigned(t: { taskId: string; unitName: string; pr
   }
 }
 
+export const overdueGroupKey = (taskId: string) => `housekeeping-overdue:${taskId}`
+
+/** A cleaning task is past its deadline. Sent once per deadline (lib/housekeeping/overdue-alerts.ts). */
+export function housekeepingOverdue(t: { taskId: string; unitName: string; propertyName: string; propertyId: string; dueAt: Date; started: boolean; assigneeName?: string | null }): NotificationDraft {
+  const due = t.dueAt.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" })
+  return {
+    type: "HOUSEKEEPING_OVERDUE",
+    severity: "ACTION",
+    title: `Cleaning overdue · ${t.unitName}`,
+    body: `${t.propertyName}. Due ${due}. ${t.started ? "Started, not finished" : "Not started"}. ${t.assigneeName ? `Assigned to ${t.assigneeName}` : "Nobody assigned"}.`,
+    href: `/operations?ticket=${encodeURIComponent(t.taskId)}`,
+    groupKey: overdueGroupKey(t.taskId),
+    propertyId: t.propertyId,
+  }
+}
+
 export function pointsRedeemed(p: { guestName?: string | null; pointsRedeemed: number; rupeeDiscount: number }): NotificationDraft {
   return {
     type: "POINTS_REDEEMED",

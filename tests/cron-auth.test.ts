@@ -30,7 +30,8 @@ mock.module(mod("lib/events/cron.ts"), { namedExports: { processDailyAutomations
 mock.module(mod("lib/reservations/auto-status.ts"), { namedExports: { processAutoCheckinCheckout: record("processAutoCheckinCheckout") } })
 mock.module(mod("lib/operations/reminders.ts"), { namedExports: { processTeamReminders: record("processTeamReminders") } })
 mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: record("assignTicketRoundRobin") } })
-mock.module(mod("lib/housekeeping/checkout-tasks.ts"), { namedExports: { sweepCheckoutTasks: record("sweepCheckoutTasks", { enabled: false }) } })
+mock.module(mod("lib/housekeeping/checkout-tasks.ts"), { namedExports: { sweepCheckoutTasks: record("sweepCheckoutTasks", { enabled: true }) } })
+mock.module(mod("lib/housekeeping/overdue-alerts.ts"), { namedExports: { alertOverdueTasks: record("alertOverdueTasks", {}) } })
 // `after()` only works inside a real request; here it records that background work was scheduled.
 mock.module("next/server", { namedExports: { ...realNextServer, after: (fn: () => unknown) => { work.push("after:scheduled"); void fn } } })
 
@@ -135,7 +136,7 @@ test("with the correct secret each cron route runs its job as before", async () 
     automations: ["processDailyAutomations", "checkSlaBreaches"],
     cleanup: ["prisma.whatsAppMessage.deleteMany"],
     "escalate-tickets": ["prisma.ticket.findMany"],
-    housekeeping: ["sweepCheckoutTasks"],
+    housekeeping: ["sweepCheckoutTasks", "alertOverdueTasks"],
   }
   for (const route of CRON_ROUTES) {
     work.length = 0

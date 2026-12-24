@@ -1,4 +1,4 @@
-// Rules shared by the sweep, the board, the assign action and staff commands. Pure: no database.
+// Rules shared by the sweep, the board, the admin actions, the overdue alerts and staff commands. Pure: no database.
 
 import { HOUR, checkoutTime } from "@/lib/feedback/rules"
 
@@ -38,4 +38,30 @@ export function startBlock(
   if (booking.status !== "CHECKED_OUT" && checkoutTime(booking.checkOut) > now) return "GUEST_NOT_LEFT"
   const allowed = assignee?.isActive && assignee.propertyId === task.propertyId && assignee.department.toLowerCase() === "housekeeping"
   return allowed ? null : "NO_HOUSEKEEPER"
+}
+
+export const CLEANING_TIME_MS = 3 * HOUR // booked checkout to due
+
+/** When the cleaning after this booking has to be finished. */
+export const dueTime = (booking: { checkOut: Date }) => new Date(checkoutTime(booking.checkOut).getTime() + CLEANING_TIME_MS)
+
+type DeadlineTask = { reservationId: string | null; status: string; startedAt: Date | null; dueAt: Date | null; unitId: string; propertyId: string }
+type DeadlineBooking = { status: string; unitId: string; propertyId: string; checkOut: Date } | null | undefined
+
+/**
+ * The deadline that counts for this task now, or null when it has none: finished, from before Week 9 (no booking), or
+ * not started and waiting for the sweep to follow a booking that was cancelled, moved or given another checkout.
+ * A started task keeps its deadline until it is completed, whatever happens to the booking.
+ */
+export function activeDeadline(task: DeadlineTask, booking: DeadlineBooking): Date | null {
+  if (!task.reservationId || !booking || !task.dueAt || task.status === "COMPLETED") return null
+  const started = task.status !== "PENDING" || task.startedAt !== null
+  if (!started && (bookingProblem(task, booking) || task.dueAt.getTime() !== dueTime(booking).getTime())) return null
+  return task.dueAt
+}
+
+/** The one rule for "overdue". The board compares the same deadline with the clock in the browser. */
+export function isOverdue(task: DeadlineTask, booking: DeadlineBooking, now: Date): boolean {
+  const deadline = activeDeadline(task, booking)
+  return deadline !== null && deadline < now
 }

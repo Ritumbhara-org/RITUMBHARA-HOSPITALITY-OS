@@ -15,14 +15,13 @@
 
 import { prisma } from "@/lib/prisma"
 import { parseStartAt } from "@/lib/feedback/config"
-import { DAY, HOUR, checkoutTime } from "@/lib/feedback/rules"
+import { DAY, checkoutTime } from "@/lib/feedback/rules"
 import { housekeepingUnassigned } from "@/lib/notifications/builders"
 import { recordNotification } from "@/lib/notifications/service"
 import { assignHousekeepingTaskRoundRobin } from "@/lib/operations/round-robin"
 import { sendOnce } from "@/lib/whatsapp/send-once"
-import { CHECKOUT_STATUSES, bookingProblem } from "./task-rules"
+import { CHECKOUT_STATUSES, bookingProblem, dueTime } from "./task-rules"
 
-export const CLEANING_TIME_MS = 3 * HOUR // booked checkout to due
 export const LOOKBACK_MS = 2 * DAY // a missed run is made up for within this; older checkouts get no task
 
 export type EnsureResult =
@@ -34,8 +33,6 @@ const startAt = () => parseStartAt(process.env.HOUSEKEEPING_START_AT)
 
 type Task = { id: string; unitId: string; propertyId: string; status: string; startedAt: Date | null; dueAt: Date | null }
 type Booking = { unitId: string; propertyId: string; status: string; checkOut: Date }
-
-const dueTime = (booking: { checkOut: Date }) => new Date(checkoutTime(booking.checkOut).getTime() + CLEANING_TIME_MS)
 
 /** Brings a task nobody has started in line with its booking. */
 async function followBooking(task: Task, booking: Booking): Promise<EnsureResult> {

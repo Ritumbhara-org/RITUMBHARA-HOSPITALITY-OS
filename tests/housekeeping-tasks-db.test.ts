@@ -232,7 +232,7 @@ test("the cron route needs the secret and runs the sweep", { skip }, async () =>
   assert.equal((await GET(new Request(url))).status, 401)
   assert.equal((await tasks()).length, 0)
   const res = await GET(new Request(url, { headers: { authorization: "Bearer " + SECRET } }))
-  assert.deepEqual(await res.json(), { success: true, ...none, created: 1 })
+  assert.deepEqual(await res.json(), { success: true, ...none, created: 1, overdueAlerted: 0, overdueFailed: 0 })
 })
 
 // ---------- the staff click (uses the real clock) ----------
