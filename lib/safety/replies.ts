@@ -27,6 +27,9 @@ export const jobChoiceReply = (verb: string, jobs: string[], saved: boolean) =>
 export const STOCK_JOB = "A stock alert needs the quantity added. Please record it in the OS under Inventory. Nothing was changed."
 export const SAFETY_JOB = "Safety jobs, and jobs with an open safety alert, are closed in the OS, not here. Nothing was changed."
 
+/** A cleaning task from before Week 9 (no booking) is a record: no command changes it. */
+export const OLD_TASK = "This is an old cleaning task, so it cannot be changed. Nothing was changed. Please ask the admin if the room needs cleaning."
+
 export const TEAM_UNREADABLE = `Voice note saved for the team to check. It cannot be read automatically. ${NOTHING_CHANGED}\nIf anyone is in danger call 112.`
 
 const HELP = "If it is urgent, call 9503002629. In immediate danger, call 112."

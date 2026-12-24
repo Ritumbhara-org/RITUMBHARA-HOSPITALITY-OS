@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { OperationsClient } from "@/components/operations/operations-client"
 import { requireAdminPage } from "@/lib/auth/guard"
 import { boardColumn } from "@/lib/tickets/board"
-import { bookingProblem } from "@/lib/housekeeping/task-rules"
+import { bookingProblem, startBlock } from "@/lib/housekeeping/task-rules"
 
 export const revalidate = 15
 
@@ -20,7 +20,7 @@ export default async function OperationsPage() {
       orderBy: { createdAt: 'desc' }
     }),
     prisma.housekeepingTask.findMany({
-      include: { property: true, unit: true, assignedTo: true, reservation: { select: { status: true, unitId: true, propertyId: true } } },
+      include: { property: true, unit: true, assignedTo: true, reservation: { select: { status: true, unitId: true, propertyId: true, checkOut: true } } },
       orderBy: { createdAt: 'desc' }
     }),
     prisma.property.findMany({
@@ -38,6 +38,7 @@ export default async function OperationsPage() {
     })
   ])
 
+  const now = new Date()
   const formattedTasks = housekeepingTasks.map(task => {
     let mappedStatus = 'OPEN'
     if (task.status === 'ACCEPTED') mappedStatus = 'ASSIGNED'
@@ -66,6 +67,10 @@ export default async function OperationsPage() {
       updatedAt: task.updatedAt,
       isAutoTask: true,
       canAssign,
+      // null = cleaning can start. The action checks again.
+      startBlock: startBlock(task, task.reservation, task.assignedTo, now),
+      // Also when the booking was cancelled or moved after the start: the cleaning was done and must be closed.
+      canComplete: !!task.reservationId && (task.status === 'IN_PROGRESS' || task.status === 'ACCEPTED'),
       needsAssignment: canAssign && !task.assignedToId,
       bookingProblem: task.status === 'COMPLETED' ? null : problem
     }

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { requireAdmin } from "@/lib/auth/guard"
+import { completeCleaning, startCleaning } from "@/lib/housekeeping/task-progress"
 import { bookingProblem } from "@/lib/housekeeping/task-rules"
 import { activeHousekeepers, assignIfCurrent } from "@/lib/operations/round-robin"
 import { prisma } from "@/lib/prisma"
@@ -37,5 +38,51 @@ export async function assignHousekeepingTask(taskId: string, teamMemberId: strin
   } catch (error) {
     console.error("[Housekeeping] assign failed:", (error as Error)?.name)
     return refuse("Could not assign the task.")
+  }
+}
+
+const START_ERRORS: Record<Exclude<Awaited<ReturnType<typeof startCleaning>>, { ok: true }>["reason"], string> = {
+  NOT_FOUND: "This task no longer exists.",
+  LOCKED: "This older task cannot be changed.",
+  ALREADY_STARTED: "Cleaning has already started.",
+  BOOKING_CHANGED: "The booking was cancelled or moved to another room.",
+  GUEST_NOT_LEFT: "The guest has not checked out yet.",
+  NO_HOUSEKEEPER: "Assign an active housekeeper first.",
+  CHANGED: "The task was just updated. Try again.",
+}
+
+const COMPLETE_ERRORS: Record<Exclude<Awaited<ReturnType<typeof completeCleaning>>, { ok: true }>["reason"], string> = {
+  NOT_FOUND: "This task no longer exists.",
+  LOCKED: "This older task cannot be changed.",
+  NOT_STARTED: "Start the cleaning first.",
+  COMPLETED: "This task is already finished.",
+  CHANGED: "The task was just updated. Try again.",
+}
+
+/** An admin records that cleaning has started. */
+export async function startHousekeepingTask(taskId: string): Promise<Result> {
+  await requireAdmin()
+  try {
+    const result = await startCleaning(String(taskId))
+    if (!result.ok) return refuse(START_ERRORS[result.reason])
+    revalidatePath("/operations")
+    return { success: true }
+  } catch (error) {
+    console.error("[Housekeeping] start failed:", (error as Error)?.name)
+    return refuse("Could not update the task.")
+  }
+}
+
+/** An admin records that the room is clean. Says whether the room became available. */
+export async function completeHousekeepingTask(taskId: string): Promise<{ success: true; roomAvailable: boolean } | { success: false; error: string }> {
+  await requireAdmin()
+  try {
+    const result = await completeCleaning(String(taskId))
+    if (!result.ok) return { success: false, error: COMPLETE_ERRORS[result.reason] }
+    for (const path of ["/operations", "/units", "/dashboard"]) revalidatePath(path)
+    return { success: true, roomAvailable: result.roomAvailable }
+  } catch (error) {
+    console.error("[Housekeeping] complete failed:", (error as Error)?.name)
+    return { success: false, error: "Could not update the task." }
   }
 }

@@ -143,6 +143,13 @@ export const activeHousekeepers = (propertyId: string) => ({
   department: { equals: "Housekeeping", mode: "insensitive" as const },
 });
 
+/** Reads the booking and keeps it from being changed until the transaction ends. Waits for a change already under way. */
+export async function lockBooking(tx: Prisma.TransactionClient, reservationId: string) {
+  const [booking] = await tx.$queryRaw<{ status: string; unitId: string; propertyId: string; checkOut: Date }[]>`
+    SELECT "status", "unitId", "propertyId", "checkOut" FROM "Reservation" WHERE "id" = ${reservationId} FOR SHARE`;
+  return booking ?? null;
+}
+
 /**
  * Sets the assignee only if, at the moment of writing, the booking is still active and in the task's room and
  * property. The booking row is locked until then: a cancellation or room change that got there first is waited for
@@ -154,8 +161,7 @@ export async function assignIfCurrent(
   onlyIf: Prisma.HousekeepingTaskWhereInput,
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
-    const [booking] = await tx.$queryRaw<{ status: string; unitId: string; propertyId: string }[]>`
-      SELECT "status", "unitId", "propertyId" FROM "Reservation" WHERE "id" = ${task.reservationId} FOR SHARE`;
+    const booking = await lockBooking(tx, task.reservationId);
     if (!booking || bookingProblem(task, booking)) return false;
     const { count } = await tx.housekeepingTask.updateMany({
       where: { AND: [onlyIf, { id: task.id, reservationId: task.reservationId, unitId: task.unitId, propertyId: task.propertyId }] },

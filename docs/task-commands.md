@@ -25,12 +25,15 @@ The reference is the end of the job number: exactly the four characters the Oper
 | `DONE <ref>` | the reference matches one of theirs | That job closes |
 | `DONE <ref>` | no match, or matches two | Nothing closes. Needs review |
 | `ACCEPT`, `START` (with or without reference) | | Never closes anything |
+| Any command that picks a housekeeping task from before Week 9 (no booking) | | Nothing changes. The reply says the old task cannot be changed |
 | `COMPLETE`, `noted`, `fixed`, `DONE.`, `Done, ...` | | Nothing closes. Needs review |
 | Any other words, including a new issue | has open jobs, or mentions a job | Needs review. No ticket is raised from it |
 | Photo or file with no caption | | Needs review. Nothing closes |
 | Photo captioned exactly `DONE` or `RESOLVE` | as above for `DONE` | Closes, photo attached |
 
 A housekeeping task must be accepted before it can be closed.
+
+A housekeeping task from before Week 9 is never changed. A command without a reference picks one only when the person has no other job; one that was already started still counts as an open job, so `DONE` asks which job is meant.
 
 **Never closed from WhatsApp**
 
