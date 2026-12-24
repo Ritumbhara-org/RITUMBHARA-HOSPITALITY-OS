@@ -113,6 +113,8 @@ async function cleaning(id = "r1", unitId = "wonder-1", started = true) {
   if (started) assert.deepEqual(await P.startCleaning(task.id, NOW), { ok: true })
   return task.id as string
 }
+/** WhatsApp commands use the real clock, so the guest is marked as gone instead of waiting for the booked time. */
+const guestLeft = (id: string) => prisma.reservation.update({ where: { id }, data: { status: "CHECKED_OUT" } })
 const complete = (id: string, now = DONE_AT) => P.completeCleaning(id, { now })
 const count = (list: any[], ok: boolean) => list.filter((r) => r.ok === ok).length
 
@@ -407,11 +409,91 @@ test("rooms finished at the same moment each take their stock", { skip }, async 
   assert.equal(await stock(), 2)
 })
 
+// ---------- WhatsApp ACCEPT ----------
+
+const PHONE = "+91-test-cleaner-c"
+
+// Each case is asked of the admin's button too: both must refuse, for the same reason.
+const REFUSED: [string, string, RegExp, () => Promise<unknown>][] = [
+  ["the guest has not left yet, also after an extension", "GUEST_NOT_LEFT", /has not checked out yet/, () => prisma.reservation.update({ where: { id: "r1" }, data: { status: "CHECKED_IN", checkOut: new Date(Date.now() + DAY) } })],
+  ["the person is no longer in Housekeeping", "NO_HOUSEKEEPER", /only be started by a housekeeper/, () => prisma.teamMember.update({ where: { id: "cleaner-c" }, data: { department: "FRONT_DESK" } })],
+  ["the person now belongs to another property", "NO_HOUSEKEEPER", /only be started by a housekeeper/, () => prisma.teamMember.update({ where: { id: "cleaner-c" }, data: { propertyId: "sariska" } })],
+]
+for (const [what, reason, reply, change] of REFUSED) {
+  test(`ACCEPT is refused like the admin's button when ${what}`, { skip }, async () => {
+    const id = await cleaning("r1", "wonder-1", false)
+    await guestLeft("r1")
+    await change()
+    const was = await taskOf("r1")
+    for (const command of ["ACCEPT", `ACCEPT ${id.slice(-6)}`]) {
+      const answer = (await staffSends(PHONE, command)) ?? ""
+      assert.match(answer, reply)
+      assert.match(answer, /Nothing was changed/)
+    }
+    assert.deepEqual(await P.startCleaning(id), { ok: false, reason })
+    assert.deepEqual(await taskOf("r1"), was)
+    assert.deepEqual(whatsapp, [])
+  })
+}
+
+for (const [what, data] of [["cancelled", { status: "CANCELLED" }], ["moved to another room", { unitId: "wonder-2" }]] as const) {
+  test(`a booking being ${what} at the moment of ACCEPT: cleaning does not start`, { skip }, async () => {
+    await cleaning("r1", "wonder-1", false)
+    await guestLeft("r1")
+    const was = await taskOf("r1")
+    let accepting: Promise<string | null> = Promise.resolve(null)
+    await prisma.$transaction(async (tx: any) => {
+      await tx.reservation.update({ where: { id: "r1" }, data })
+      accepting = staffSends(PHONE, "ACCEPT")
+      await blockedQuery(/FROM "Reservation" WHERE "id" = \$1 FOR SHARE/)
+    })
+    assert.match((await accepting) ?? "", /cancelled or moved.*Nothing was changed/)
+    assert.deepEqual(await taskOf("r1"), was)
+  })
+}
+
+test("a task handed to someone else at the moment of ACCEPT is not taken back", { skip }, async () => {
+  await member("zara", "wonder")
+  await cleaning("r1", "wonder-1", false)
+  await guestLeft("r1")
+  let accepting: Promise<string | null> = Promise.resolve(null)
+  await prisma.$transaction(async (tx: any) => {
+    await tx.housekeepingTask.update({ where: { reservationId: "r1" }, data: { assignedToId: "zara" } })
+    accepting = staffSends(PHONE, "ACCEPT")
+    await blockedQuery(/UPDATE .*"HousekeepingTask"/)
+  })
+  assert.match((await accepting) ?? "", /already updated. Nothing was changed/)
+  const task = await taskOf("r1")
+  assert.deepEqual([task.status, task.startedAt, task.assignedToId], ["PENDING", null, "zara"])
+})
+
+test("ten ACCEPTs at once start it once", { skip }, async () => {
+  await cleaning("r1", "wonder-1", false)
+  await guestLeft("r1")
+  const replies = await Promise.all(Array.from({ length: 10 }, () => staffSends(PHONE, "ACCEPT")))
+  assert.equal(replies.filter((r) => /Task Accepted/.test(r ?? "")).length, 1)
+  // The others are told so, in one of two ways: it was already started when they looked, or it was started meanwhile.
+  assert.equal(replies.filter((r) => /already accepted|already updated. Nothing was changed/.test(r ?? "")).length, 9)
+  const task = await taskOf("r1")
+  assert.deepEqual([task.status, task.assignedToId], ["IN_PROGRESS", "cleaner-c"])
+})
+
+test("a plain ACCEPT passes over a stay that was extended and takes the room that is ready", { skip }, async () => {
+  const extended = await cleaning("r1", "wonder-1", false)
+  await cleaning("r2", "wonder-2", false)
+  await prisma.reservation.update({ where: { id: "r1" }, data: { checkOut: new Date(Date.now() + DAY) } })
+  await guestLeft("r2")
+  assert.match((await staffSends(PHONE, "ACCEPT")) ?? "", /Task Accepted.*wonder room 2/)
+  assert.deepEqual([(await taskOf("r1")).status, (await taskOf("r2")).status], ["PENDING", "IN_PROGRESS"])
+  assert.match((await staffSends(PHONE, `ACCEPT ${extended.slice(-6)}`)) ?? "", /wonder room 1 has not checked out yet/)
+})
+
 // ---------- WhatsApp DONE ----------
 
 test("DONE follows the same rules, once, and sends nothing", { skip }, async () => {
   const phone = "+91-test-cleaner-c"
   await cleaning("r1", "wonder-1", false)
+  await guestLeft("r1")
   await staffSends(phone, "ACCEPT")
   assert.ok((await taskOf("r1")).startedAt)
   await setRoom("wonder-1", "MAINTENANCE")
@@ -471,6 +553,7 @@ test("an old task does not get in the way of a new one", { skip }, async () => {
     await prisma.housekeepingTask.deleteMany(); await prisma.reservation.deleteMany(); await setRoom("wonder-1", "DIRTY")
     const old = await oldTask({ status })
     const id = await cleaning("r1", "wonder-1", false)
+    await guestLeft("r1")
     assert.match((await staffSends("+91-test-cleaner-c", "ACCEPT")) ?? "", /Task Accepted/)
     assert.equal((await taskOf("r1")).status, "IN_PROGRESS")
     // A started old task leaves it unclear which job is meant, so DONE needs the reference.

@@ -19,7 +19,7 @@ const DAY = 24 * HOUR
 const ist = (s: string) => new Date(s + "+05:30")
 const CHECKOUT = ist("2026-12-28T11:00:00")
 const NOW = ist("2026-12-28T11:15:00")
-const none = { enabled: true, created: 0, updated: 0, removed: 0, needsAssignment: 0, failed: 0 }
+const none = { enabled: true, created: 0, updated: 0, removed: 0, needsAssignment: 0, deferred: 0, failed: 0 }
 
 let prisma: any
 let T: typeof import("../lib/housekeeping/checkout-tasks")
@@ -40,6 +40,7 @@ const realFetch = globalThis.fetch
 
 const whatsapp: { to: string; template?: string }[] = []
 const pushes: any[] = []
+let operations = 0 // database calls made through Prisma
 let signedIn = true
 
 before(async () => {
@@ -56,6 +57,7 @@ before(async () => {
     prisma = new PrismaClient({ datasourceUrl: DB_URL })
   }
   const session = async () => { if (!signedIn) throw new Error("Unauthorized"); return { u: "admin" } }
+  prisma.$use((params: any, next: any) => { operations++; return next(params) })
   mock.module(mod("lib/prisma.ts"), { namedExports: { prisma } })
   mock.module(mod("lib/auth/guard.ts"), { namedExports: { requireAdmin: session, requireAdminPage: session } })
   mock.module(mod("lib/whatsapp/client.ts"), {
@@ -204,6 +206,116 @@ test("once a housekeeper is added, the next sweep gives them the waiting tasks",
 })
 
 // ---------- the admin ----------
+
+/** Bookings that left one minute apart, oldest first, each with its waiting task. */
+async function waiting(unitId: string, n: number) {
+  for (let i = 0; i < n; i++) {
+    const id = `${unitId}-w${String(i).padStart(2, "0")}`
+    await booking(id, unitId, { checkOut: new Date(CHECKOUT.getTime() - (n - i) * 60_000) })
+    await T.ensureCheckoutTask(id, NOW)
+    await setTask(id, { createdAt: new Date(NOW.getTime() - (n - i) * 60_000) })
+  }
+}
+
+test("tasks nobody can take cost a run nothing extra, however many wait and however long", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  const cost = async (now: Date) => {
+    operations = 0
+    const result = await T.sweepCheckoutTasks(now)
+    return { calls: operations, result }
+  }
+  await waiting("ashadeep-1", 1)
+  const one = await cost(NOW)
+  await waiting("ashadeep-2", 40)
+  const many = await cost(NOW)
+  const weeksLater = await cost(new Date(NOW.getTime() + 30 * DAY))
+  assert.deepEqual([one.result.needsAssignment, many.result.needsAssignment, weeksLater.result.needsAssignment], [1, 41, 41])
+  assert.equal(many.calls, one.calls)
+  assert.equal(weeksLater.calls, one.calls)
+  assert.equal((await alerts()).length, 41) // one each, from when they were created
+})
+
+test("a pile of tasks nobody can take keeps neither new tasks nor overdue alerts of other properties waiting", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  await waiting("ashadeep-1", 15)
+  await booking("late", "wonder-1")
+  await booking("next", "wonder-2")
+  await T.ensureCheckoutTask("late", NOW)
+  await setTask("late", { assignedToId: null }) // still waiting, at a property that has a housekeeper
+  const { alertOverdueTasks } = await import(mod("lib/housekeeping/overdue-alerts.ts"))
+  const afternoon = new Date(CHECKOUT.getTime() + 4 * HOUR)
+  assert.deepEqual(await T.sweepCheckoutTasks(afternoon), { ...none, created: 1, needsAssignment: 15 })
+  assert.deepEqual([(await taskOf("late")).assignedToId, (await taskOf("next")).assignedToId], ["cleaner-c", "cleaner-c"])
+  // Ten per run, oldest first: every overdue task is told within two runs and the pile itself is told only once.
+  assert.deepEqual([await alertOverdueTasks(afternoon), await alertOverdueTasks(afternoon), await alertOverdueTasks(afternoon)].map((r: any) => r.overdueAlerted), [10, 7, 0])
+  assert.equal(await prisma.adminNotification.count({ where: { type: "HOUSEKEEPING_OVERDUE", propertyId: "wonder" } }), 2)
+})
+
+test("a new housekeeper gets the waiting tasks over a few runs, oldest first", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  await waiting("ashadeep-1", 23)
+  await member("new-person", "ashadeep")
+  const given = () => prisma.housekeepingTask.findMany({ where: { assignedToId: "new-person" }, orderBy: { createdAt: "asc" }, select: { reservationId: true } })
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, deferred: 13 })
+  assert.deepEqual((await given()).map((t: any) => t.reservationId), Array.from({ length: 10 }, (_, i) => `ashadeep-1-w0${i}`))
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, deferred: 3 })
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), none)
+  assert.equal((await given()).length, 23)
+})
+
+test("needsAssignment counts only tasks nobody can take; those left for a later run are counted as deferred", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  await waiting("ashadeep-1", 5)
+  await waiting("wonder-1", 14)
+  await prisma.housekeepingTask.updateMany({ where: { propertyId: "wonder" }, data: { assignedToId: null } })
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, needsAssignment: 5, deferred: 4 })
+  assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, needsAssignment: 5 })
+  assert.equal(await prisma.housekeepingTask.count({ where: { propertyId: "wonder", assignedToId: null } }), 0)
+})
+
+test("looking for tasks the admin was not told about sends the database no list of tasks", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  await waiting("ashadeep-1", 30)
+  const { Client } = require("pg")
+  const real = Client.prototype.query
+  const sizes: number[] = []
+  Client.prototype.query = function (...args: any[]) {
+    const [q, values] = args
+    if (/"MessageClaim"/.test(q?.text ?? q ?? "")) sizes.push((q?.values ?? values ?? []).length)
+    return real.apply(this, args)
+  }
+  try { assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, needsAssignment: 30 }) } finally { Client.prototype.query = real }
+  assert.deepEqual(sizes, [3]) // one query: the properties, the start of the key and the limit
+})
+
+test("tasks whose booking changed do not use up the places of tasks the admin was not told about", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  await waiting("ashadeep-1", 24)
+  await prisma.messageClaim.deleteMany({ where: { key: { startsWith: "housekeeping_unassigned:" } } })
+  await prisma.adminNotification.deleteMany({})
+  // The 12 oldest are cancelled and cannot be corrected in this run.
+  await prisma.reservation.updateMany({ where: { id: { lt: "ashadeep-1-w12" } }, data: { status: "CANCELLED" } })
+  await prisma.$executeRawUnsafe('CREATE FUNCTION no_delete() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION \'kept\'; END $$ LANGUAGE plpgsql')
+  await prisma.$executeRawUnsafe('CREATE TRIGGER no_delete BEFORE DELETE ON "HousekeepingTask" FOR EACH ROW EXECUTE FUNCTION no_delete()')
+  try { assert.deepEqual(await T.sweepCheckoutTasks(NOW), { ...none, needsAssignment: 12, failed: 12 }) } finally { await prisma.$executeRawUnsafe("DROP FUNCTION no_delete() CASCADE") }
+  assert.equal((await alerts()).length, 10)
+})
+
+test("alerts that keep failing do not hold back tasks that can be assigned", { skip }, async () => {
+  await noHousekeeperAt("ashadeep")
+  await prisma.$executeRawUnsafe('ALTER TABLE "AdminNotification" RENAME TO "AdminNotification_away"')
+  try {
+    await waiting("ashadeep-1", 12)
+    await booking("r1", "wonder-1")
+    await T.ensureCheckoutTask("r1", NOW)
+    await setTask("r1", { assignedToId: null })
+    assert.equal((await T.sweepCheckoutTasks(NOW)).needsAssignment, 12)
+    assert.equal((await taskOf("r1")).assignedToId, "cleaner-c")
+  } finally { await prisma.$executeRawUnsafe('ALTER TABLE "AdminNotification_away" RENAME TO "AdminNotification"') }
+  await T.sweepCheckoutTasks(NOW)
+  await T.sweepCheckoutTasks(NOW)
+  assert.equal((await alerts()).length, 12)
+})
 
 test("an admin can assign a waiting task and reassign a started one; only the assignee changes", { skip }, async () => {
   await noHousekeeperAt("wonder")
@@ -525,7 +637,7 @@ test("a started task stays with the room being cleaned", { skip }, async () => {
 test("a plain ACCEPT takes the new task, never an older one or one whose booking changed", { skip }, async () => {
   const old = await oldTask()
   const phone = "+91-test-cleaner-c"
-  for (const id of ["gone", "moved", "good"]) { await booking(id, "wonder-1"); await T.ensureCheckoutTask(id, NOW) }
+  for (const id of ["gone", "moved", "good"]) { await booking(id, "wonder-1", { status: "CHECKED_OUT" }); await T.ensureCheckoutTask(id, NOW) }
   await setBooking("gone", { status: "CANCELLED" })
   await setBooking("moved", { unitId: "wonder-2" })
   assert.match((await staffSends(phone, "ACCEPT")) ?? "", /Task Accepted/)

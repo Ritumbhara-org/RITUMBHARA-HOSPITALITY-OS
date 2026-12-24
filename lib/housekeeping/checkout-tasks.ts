@@ -18,11 +18,12 @@ import { parseStartAt } from "@/lib/feedback/config"
 import { DAY, checkoutTime } from "@/lib/feedback/rules"
 import { housekeepingUnassigned } from "@/lib/notifications/builders"
 import { recordNotification } from "@/lib/notifications/service"
-import { assignHousekeepingTaskRoundRobin } from "@/lib/operations/round-robin"
+import { activeHousekeepers, assignHousekeepingTaskRoundRobin } from "@/lib/operations/round-robin"
 import { sendOnce } from "@/lib/whatsapp/send-once"
 import { CHECKOUT_STATUSES, bookingProblem, dueTime } from "./task-rules"
 
 export const LOOKBACK_MS = 2 * DAY // a missed run is made up for within this; older checkouts get no task
+export const MAX_ASSIGN_PER_RUN = 10 // so that a long list cannot use up the run, and the overdue alerts after it
 
 export type EnsureResult =
   | { outcome: "created" | "updated" | "removed" | "exists"; taskId: string }
@@ -67,13 +68,15 @@ async function followBooking(task: Task, booking: Booking): Promise<EnsureResult
   return { outcome: "updated", taskId: task.id }
 }
 
+const unassignedKey = (taskId: string) => `housekeeping_unassigned:${taskId}`
+
 /** Assigns the task, or tells the admin once that nobody can take it. Never throws: the task matters more. */
 async function assignOrAlert(taskId: string): Promise<"assigned" | "needs_assignment" | "not_open" | "booking_changed" | "failed"> {
   try {
     const result = await assignHousekeepingTaskRoundRobin(taskId)
     if (result !== "no_housekeeper") return result
     // The key is kept for good, so reading or clearing the alert does not bring it back. A failed save is retried.
-    await sendOnce(`housekeeping_unassigned:${taskId}`, async () => {
+    await sendOnce(unassignedKey(taskId), async () => {
       const task = await prisma.housekeepingTask.findUnique({ where: { id: taskId }, select: { propertyId: true, unit: { select: { name: true } }, property: { select: { name: true } } } })
       if (!task) return { success: false }
       return { success: await recordNotification(housekeepingUnassigned({ taskId, unitName: task.unit.name, propertyName: task.property.name, propertyId: task.propertyId })) }
@@ -137,18 +140,20 @@ export interface SweepResult {
   created: number
   updated: number
   removed: number
-  /** Open tasks still waiting for a housekeeper after this run. */
+  /** Open tasks nobody can take: their property has no housekeeper. */
   needsAssignment: number
+  /** Open tasks a housekeeper will get in a later run, because this one reached MAX_ASSIGN_PER_RUN. */
+  deferred: number
   failed: number
 }
 
 /**
  * Creates the tasks that are missing for recent checkouts, brings unstarted ones in line with their booking, and
- * tries again to assign the ones nobody has.
+ * tries again to assign the ones nobody has, at most MAX_ASSIGN_PER_RUN of them.
  * Does nothing at all while HOUSEKEEPING_START_AT is unset or unreadable.
  */
 export async function sweepCheckoutTasks(now: Date = new Date()): Promise<SweepResult> {
-  const result: SweepResult = { enabled: false, created: 0, updated: 0, removed: 0, needsAssignment: 0, failed: 0 }
+  const result: SweepResult = { enabled: false, created: 0, updated: 0, removed: 0, needsAssignment: 0, deferred: 0, failed: 0 }
   const start = startAt()
   if (!start) return result
   result.enabled = true
@@ -185,14 +190,42 @@ export async function sweepCheckoutTasks(now: Date = new Date()): Promise<SweepR
     }
   }
 
-  // Oldest first, so that turns are taken in order. Each one's booking is looked at again before it is given to anyone:
-  // it may have changed since the step above, or that step may have failed for it.
+  // Oldest first, so that turns are taken in order. One whose booking no longer matches is left out: it may have changed
+  // since the step above, or that step may have failed for it. The booking is looked at again before anyone gets it.
   const unassigned = await prisma.housekeepingTask.findMany({
     where: { status: "PENDING", startedAt: null, assignedToId: null, reservationId: { not: null } },
-    select: { id: true },
+    select: { id: true, unitId: true, propertyId: true, reservation: { select: { status: true, unitId: true, propertyId: true } } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   })
-  for (const { id } of unassigned) {
+  const waiting = unassigned.filter((t) => !bookingProblem(t, t.reservation))
+  if (waiting.length === 0) return result
+
+  const properties = [...new Set(waiting.map((t) => t.propertyId))]
+  const staffed = await prisma.teamMember.findMany({ where: { OR: properties.map(activeHousekeepers) }, distinct: ["propertyId"], select: { propertyId: true } })
+  const hasHousekeeper = new Set(staffed.map((m) => m.propertyId))
+  const assignable = waiting.filter((t) => hasHousekeeper.has(t.propertyId))
+  const nobody = new Set(waiting.filter((t) => !hasHousekeeper.has(t.propertyId)).map((t) => t.id))
+
+  const batch = assignable.slice(0, MAX_ASSIGN_PER_RUN).map((t) => t.id)
+  result.deferred = assignable.length - batch.length
+
+  // A property can be without a housekeeper for weeks. Once the admin was told about a task there, it costs a run
+  // nothing more until somebody is added. The database finds the few not told yet, so no list of tasks is sent to it.
+  const places = MAX_ASSIGN_PER_RUN - batch.length
+  if (places > 0 && nobody.size > 0) {
+    const leftOut = unassigned.length - waiting.length // their booking changed: read as well, so they take no place
+    const untold = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT t."id" FROM "HousekeepingTask" t
+      WHERE t."status" = 'PENDING' AND t."startedAt" IS NULL AND t."assignedToId" IS NULL AND t."reservationId" IS NOT NULL
+        AND t."propertyId" = ANY(${properties.filter((id) => !hasHousekeeper.has(id))})
+        AND NOT EXISTS (SELECT 1 FROM "MessageClaim" c WHERE c."key" = ${unassignedKey("")} || t."id")
+      ORDER BY t."createdAt", t."id" LIMIT ${places + leftOut}`
+    batch.push(...untold.map((t) => t.id).filter((id) => nobody.has(id)).slice(0, places))
+  }
+
+  // Those tried now are counted by their outcome.
+  result.needsAssignment = nobody.size - batch.filter((id) => nobody.has(id)).length
+  for (const id of batch) {
     const outcome = await assignOrAlert(id)
     if (outcome === "needs_assignment") result.needsAssignment++
     if (outcome === "failed") result.failed++

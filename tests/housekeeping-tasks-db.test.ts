@@ -74,7 +74,7 @@ beforeEach(async () => {
 
 after(async () => { if (prisma) await prisma.$disconnect() })
 
-const none = { enabled: true, created: 0, updated: 0, removed: 0, needsAssignment: 0, failed: 0 }
+const none = { enabled: true, created: 0, updated: 0, removed: 0, needsAssignment: 0, deferred: 0, failed: 0 }
 const booking = (id: string, over: object = {}) =>
   prisma.reservation.create({ data: { id, guestId: "g1", unitId: "u1", propertyId: "p1", checkIn: new Date(CHECKOUT.getTime() - DAY), checkOut: CHECKOUT, status: "CHECKED_IN", source: "OTA", totalAmount: 0, ...over } })
 const tasks = (where: object = {}) => prisma.housekeepingTask.findMany({ where, orderBy: { dueAt: "asc" } })

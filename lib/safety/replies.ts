@@ -30,6 +30,13 @@ export const SAFETY_JOB = "Safety jobs, and jobs with an open safety alert, are 
 /** A cleaning task from before Week 9 (no booking) is a record: no command changes it. */
 export const OLD_TASK = "This is an old cleaning task, so it cannot be changed. Nothing was changed. Please ask the admin if the room needs cleaning."
 
+/** Why ACCEPT did not start a cleaning task. The reasons are the ones the admin's button has (startBlock). */
+export const cleaningNotStarted = (room: string, reason: string) =>
+  reason === "GUEST_NOT_LEFT" ? `The guest in Room ${room} has not checked out yet. Nothing was changed.`
+  : reason === "BOOKING_CHANGED" ? `The booking of Room ${room} was cancelled or moved. Nothing was changed.`
+  : reason === "NO_HOUSEKEEPER" ? `The cleaning of Room ${room} can only be started by a housekeeper of that property. Nothing was changed.`
+  : "That task was already updated. Nothing was changed."
+
 export const TEAM_UNREADABLE = `Voice note saved for the team to check. It cannot be read automatically. ${NOTHING_CHANGED}\nIf anyone is in danger call 112.`
 
 const HELP = "If it is urgent, call 9503002629. In immediate danger, call 112."

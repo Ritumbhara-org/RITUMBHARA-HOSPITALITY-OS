@@ -1,4 +1,4 @@
-// Starting and completing a cleaning task. SERVER-ONLY. Used by the Operations board and by the WhatsApp DONE command,
+// Starting and completing a cleaning task. SERVER-ONLY. Used by the Operations board and by WhatsApp ACCEPT and DONE,
 // so there is one set of rules. Sends no message and never changes a booking.
 //
 // Each step is one transaction that first locks the booking, then changes the task only if it is still in the
@@ -17,8 +17,11 @@ const TASK = { id: true, unitId: true, propertyId: true, status: true, startedAt
 
 export type StartResult = { ok: true } | { ok: false; reason: StartBlock | "NOT_FOUND" | "CHANGED" }
 
-/** PENDING -> IN_PROGRESS, for a task with an active housekeeper whose guest has left. */
-export async function startCleaning(taskId: string, now: Date = new Date()): Promise<StartResult> {
+/**
+ * PENDING -> IN_PROGRESS, for a task with an active housekeeper whose guest has left.
+ * onlyFor: the housekeeper who asks. The task must still be theirs when it is written.
+ */
+export async function startCleaning(taskId: string, now: Date = new Date(), onlyFor?: string): Promise<StartResult> {
   const seen = await prisma.housekeepingTask.findUnique({ where: { id: taskId }, select: { reservationId: true } })
   if (!seen) return { ok: false, reason: "NOT_FOUND" }
   if (!seen.reservationId) return { ok: false, reason: "LOCKED" }
@@ -34,6 +37,7 @@ export async function startCleaning(taskId: string, now: Date = new Date()): Pro
       where: {
         id: taskId, reservationId, unitId: task.unitId, propertyId: task.propertyId, status: "PENDING", startedAt: null,
         assignedTo: { is: activeHousekeepers(task.propertyId) },
+        ...(onlyFor === undefined ? {} : { assignedToId: onlyFor }),
       },
       data: { status: "IN_PROGRESS", startedAt: now },
     })
