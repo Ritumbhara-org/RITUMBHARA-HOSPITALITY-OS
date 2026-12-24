@@ -7,7 +7,7 @@ Approved 14 December 2026. Tests are in `tests/safety-db.test.ts` and `tests/saf
 For one team member, all of these together:
 
 - every ticket assigned to them that is not Resolved, Verified or Closed (this includes Reopened and Escalated)
-- every housekeeping task assigned to them that is not Completed
+- every housekeeping task assigned to them that is not Completed, except one nobody accepted yet that is from before Week 9 (no booking) or whose booking was cancelled or moved to another room
 - for front desk and admins, every unassigned points redemption at their property that is not finished
 
 ## Commands
@@ -25,12 +25,16 @@ The reference is the end of the job number: exactly the four characters the Oper
 | `DONE <ref>` | the reference matches one of theirs | That job closes |
 | `DONE <ref>` | no match, or matches two | Nothing closes. Needs review |
 | `ACCEPT`, `START` (with or without reference) | | Never closes anything |
+| `ACCEPT` that picks a housekeeping task | the admin's "Start cleaning" button would refuse it (guest not gone, booking cancelled or moved, not a housekeeper of that property), or it was given to someone else | Nothing changes. The reply says why. Without a reference, a task that can start is picked first |
+| Any command that picks a housekeeping task from before Week 9 (no booking) | | Nothing changes. The reply says the old task cannot be changed |
 | `COMPLETE`, `noted`, `fixed`, `DONE.`, `Done, ...` | | Nothing closes. Needs review |
 | Any other words, including a new issue | has open jobs, or mentions a job | Needs review. No ticket is raised from it |
 | Photo or file with no caption | | Needs review. Nothing closes |
 | Photo captioned exactly `DONE` or `RESOLVE` | as above for `DONE` | Closes, photo attached |
 
 A housekeeping task must be accepted before it can be closed.
+
+A housekeeping task from before Week 9 is never changed. A command without a reference picks one only when the person has no other job; one that was already started still counts as an open job, so `DONE` asks which job is meant.
 
 **Never closed from WhatsApp**
 

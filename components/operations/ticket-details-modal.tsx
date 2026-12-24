@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { updateTicketStatus, assignTicket, verifyGuestReport } from "@/app/actions/operations"
+import { assignHousekeepingTask, completeHousekeepingTask, startHousekeepingTask } from "@/app/actions/housekeeping"
 import { toast } from "sonner"
 import { formatDistanceToNow, isPast, addMinutes, differenceInMinutes } from "date-fns"
 import { AlertCircle, Clock, CheckCircle2, User, Wrench, Building, History, TimerReset } from "lucide-react"
@@ -21,6 +22,63 @@ function mapCategoryToDepartment(category: string): string {
     case "SAFETY": return "Security";
     default: return "General";
   }
+}
+
+const TASK_STATUS: Record<string, string> = { OPEN: "To Do", ASSIGNED: "In Progress", IN_PROGRESS: "In Progress", RESOLVED: "Completed" }
+const START_HINT: Record<string, string> = {
+  GUEST_NOT_LEFT: "The guest has not checked out yet.",
+  NO_HOUSEKEEPER: "Assign an active housekeeper first.",
+  BOOKING_CHANGED: "The booking was cancelled or moved to another room.",
+}
+
+/** The one step a cleaning task can take next: start it, or mark the room as cleaned (asked twice: it cannot be undone). */
+function CleaningProgress({ task, onDone }: { task: { id: string; status: string; startBlock: string | null; canComplete: boolean }, onDone: () => void }) {
+  const tr = useTr()
+  const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+
+  const start = async () => {
+    setBusy(true)
+    const result = await startHousekeepingTask(task.id)
+    setBusy(false)
+    if (!result.success) return void toast.error(tr(result.error))
+    toast.success(tr("Cleaning started"))
+    onDone()
+  }
+
+  const complete = async () => {
+    setBusy(true)
+    const result = await completeHousekeepingTask(task.id)
+    setBusy(false)
+    if (!result.success) return void toast.error(tr(result.error))
+    toast.success(tr("Cleaning completed"), { description: result.roomAvailable ? tr("The room is now available.") : tr("The room status was not changed.") })
+    onDone()
+  }
+
+  const button = "w-full rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
+  const primary = `${button} bg-primary text-primary-foreground`
+  const waiting = START_HINT[task.startBlock ?? ""]
+  return (
+    <div className="grid gap-2 content-start">
+      <span className="text-xs font-medium text-muted-foreground">{tr("Status")}: {tr(TASK_STATUS[task.status] ?? task.status)}</span>
+      {(task.startBlock === null || waiting) && (
+        <button type="button" disabled={busy || !!waiting} onClick={start} className={primary}>{tr("Start cleaning")}</button>
+      )}
+      {waiting && <p className="text-xs text-muted-foreground">{tr(waiting)}</p>}
+      {task.canComplete && !confirming && (
+        <button type="button" disabled={busy} onClick={() => setConfirming(true)} className={primary}>{tr("Mark as cleaned")}</button>
+      )}
+      {task.canComplete && confirming && (
+        <>
+          <p className="text-xs text-muted-foreground">{tr("Is the cleaning finished? This cannot be undone.")}</p>
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} onClick={() => setConfirming(false)} className={`${button} border border-border`}>{tr("Cancel")}</button>
+            <button type="button" disabled={busy} onClick={complete} className={primary}>{tr("Yes, cleaned")}</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
 }
 
 export function TicketDetailsModal({ 
@@ -48,6 +106,13 @@ export function TicketDetailsModal({
 
   const handleAssignmentChange = async (teamMemberId: string) => {
     setIsUpdating(true)
+    if (ticket.isAutoTask) {
+      const result = await assignHousekeepingTask(ticket.id, teamMemberId)
+      setIsUpdating(false)
+      if (!result.success) return void toast.error(tr(result.error))
+      toast.success(tr("Housekeeper assigned"))
+      return onClose()
+    }
     await assignTicket(ticket.id, teamMemberId)
     setIsUpdating(false)
   }
@@ -187,20 +252,20 @@ export function TicketDetailsModal({
           </div>
 
           <div className="grid gap-4 pt-4 border-t border-border/40">
-            <h4 className="font-semibold text-sm">Ticket Management {isAutoTask && <span className="text-xs font-normal text-muted-foreground ml-2">{tr("(Read-only for Auto Tasks)")}</span>}</h4>
+            <h4 className="font-semibold text-sm">Ticket Management {isAutoTask && <span className="text-xs font-normal text-muted-foreground ml-2">{!ticket.canAssign && !ticket.canComplete && tr("(Read-only for Auto Tasks)")}</span>}</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <label className="text-xs font-medium text-muted-foreground">
                   {tr("Assignee")} <span className="italic opacity-60">({expectedDepartment})</span>
                 </label>
-                <Select disabled={isUpdating || isAutoTask} value={ticket.assignedToId || "unassigned"} onValueChange={handleAssignmentChange}>
+                <Select disabled={isUpdating || (isAutoTask && !ticket.canAssign)} value={ticket.assignedToId || "unassigned"} onValueChange={handleAssignmentChange}>
                   <SelectTrigger className="w-full rounded-xl">
                     <SelectValue placeholder={tr("Select team member")}>
                       {ticket.assignedToId && ticket.assignedToId !== "unassigned" ? assigneeDisplayName : tr("Select team member")}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="unassigned" className="text-muted-foreground italic">{tr("Unassigned")}</SelectItem>
+                    <SelectItem value="unassigned" disabled={isAutoTask} className="text-muted-foreground italic">{tr("Unassigned")}</SelectItem>
                     {eligibleMembers.map((member) => (
                       <SelectItem key={member.id} value={member.id}>
                         {member.name.split(' ')[0]} ({member.id.substring(member.id.length - 4)})
@@ -218,9 +283,12 @@ export function TicketDetailsModal({
                 </Select>
               </div>
 
+              {isAutoTask ? (
+                <CleaningProgress key={ticket.id} task={ticket} onDone={onClose} />
+              ) : (
               <div className="grid gap-2">
                 <label className="text-xs font-medium text-muted-foreground">{tr("Status")}</label>
-                <Select disabled={isUpdating || isAutoTask} value={ticket.status} onValueChange={handleStatusChange}>
+                <Select disabled={isUpdating} value={ticket.status} onValueChange={handleStatusChange}>
                   <SelectTrigger className="w-full rounded-xl">
                     <SelectValue placeholder={tr("Update status")} />
                   </SelectTrigger>
@@ -235,6 +303,7 @@ export function TicketDetailsModal({
                   </SelectContent>
                 </Select>
               </div>
+              )}
             </div>
           </div>
           

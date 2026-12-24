@@ -110,7 +110,7 @@ function ReservationsClientContent({
         desc = "Welcome instructions sent via WhatsApp.";
       } else if (status === 'CHECKED_OUT') {
         title = "Guest Checked Out 🚪";
-        desc = "Housekeeping task generated and sent to staff via WhatsApp.";
+        desc = tr("The room is marked for cleaning.");
       }
       
       toast.success(title, { description: desc })

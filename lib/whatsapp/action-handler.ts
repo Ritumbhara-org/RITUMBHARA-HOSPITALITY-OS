@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { screenTeamMessage, type TeamMessage } from "@/lib/safety/team-gate";
 import { queueMessage } from "@/lib/safety/review";
-import { SAFETY_JOB, STAFF_MEDIA, STOCK_JOB, jobChoiceReply, staffHeldReply } from "@/lib/safety/replies";
+import { OLD_TASK, SAFETY_JOB, STAFF_MEDIA, STOCK_JOB, cleaningNotStarted, jobChoiceReply, staffHeldReply } from "@/lib/safety/replies";
 import { FINISHED_STATUSES } from "@/lib/tickets/ownership";
+import { bookingProblem, startBlock } from "@/lib/housekeeping/task-rules";
+import { completeCleaning, startCleaning } from "@/lib/housekeeping/task-progress";
 import { closesJob, mentionsTask, parseTaskCommand } from "./task-command";
 
 // A job is open until it is finished, so a reopened or escalated ticket still counts (docs/task-commands.md).
@@ -53,19 +55,28 @@ export async function handleWhatsAppAction(
 
     const ids = members.map((m) => m.id);
     const desks = members.filter((m) => m.role === "ADMIN" || m.department === "FRONT_DESK").map((m) => m.propertyId);
-    const [assigned, redemptions, tasks] = await Promise.all([
+    const [assigned, redemptions, openTasks] = await Promise.all([
       prisma.ticket.findMany({ where: { assignedToId: { in: ids }, status: UNFINISHED }, orderBy: { updatedAt: "desc" }, include: { unit: true } }),
       desks.length
         ? prisma.ticket.findMany({ where: { propertyId: { in: desks }, assignedToId: null, status: UNFINISHED, subcategory: "POINTS_REDEMPTION" }, orderBy: { createdAt: "desc" }, include: { unit: true } })
         : [],
-      prisma.housekeepingTask.findMany({ where: { assignedToId: { in: ids }, status: { in: [...OPEN_TASK] } }, orderBy: { createdAt: "asc" }, include: { unit: true } }),
+      prisma.housekeepingTask.findMany({
+        where: { assignedToId: { in: ids }, status: { in: [...OPEN_TASK] } },
+        orderBy: { createdAt: "asc" },
+        include: { unit: true, reservation: { select: { status: true, unitId: true, propertyId: true, checkOut: true } } },
+      }),
     ]);
+    // Not yet accepted, and the booking was cancelled or moved to another room: not a job until it is corrected.
+    // From before Week 9 (no booking): never changed (OLD_TASK). One that nobody accepted is not a job either.
+    const tasks = openTasks.filter((t) => t.status !== "PENDING" || (t.reservationId && !bookingProblem(t, t.reservation)));
 
     const ticketJob = (t: (typeof assigned)[number]) => ({ kind: "ticket" as const, id: t.id, place: t.unit?.name ?? "No room", what: t.category.replace(/_/g, " ").toLowerCase(), ticket: t });
     const taskJob = (t: (typeof tasks)[number]) => ({ kind: "task" as const, id: t.id, place: t.unit.name, what: "cleaning", task: t });
     const mine = [...assigned.map(ticketJob), ...tasks.map(taskJob)];
     // In the order bare ACCEPT and START have always used.
     const all = [...assigned.map(ticketJob), ...redemptions.map(ticketJob), ...tasks.map(taskJob)];
+    // Looked at only to say why nothing happens, never instead of a real job.
+    const stale = openTasks.filter((t) => t.status === "PENDING" && !t.reservationId).map(taskJob);
     const refOf = (id: string) => id.slice(-6).toLowerCase();
     const list = (jobs: typeof all) => jobs.slice(0, 5).map((j) => `${refOf(j.id)} - ${j.place} (${j.what})`);
 
@@ -78,15 +89,19 @@ export async function handleWhatsAppAction(
     const closing = closesJob(command);
     let job: (typeof all)[number] | undefined;
     if (command.ref) {
-      const named = all.filter((j) => j.id.toLowerCase().endsWith(command.ref!));
+      const named = [...all, ...stale].filter((j) => j.id.toLowerCase().endsWith(command.ref!));
       if (named.length !== 1) return staffHeldReply(await queue("STAFF_UPDATE"), "No open job of yours has that reference.");
       job = named[0];
     } else if (closing) {
       // A bare DONE acts only when there is exactly one open job, and it is the sender's own.
       if (all.length > 1 || (all.length === 1 && !mine.length)) return jobChoiceReply(command.verb, list(all), await queue("STAFF_UPDATE"));
-      job = mine[0];
+      job = mine[0] ?? stale[0];
     } else {
-      job = all[0];
+      // A cleaning that cannot start yet (the guest is still in) comes after everything that can.
+      const now = new Date();
+      const waits = (t: (typeof tasks)[number]) => t.status === "PENDING" && startBlock(t, t.reservation, members.find((m) => m.id === t.assignedToId), now) !== null;
+      const current = all.filter((j) => j.kind === "ticket" || j.task.reservationId);
+      job = current.find((j) => j.kind === "ticket" || !waits(j.task)) ?? current[0] ?? all[0] ?? stale[0];
     }
     const teamMember = members.find((m) => m.id === (job?.kind === "ticket" ? job.ticket.assignedToId : job?.task.assignedToId)) ?? members[0];
     if (!job) return `Hello ${teamMember.name}! You currently have no active tasks or tickets. Enjoy your break!`;
@@ -124,27 +139,24 @@ export async function handleWhatsAppAction(
     }
 
     const task = job.task;
+    if (!task.reservationId) return OLD_TASK;
     if (command.verb === "ACCEPT") {
-      if (task.status !== "PENDING") return `Task for Room ${task.unit.name} is already accepted. Send DONE when finished.`;
-      await prisma.housekeepingTask.update({ where: { id: task.id }, data: { status: "IN_PROGRESS", assignedToId: teamMember.id } });
+      const accepted = `Task for Room ${task.unit.name} is already accepted. Send DONE when finished.`;
+      if (task.status !== "PENDING") return accepted;
+      // The same locked check as the admin's button, and only while the task is still this person's.
+      const started = await startCleaning(task.id, new Date(), teamMember.id);
+      if (!started.ok) return started.reason === "ALREADY_STARTED" ? accepted : cleaningNotStarted(task.unit.name, started.reason);
       return `✅ Task Accepted! You are now assigned to clean Room ${task.unit.name}. Send DONE when finished.`;
     }
     if (!closing) return `Command not recognized for your current task status. Please check your active task.`;
     if (task.status === "PENDING") return `Please ACCEPT the task for Room ${task.unit.name} first before completing it.`;
 
-    const claimed = await prisma.housekeepingTask.updateMany({
-      where: { id: task.id, status: { in: ["ACCEPTED", "IN_PROGRESS"] } },
-      data: { status: "COMPLETED", completedAt: new Date(), photoUrls: photos(task.photoUrls) },
-    });
-    if (claimed.count !== 1) return `That task was already updated. Nothing was changed.`;
-
-    // The room is ready again unless someone is staying in it.
-    const unit = await prisma.unit.findUnique({ where: { id: task.unitId } });
-    if (unit?.status !== "OCCUPIED") await prisma.unit.update({ where: { id: task.unitId }, data: { status: "AVAILABLE" } });
-
-    const { eventBus } = await import("@/lib/events/bus");
-    await eventBus.emit("HOUSEKEEPING_TASK_COMPLETED", { taskId: task.id, unitId: task.unitId, propertyId: task.propertyId, assignedToId: task.assignedToId });
-    return `🌟 Amazing work, ${teamMember.name}! Room ${task.unit.name} is now marked as READY in the system${mediaUrl ? " with photo evidence" : ""}.`;
+    const result = await completeCleaning(task.id, { photoUrls: photos(task.photoUrls) });
+    if (!result.ok) return `That task was already updated. Nothing was changed.`;
+    const evidence = mediaUrl ? " with photo evidence" : "";
+    return result.roomAvailable
+      ? `🌟 Amazing work, ${teamMember.name}! Room ${task.unit.name} is now marked as READY in the system${evidence}.`
+      : `🌟 Amazing work, ${teamMember.name}! The cleaning of Room ${task.unit.name} is recorded${evidence}.`;
   } catch (error) {
     console.error("[Action Handler Error]", (error as Error)?.name);
     return null;

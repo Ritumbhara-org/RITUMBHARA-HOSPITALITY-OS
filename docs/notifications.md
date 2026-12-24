@@ -14,6 +14,7 @@ and opens the page where the admin can act.
 | Booking cancelled | Action | Reservations |
 | Guest request or complaint (guest portal form, portal chat, WhatsApp AI chat) | Action, or Critical if priority is critical | Operations |
 | Ticket passed its SLA deadline | Critical | Operations |
+| Cleaning task passed its deadline (once per deadline) | Action | The task in Operations |
 | Guest redeemed loyalty points (front desk must deduct from the bill) | Action | Operations |
 | Long stay agreement signed | Info | Long Stays |
 | Booking sync failed | Critical | Reservations |
