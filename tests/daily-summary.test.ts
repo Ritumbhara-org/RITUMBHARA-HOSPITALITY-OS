@@ -10,6 +10,9 @@ import { createElement, type ReactElement } from "react"
 import { renderToReadableStream } from "react-dom/server"
 import type { Lead, LeadsLoadResult } from "../lib/leads/types"
 import type { Stay } from "../lib/dashboard/daily-summary"
+import { FakeGoogleSheets, HANDOFF_HEADERS, QUALIFIED_HEADERS, handoffRow, qualifiedRow, sampleSheet } from "./helpers/fake-google-sheets"
+import { createGoogleSheetsApi } from "../lib/leads/google-sheets"
+import { loadLeads as realLoadLeads } from "../lib/leads/service"
 import { makeTestPrisma, resetDb, TEST_DB_URL } from "./helpers/loyalty-db"
 
 const mod = (p: string) => pathToFileURL(path.resolve(__dirname, "..", p)).href
@@ -19,7 +22,7 @@ let leadsResult: LeadsLoadResult | Error = { ok: false, code: "not_configured", 
 mock.module(mod("lib/prisma.ts"), { namedExports: { prisma: {} } })
 mock.module(mod("lib/i18n/server.ts"), { namedExports: { getLang: async () => language } })
 mock.module(mod("lib/leads/service.ts"), {
-  namedExports: { loadLeads: async () => { if (leadsResult instanceof Error) throw leadsResult; return leadsResult } },
+  namedExports: { STATUS_HEADER: "Status", loadLeads: async () => { if (leadsResult instanceof Error) throw leadsResult; return leadsResult } },
 })
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh: () => {} }) } })
 
@@ -143,36 +146,66 @@ test("a unit is blocked only with a full closed calendar and no booking", async 
 // ---------- queries (recorded) ----------
 
 type Where = { category?: unknown; status?: unknown; slaDeadline?: unknown; scheduledFor?: unknown; checkIn?: unknown; checkOut?: unknown }
-function fakeDb(over: { units?: unknown[]; reservations?: Stay[]; longStays?: Stay[]; calendar?: unknown[] | Error } = {}) {
-  const asked: { ticket: Where[]; task: Where[]; reservation: Where[] } = { ticket: [], task: [], reservation: [] }
+const complaint = (id: string, category = "GUEST_COMPLAINT") => ({ id, category, slaDeadline: ist("2026-12-24 07:00") })
+function fakeDb(over: { tickets?: unknown[]; feedback?: { ticketId: string | null }[] | Error; units?: unknown[]; reservations?: Stay[]; longStays?: Stay[]; calendar?: unknown[] | Error } = {}) {
+  const asked: { ticket: Where[]; feedback: Where[]; task: Where[]; reservation: Where[] } = { ticket: [], feedback: [], task: [], reservation: [] }
   const db = {
     reservation: { findMany: async (a: { where: Where }) => { asked.reservation.push(a.where); return over.reservations ?? [] } },
     longStayBooking: { findMany: async () => over.longStays ?? [] },
     unit: { findMany: async () => over.units ?? [] },
     hostexCalendarDay: { groupBy: async () => { if (over.calendar instanceof Error) throw over.calendar; return over.calendar ?? [] } },
-    ticket: { count: async ({ where }: { where: Where }) => { asked.ticket.push(where); return where.category === "GUEST_COMPLAINT" ? 2 : where.slaDeadline ? 3 : 7 } },
+    ticket: { findMany: async ({ where }: { where: Where }) => { asked.ticket.push(where); return over.tickets ?? [] } },
+    feedback: { findMany: async (a: { where: Where }) => { asked.feedback.push(a.where); if (over.feedback instanceof Error) throw over.feedback; return over.feedback ?? [] } },
     housekeepingTask: { count: async ({ where }: { where: Where }) => { asked.task.push(where); return where.scheduledFor ? 4 : 5 } },
   }
   return { db: db as never, asked }
 }
 
-test("complaints and tasks: finished work is left out and no ticket is in both numbers", async () => {
+test("complaints and tasks: only unfinished work is asked for, and the overdue rules are applied", async () => {
   const { getDailySummary } = await load()
-  const { db, asked } = fakeDb()
+  const ticket = (id: string, slaDeadline: string) => ({ id, category: "MAINTENANCE", slaDeadline: ist(slaDeadline) })
+  const { db, asked } = fakeDb({ tickets: [complaint("c1"), complaint("c2"), ticket("t1", "2026-12-24 07:59"), ticket("t2", "2026-12-24 08:00"), ticket("t3", "2026-12-25 08:00")] })
   const s = await getDailySummary(NOW, db)
   assert.equal(s.openComplaints, 2)
-  assert.deepEqual(s.pendingTasks, { total: 12, tickets: { total: 7, overdue: 3 }, cleaning: { total: 5, overdue: 4 } })
+  assert.deepEqual(s.pendingTasks, { total: 8, tickets: { total: 3, overdue: 1 }, cleaning: { total: 5, overdue: 4 } })
 
-  const unfinished = { notIn: ["RESOLVED", "VERIFIED", "CLOSED"] } // so escalated and reopened tickets still count
-  assert.deepEqual(asked.ticket, [
-    { status: unfinished, category: "GUEST_COMPLAINT" },
-    { status: unfinished, category: { not: "GUEST_COMPLAINT" } },
-    { status: unfinished, category: { not: "GUEST_COMPLAINT" }, slaDeadline: { lt: NOW } },
-  ])
+  const unfinished = { status: { notIn: ["RESOLVED", "VERIFIED", "CLOSED"] } } // so escalated and reopened tickets still count
+  assert.deepEqual(asked.ticket, [unfinished])
+  assert.deepEqual(asked.feedback, [{ isComplaint: true, ticket: unfinished }]) // the same complaints as the feedback banner
   assert.deepEqual(asked.task, [
     { status: { not: "COMPLETED" } },
     { status: { not: "COMPLETED" }, scheduledFor: { lt: ist("2026-12-24 00:00") } },
   ])
+})
+
+test("a SAFETY ticket linked to complaint feedback is a complaint, not a task", async () => {
+  const { getDailySummary } = await load()
+  const s = await getDailySummary(NOW, fakeDb({ tickets: [complaint("s1", "SAFETY")], feedback: [{ ticketId: "s1" }] }).db)
+  assert.equal(s.openComplaints, 1)
+  assert.deepEqual(s.pendingTasks.tickets, { total: 0, overdue: 0 })
+})
+
+test("an ordinary SAFETY ticket stays a task", async () => {
+  const { getDailySummary } = await load()
+  const s = await getDailySummary(NOW, fakeDb({ tickets: [complaint("s1", "SAFETY"), complaint("s2", "SAFETY")], feedback: [{ ticketId: "s2" }] }).db)
+  assert.equal(s.openComplaints, 1)
+  assert.deepEqual(s.pendingTasks.tickets, { total: 1, overdue: 1 })
+})
+
+test("a ticket is counted once however many times it is referred to", async () => {
+  const { splitTickets } = await load()
+  const tickets = [complaint("c1"), complaint("s1", "SAFETY"), complaint("m1", "MAINTENANCE")]
+  const split = splitTickets(tickets, ["c1", "c1", "s1", "s1", null, "finished-ticket"], NOW)
+  assert.deepEqual(split, { complaints: 2, others: { total: 1, overdue: 1 } })
+  assert.equal(split.complaints + split.others.total, tickets.length)
+})
+
+test("if the feedback cannot be read, complaint tickets still count", async (t) => {
+  t.mock.method(console, "error", () => {})
+  const { getDailySummary } = await load()
+  const s = await getDailySummary(NOW, fakeDb({ tickets: [complaint("c1"), complaint("s1", "SAFETY")], feedback: new Error("no table") }).db)
+  assert.equal(s.openComplaints, 1)
+  assert.equal(s.pendingTasks.tickets.total, 1)
 })
 
 test("no units: occupancy has no percentage instead of dividing by zero", async () => {
@@ -199,7 +232,7 @@ test("long stays count too, and an unreadable calendar only means every unit is 
 
 let n = 0
 const lead = (over: Partial<Lead>): Lead => ({
-  key: "qualified:" + ++n, kind: "qualified", status: "New", phone: "+9190000000" + String(10 + n), source: "website", receivedMs: NOW.getTime() - 3 * 86400000, ...over,
+  key: "qualified:" + ++n, kind: "qualified", status: "New", statusText: "New", phone: "+9190000000" + String(10 + n), source: "website", receivedMs: NOW.getTime() - 3 * 86400000, ...over,
 }) as Lead
 
 test("new leads: one per phone number, New only, without guest escalations", async () => {
@@ -219,16 +252,147 @@ test("new leads: one per phone number, New only, without guest escalations", asy
   assert.deepEqual(countNewLeads([], NOW), { total: 0, last24Hours: 0 })
 })
 
-const sheet = (leads: Lead[], missingTabs: string[] = []): LeadsLoadResult => ({ ok: true, leads, sheetUrl: "", tabGids: {}, missingTabs, fetchedAt: 0 })
+const sheet = (leads: Lead[]): LeadsLoadResult => ({ ok: true, leads, sheetUrl: "", tabGids: {}, missingTabs: [], columns: { qualified: QUALIFIED_HEADERS, handoff: HANDOFF_HEADERS }, fetchedAt: 0 })
 
-test("a leads Sheet that cannot be read is unavailable, never zero", async (t) => {
+// Through the real Sheet loader, with only Google itself replaced.
+async function fromSheet(s: FakeGoogleSheets) {
+  const { getNewLeads } = await load()
+  return getNewLeads(ist("2026-10-17 12:00"), () => realLoadLeads({
+    getConfig: () => ({ ok: true, config: { spreadsheetId: s.spreadsheetId } as never }),
+    createApi: () => createGoogleSheetsApi({ spreadsheetId: s.spreadsheetId, tokenSource: s.tokenSource(), fetchImpl: s.fetch }),
+    log: () => {},
+  }))
+}
+function renameColumn(s: FakeGoogleSheets, tab: string, from: string, to: string) {
+  const cell = s.tabs.get(tab)?.rows[0].find((c) => c.formatted === from)
+  assert.ok(cell, from)
+  cell.formatted = to
+  cell.raw = to
+}
+
+test("a Sheet laid out as expected is counted, and really having no leads is zero", async () => {
+  assert.deepEqual(await fromSheet(sampleSheet()), { total: 1, last24Hours: 0 })
+  assert.deepEqual(await fromSheet(new FakeGoogleSheets().addTab("Qualified Leads", [QUALIFIED_HEADERS]).addTab("Handoffs", [HANDOFF_HEADERS, handoffRow({ "Handoff ID": "H-1", Status: "Lost" })])), { total: 0, last24Hours: 0 })
+})
+
+test("one phone number in both tabs is one lead, and guest escalations are left out", async () => {
+  const s = new FakeGoogleSheets()
+    .addTab("Qualified Leads", [QUALIFIED_HEADERS, qualifiedRow({ "Received (IST)": "2026-10-10 10:00:00", "Lead ID": "L-1", Status: "New", Phone: "'+919000000001", Source: "website" })])
+    .addTab("Handoffs", [HANDOFF_HEADERS,
+      handoffRow({ "Received (IST)": "2026-10-17 10:00:00", "Handoff ID": "H-1", Status: "New", Phone: "'+919000000001", Source: "whatsapp" }),
+      handoffRow({ "Received (IST)": "2026-10-17 10:00:00", "Handoff ID": "H-2", Status: "New", Phone: "'+919000000002", Source: "guest-escalation" })])
+  assert.deepEqual(await fromSheet(s), { total: 1, last24Hours: 1 })
+})
+
+test("a Sheet that cannot be reached is unavailable, never zero", async (t) => {
   t.mock.method(console, "error", () => {})
   const { getNewLeads } = await load()
-  assert.equal(await getNewLeads(NOW, async () => ({ ok: false, code: "load_failed", message: "x", fetchedAt: 0 })), null)
+  for (const match of ["meta", "get"] as const) {
+    for (const status of [403, 404, 429, 500]) {
+      const s = sampleSheet()
+      s.failAlways = { match, status }
+      assert.equal(await fromSheet(s), null, match + " " + status)
+    }
+  }
+  const noAccess = sampleSheet()
+  noAccess.failAuth = true
+  assert.equal(await fromSheet(noAccess), null)
   assert.equal(await getNewLeads(NOW, async () => ({ ok: false, code: "not_configured", missing: ["LEADS_SHEET_ID"], fetchedAt: 0 })), null)
   assert.equal(await getNewLeads(NOW, async () => { throw new Error("network") }), null)
-  assert.equal(await getNewLeads(NOW, async () => sheet([], ["Qualified Leads", "Handoffs"])), null)
-  assert.deepEqual(await getNewLeads(NOW, async () => sheet([], ["Handoffs"])), { total: 0, last24Hours: 0 })
+})
+
+test("a missing tab is unavailable, never zero", async (t) => {
+  t.mock.method(console, "error", () => {})
+  for (const tab of ["Qualified Leads", "Handoffs"]) {
+    const s = sampleSheet()
+    s.tabs.delete(tab)
+    assert.equal(await fromSheet(s), null, tab)
+  }
+})
+
+test("a missing or renamed column is unavailable, never zero", async (t) => {
+  t.mock.method(console, "error", () => {})
+  for (const tab of ["Qualified Leads", "Handoffs"]) {
+    for (const column of ["Status", "Phone", "Source", "Received (IST)"]) {
+      const s = sampleSheet()
+      renameColumn(s, tab, column, column + " old")
+      assert.equal(await fromSheet(s), null, tab + ": " + column)
+    }
+    const emptied = sampleSheet()
+    emptied.tabs.get(tab)!.rows = []
+    assert.equal(await fromSheet(emptied), null, tab + " with no header row")
+  }
+})
+
+test("a tab where no status can be read is unavailable, never zero", async (t) => {
+  t.mock.method(console, "error", () => {})
+  for (const broken of ["#REF!", ""]) {
+    const s = sampleSheet()
+    for (const row of s.tabs.get("Qualified Leads")!.rows.slice(1)) row[2] = { formatted: broken, raw: broken }
+    assert.equal(await fromSheet(s), null, broken)
+  }
+})
+
+// ---------- refresh on return ----------
+
+async function returning(over: { online?: boolean; reachable?: boolean } = {}) {
+  const { createReturnHandler } = await import("../components/dashboard/refresh-on-return")
+  const at = { time: 0, visible: true, online: over.online ?? true, reachable: over.reachable ?? true, probes: 0, refreshes: 0 }
+  const onReturn = createReturnHandler({
+    now: () => at.time, isVisible: () => at.visible, isOnline: () => at.online,
+    canReachServer: async () => { at.probes++; return at.reachable },
+    refresh: () => { at.refreshes++ },
+  })
+  return { at, onReturn }
+}
+
+test("coming back refreshes once, and not again within a minute", async () => {
+  const { at, onReturn } = await returning()
+  await onReturn()
+  assert.deepEqual([at.probes, at.refreshes], [0, 0]) // just loaded
+  at.time = 60_000
+  await Promise.all([onReturn(), onReturn()]) // the browser sends both "visible" and "focus"
+  await onReturn()
+  assert.deepEqual([at.probes, at.refreshes], [1, 1])
+  at.time = 120_000
+  at.visible = false
+  await onReturn()
+  assert.deepEqual([at.probes, at.refreshes], [1, 1])
+  at.visible = true
+  await onReturn()
+  assert.deepEqual([at.probes, at.refreshes], [2, 2])
+})
+
+test("offline: nothing is requested, and the next return after reconnecting refreshes", async () => {
+  const { at, onReturn } = await returning({ online: false })
+  at.time = 3_600_000
+  await onReturn()
+  await onReturn()
+  assert.deepEqual([at.probes, at.refreshes], [0, 0])
+  at.online = true
+  assert.equal(at.refreshes, 0) // reconnecting alone does nothing
+  await onReturn()
+  assert.deepEqual([at.probes, at.refreshes], [1, 1])
+})
+
+test("connected but the server cannot be reached: the page is left alone until it can", async () => {
+  const { at, onReturn } = await returning({ reachable: false })
+  at.time = 3_600_000
+  await onReturn()
+  assert.equal(at.refreshes, 0)
+  at.reachable = true
+  await onReturn()
+  assert.equal(at.refreshes, 1)
+})
+
+test("the server check is false for a network failure or an error answer, and never throws", async (t) => {
+  const { canReachServer } = await import("../components/dashboard/refresh-on-return")
+  const answer = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }))
+  assert.equal(await canReachServer(), true)
+  answer.mock.mockImplementation(async () => new Response(null, { status: 503 }))
+  assert.equal(await canReachServer(), false)
+  answer.mock.mockImplementation(async () => { throw new TypeError("Failed to fetch") })
+  assert.equal(await canReachServer(), false)
 })
 
 // ---------- cards ----------
@@ -236,9 +400,9 @@ test("a leads Sheet that cannot be read is unavailable, never zero", async (t) =
 async function render(): Promise<string> {
   const { DailySummarySection } = await import("../components/dashboard/daily-summary")
   const summary = {
-    generatedAt: NOW, arrivals: 10, departures: { total: 14, checkedOut: 6 },
-    occupancy: { percent: 69, bookedTonight: 11, units: 16, inHouseNow: 1, blockedUnits: 2 },
-    openComplaints: 0, pendingTasks: { total: 28, tickets: { total: 10, overdue: 9 }, cleaning: { total: 18, overdue: 18 } },
+    generatedAt: NOW, arrivals: 3, departures: { total: 4, checkedOut: 1 },
+    occupancy: { percent: 50, bookedTonight: 5, units: 10, inHouseNow: 2, blockedUnits: 3 },
+    openComplaints: 0, pendingTasks: { total: 9, tickets: { total: 5, overdue: 2 }, cleaning: { total: 4, overdue: 3 } },
   }
   const stream = await renderToReadableStream(createElement(DailySummarySection as unknown as (props: { summary: typeof summary }) => ReactElement, { summary }))
   await stream.allReady
@@ -248,8 +412,8 @@ async function render(): Promise<string> {
 test("the six cards show their numbers and link to their pages", async () => {
   leadsResult = sheet([lead({ phone: "+919000000001", receivedMs: NOW.getTime() })])
   const html = await render()
-  for (const text of ["Daily Management Summary", "Thursday", "Arrivals", "Departures", "Marked checked out: 6", "69%", "11 of 16 units booked tonight",
-    "In house now: 1", "Blocked units not counted: 2", "New leads", "1 in the last 24 hours", "Open complaints", "Pending tasks", "Tickets: 10 (9 overdue)", "Cleaning: 18 (18 overdue)"]) {
+  for (const text of ["Daily Management Summary", "Thursday", "Arrivals", "Departures", "Marked checked out: 1", "50%", "5 of 10 units booked tonight",
+    "In house now: 2", "Blocked units not counted: 3", "New leads", "1 in the last 24 hours", "Open complaints", "Pending tasks", "Tickets: 5 (2 overdue)", "Cleaning: 4 (3 overdue)"]) {
     assert.ok(html.includes(text), text)
   }
   for (const href of ["/reservations", "/units", "/leads", "/operations"]) assert.ok(html.includes(`href="${href}"`), href)
@@ -260,7 +424,7 @@ test("a failed Sheet shows Unavailable and leaves the other cards alone", async 
   leadsResult = new Error("down")
   const html = await render()
   assert.ok(html.includes("Unavailable"))
-  assert.ok(html.includes("69%"))
+  assert.ok(html.includes("50%"))
 })
 
 test("every label has a Hindi translation", async () => {
@@ -282,7 +446,7 @@ test("the real queries give the same rules", { skip: !TEST_DB_URL && "LOYALTY_TE
   const db = await makeTestPrisma()
   try {
     await resetDb(db)
-    await db.$executeRawUnsafe('TRUNCATE "Ticket", "HousekeepingTask", "LongStayBooking", "HostexCalendarDay" CASCADE')
+    await db.$executeRawUnsafe('TRUNCATE "Feedback", "Ticket", "HousekeepingTask", "LongStayBooking", "HostexCalendarDay" CASCADE')
     const property = await db.property.create({ data: { name: "P", slug: "p", address: "", city: "", state: "", country: "", phone: "", email: "", timezone: "Asia/Kolkata" } })
     const guest = await db.guest.create({ data: { name: "Test", phone: "" } })
     const unit = (name: string, hostexPropertyId: number) => db.unit.create({ data: { propertyId: property.id, name, type: "Studio", floor: "1", capacity: 2, hostexPropertyId } })
@@ -302,6 +466,13 @@ test("the real queries give the same rules", { skip: !TEST_DB_URL && "LOYALTY_TE
     await ticket("GUEST_COMPLAINT", "VERIFIED", past)
     await ticket("MAINTENANCE", "REOPENED", past)
     await ticket("SAFETY", "OPEN", future)
+    // Two urgent complaints that share a SAFETY ticket: one still open, one finished. And feedback that is not a complaint.
+    const feedback = (id: string, ticketId: string, isComplaint: boolean | null) =>
+      db.feedback.create({ data: { source: "PORTAL", externalId: id, propertyId: property.id, text: "x", isComplaint, ticketId } })
+    await feedback("f1", (await ticket("SAFETY", "ESCALATED", past)).id, true)
+    await feedback("f2", (await ticket("SAFETY", "RESOLVED", past)).id, true)
+    await feedback("f3", (await ticket("HOUSEKEEPING", "OPEN", past)).id, false)
+    await feedback("f4", (await ticket("HOUSEKEEPING", "OPEN", past)).id, null)
     await ticket("OTHER", "CLOSED", past)
     const clean = (status: string, scheduledFor: Date) => db.housekeepingTask.create({ data: { unitId: a.id, propertyId: property.id, type: "CHECKOUT_CLEAN", status, scheduledFor } })
     await clean("PENDING", ist("2026-12-23 23:59"))
@@ -314,8 +485,8 @@ test("the real queries give the same rules", { skip: !TEST_DB_URL && "LOYALTY_TE
       arrivals: 1,
       departures: { total: 1, checkedOut: 1 },
       occupancy: { percent: 50, bookedTonight: 1, units: 2, inHouseNow: 0, blockedUnits: 1 },
-      openComplaints: 1,
-      pendingTasks: { total: 4, tickets: { total: 2, overdue: 1 }, cleaning: { total: 2, overdue: 1 } },
+      openComplaints: 2,
+      pendingTasks: { total: 6, tickets: { total: 4, overdue: 3 }, cleaning: { total: 2, overdue: 1 } },
     })
   } finally {
     await db.$disconnect()

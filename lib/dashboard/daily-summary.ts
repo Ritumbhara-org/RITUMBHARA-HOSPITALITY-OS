@@ -8,7 +8,7 @@ import type { PrismaClient } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { startOfDayIST } from "@/lib/hk/time"
 import { istDateTime, istDay } from "@/lib/hostex/map"
-import { loadLeads } from "@/lib/leads/service"
+import { loadLeads, STATUS_HEADER } from "@/lib/leads/service"
 import { LEAD_TABS, type Lead, type LeadsLoadResult } from "@/lib/leads/types"
 import { FINISHED_STATUSES } from "@/lib/tickets/ownership"
 
@@ -96,6 +96,28 @@ export function blockedUnitIds(units: UnitRow[], calendar: CalendarCount[], stay
   )
 }
 
+// ---------- tickets ----------
+
+export interface TicketRow {
+  id: string
+  category: string
+  slaDeadline: Date
+}
+
+/**
+ * Splits unfinished tickets into guest complaints and everything else, so each ticket is counted exactly once.
+ * An urgent complaint can share the SAFETY ticket already raised for the stay (ensureComplaintTicket in
+ * lib/feedback/tickets.ts), so a ticket linked to complaint feedback is a complaint whatever its category.
+ */
+export function splitTickets(unfinished: TicketRow[], complaintTicketIds: (string | null)[], now: Date) {
+  const linked = new Set(complaintTicketIds)
+  const others = unfinished.filter((t) => t.category !== "GUEST_COMPLAINT" && !linked.has(t.id))
+  return {
+    complaints: unfinished.length - others.length,
+    others: { total: others.length, overdue: others.filter((t) => t.slaDeadline < now).length },
+  }
+}
+
 // ---------- summary ----------
 
 export interface DailySummary {
@@ -117,7 +139,7 @@ export interface DailySummary {
   }
 }
 
-type Db = Pick<PrismaClient, "reservation" | "longStayBooking" | "unit" | "hostexCalendarDay" | "ticket" | "housekeepingTask">
+type Db = Pick<PrismaClient, "reservation" | "longStayBooking" | "unit" | "hostexCalendarDay" | "ticket" | "feedback" | "housekeepingTask">
 
 export async function getDailySummary(now: Date = new Date(), db: Db = prisma): Promise<DailySummary> {
   const { start } = todayIST(now)
@@ -125,13 +147,10 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
   const today = new Date(istDay(now) + "T00:00:00Z")
   const horizon = new Date(today.getTime() + BLOCKED_DAYS * DAY_MS)
 
-  // Complaints and other tickets are split by category, so no ticket is counted twice. A complaint from guest
-  // feedback already has its own GUEST_COMPLAINT ticket (lib/feedback/tickets.ts).
   const unfinished = { status: { notIn: [...FINISHED_STATUSES] } }
-  const otherTickets = { ...unfinished, category: { not: "GUEST_COMPLAINT" as const } }
   const openCleaning = { status: { not: "COMPLETED" as const } }
 
-  const [reservations, longStays, units, calendar, openComplaints, tickets, ticketsOverdue, cleaning, cleaningOverdue] = await Promise.all([
+  const [reservations, longStays, units, calendar, tickets, complaintFeedback, cleaning, cleaningOverdue] = await Promise.all([
     db.reservation.findMany({
       where: { status: { notIn: NOT_EXPECTED }, checkOut: { gte: start }, checkIn: { lt: horizon } },
       select: { unitId: true, checkIn: true, checkOut: true, status: true },
@@ -149,9 +168,12 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
         console.error("[daily-summary] calendar unavailable", (error as Error)?.name)
         return []
       }),
-    db.ticket.count({ where: { ...unfinished, category: "GUEST_COMPLAINT" } }),
-    db.ticket.count({ where: otherTickets }),
-    db.ticket.count({ where: { ...otherTickets, slaDeadline: { lt: now } } }),
+    db.ticket.findMany({ where: unfinished, select: { id: true, category: true, slaDeadline: true } }),
+    // The same complaints as the feedback banner on the dashboard, and the same fallback when they cannot be read.
+    db.feedback.findMany({ where: { isComplaint: true, ticket: unfinished }, select: { ticketId: true } }).catch((error: unknown) => {
+      console.error("[daily-summary] feedback unavailable", (error as Error)?.name)
+      return []
+    }),
     db.housekeepingTask.count({ where: openCleaning }),
     // Overdue once its scheduled day has passed.
     db.housekeepingTask.count({ where: { ...openCleaning, scheduledFor: { lt: start } } }),
@@ -161,6 +183,7 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
   const { arrivals, departures, bookedTonight, inHouseNow } = bookingMetrics(stays, now)
   const blockedUnits = blockedUnitIds(units, calendar, stays).size
   const counted = units.length - blockedUnits
+  const { complaints, others } = splitTickets(tickets, complaintFeedback.map((f) => f.ticketId), now)
 
   return {
     generatedAt: now,
@@ -173,10 +196,10 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
       inHouseNow,
       blockedUnits,
     },
-    openComplaints,
+    openComplaints: complaints,
     pendingTasks: {
-      total: tickets + cleaning,
-      tickets: { total: tickets, overdue: ticketsOverdue },
+      total: others.total + cleaning,
+      tickets: others,
       cleaning: { total: cleaning, overdue: cleaningOverdue },
     },
   }
@@ -201,11 +224,29 @@ export function countNewLeads(leads: Lead[], now: Date): { total: number; last24
   return { total: recentByPerson.size, last24Hours: [...recentByPerson.values()].filter(Boolean).length }
 }
 
-/** null when the leads Sheet cannot be read, so the dashboard never shows a failure as zero. */
+// Every column the count is based on. Without one of them the count would be wrong, not zero.
+const NEEDED_COLUMNS = [STATUS_HEADER, "Phone", "Source", "Received (IST)"]
+
+/** Whether the Sheet has both tabs, every needed column, and a Status column that can be read. */
+export function isLeadSheetUsable(result: Extract<LeadsLoadResult, { ok: true }>): boolean {
+  return LEAD_TABS.every(({ kind, tab }) => {
+    const columns = result.columns?.[kind]
+    if (result.missingTabs.includes(tab) || !columns || !NEEDED_COLUMNS.every((c) => columns.includes(c))) return false
+    const rows = result.leads.filter((l) => l.kind === kind)
+    // Every status blank or a formula error ("#REF!"): the column is broken. A status in the team's own words is fine.
+    return rows.length === 0 || rows.some((l) => l.statusText !== "" && !l.statusText.startsWith("#"))
+  })
+}
+
+/** null when the leads Sheet cannot be read or is not laid out as expected, so a problem never shows as zero. */
 export async function getNewLeads(now: Date = new Date(), load: () => Promise<LeadsLoadResult> = loadLeads) {
   try {
     const result = await load()
-    if (!result.ok || result.missingTabs.length === LEAD_TABS.length) return null
+    if (!result.ok) return null
+    if (!isLeadSheetUsable(result)) {
+      console.error("[daily-summary] the leads Sheet is missing a tab, a column or readable statuses")
+      return null
+    }
     return countNewLeads(result.leads, now)
   } catch (error) {
     console.error("[daily-summary] leads unavailable", (error as Error)?.name)

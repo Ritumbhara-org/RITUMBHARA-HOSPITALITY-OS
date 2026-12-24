@@ -76,7 +76,7 @@ export interface Lead {
 }
 
 export type LeadsLoadResult =
-  | { ok: true; leads: Lead[]; sheetUrl: string; tabGids: Partial<Record<LeadKind, number>>; fetchedAt: number; missingTabs: string[] }
+  | { ok: true; leads: Lead[]; sheetUrl: string; tabGids: Partial<Record<LeadKind, number>>; fetchedAt: number; missingTabs: string[]; columns?: Partial<Record<LeadKind, string[]>> }
   | { ok: false; code: "not_configured"; missing: string[]; fetchedAt: number }
   | { ok: false; code: "load_failed"; message: string; fetchedAt: number }
 
