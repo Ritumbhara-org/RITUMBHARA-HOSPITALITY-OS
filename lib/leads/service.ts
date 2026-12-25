@@ -219,6 +219,8 @@ export interface ListLeadsResult {
   leads: Lead[]
   tabGids: Partial<Record<LeadKind, number>>
   missingTabs: string[]
+  // Header names found in each tab, so a caller can tell a missing column from an empty one.
+  columns: Partial<Record<LeadKind, string[]>>
 }
 
 // All leads from both tabs. A tab that does not exist yet is reported, not treated as an error.
@@ -232,13 +234,15 @@ export async function listLeads(api: SheetsApi): Promise<ListLeadsResult> {
     api.batchGet(ranges, "UNFORMATTED_VALUE"),
   ])
   const tabGids: Partial<Record<LeadKind, number>> = {}
+  const columns: Partial<Record<LeadKind, string[]>> = {}
   const leads: Lead[] = []
   present.forEach((t, i) => {
     const tab = meta.tabs.find((m) => m.title === t.tab)
     if (tab) tabGids[t.kind] = tab.sheetId
+    columns[t.kind] = [...headerIndex((formatted[i] || [])[0]).keys()]
     leads.push(...parseLeadRows(t.kind, formatted[i] || [], unformatted[i] || [], meta.timeZone))
   })
-  return { leads, tabGids, missingTabs }
+  return { leads, tabGids, missingTabs, columns }
 }
 
 // ---------- status update ----------
@@ -385,6 +389,7 @@ export async function loadLeads(deps: LoadLeadsDeps = {}): Promise<LeadsLoadResu
     sheetUrl: "https://docs.google.com/spreadsheets/d/" + cfg.config.spreadsheetId + "/edit",
     tabGids: result.tabGids,
     missingTabs: result.missingTabs,
+    columns: result.columns,
     fetchedAt: now,
   }
 }

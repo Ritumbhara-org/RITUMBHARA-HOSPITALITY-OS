@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { DashboardClient } from "@/components/dashboard/dashboard-client"
+import { DailySummarySection } from "@/components/dashboard/daily-summary"
+import { getDailySummary, NOT_EXPECTED, todayIST } from "@/lib/dashboard/daily-summary"
 import { requireAdminPage } from "@/lib/auth/guard"
 import { getTranslator } from "@/lib/i18n/server"
 import Link from "next/link"
@@ -15,23 +17,24 @@ export const dynamic = 'force-dynamic'
 export default async function DashboardPage() {
   await requireAdminPage("/dashboard")
   const tr = await getTranslator()
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const tomorrow = new Date(today)
-  tomorrow.setDate(tomorrow.getDate() + 1)
+  const now = new Date()
+  // The lists below use the same India day and the same bookings as the summary cards.
+  const { start: today, end: tomorrow } = todayIST(now)
 
   const [
+    summary,
     activeStays,
     todayArrivals,
     pendingTickets,
-    yesterdayArrivalsCount,
     todayDepartures,
     units,
     lowInventoryItems,
     openComplaints
   ] = await Promise.all([
+    getDailySummary(now),
     prisma.reservation.findMany({
-      where: { status: 'CHECKED_IN' },
+      // By date, like "In house now" in the summary: many past stays were never marked checked out.
+      where: { status: { notIn: [...NOT_EXPECTED, 'CHECKED_OUT'] }, checkIn: { lte: now }, checkOut: { gt: now } },
       include: reservationInclude,
       orderBy: { checkOut: 'asc' }
     }),
@@ -41,7 +44,7 @@ export default async function DashboardPage() {
           gte: today,
           lt: tomorrow
         },
-        status: 'CONFIRMED'
+        status: { notIn: NOT_EXPECTED }
       },
       include: reservationInclude,
       orderBy: { checkIn: 'asc' }
@@ -58,22 +61,13 @@ export default async function DashboardPage() {
       orderBy: { priority: 'asc' }, // Will sort enum correctly depending on definition, fallback to createdAt if needed
       take: 5
     }),
-    prisma.reservation.count({
-      where: {
-        checkIn: {
-          gte: new Date(today.getTime() - 24 * 60 * 60 * 1000),
-          lt: today
-        },
-        status: { not: 'CANCELLED' }
-      }
-    }),
     prisma.reservation.findMany({
       where: {
         checkOut: {
           gte: today,
           lt: tomorrow
         },
-        status: 'CHECKED_IN'
+        status: { notIn: NOT_EXPECTED }
       },
       include: reservationInclude,
       orderBy: { checkOut: 'asc' }
@@ -104,22 +98,10 @@ export default async function DashboardPage() {
   const availableUnitsCount = countOf('AVAILABLE')
   const dirtyUnitsCount = countOf('DIRTY')
 
-  // Calculate stats
-  const occupancyRate = totalUnits > 0 
-    ? Math.round(((totalUnits - availableUnitsCount) / totalUnits) * 100) 
-    : 0
-
-  const arrivalsTrend = todayArrivals.length >= yesterdayArrivalsCount
-    ? tr("{n} from yesterday", { n: `+${todayArrivals.length - yesterdayArrivalsCount}` })
-    : tr("{n} from yesterday", { n: todayArrivals.length - yesterdayArrivalsCount })
-
   const dashboardData = {
-    todayArrivals: todayArrivals.length.toString(),
-    arrivalsTrend,
     availableUnits: availableUnitsCount.toString(),
     unitsTrend: tr("{dirty} dirty, {occupied} occupied", { dirty: dirtyUnitsCount, occupied: totalUnits - availableUnitsCount - dirtyUnitsCount }),
     activeGuests: activeStays.length.toString(),
-    occupancyRate: `${occupancyRate}%`,
     arrivals: todayArrivals,
     pendingOperations: pendingTickets,
     departures: todayDepartures,
@@ -136,6 +118,7 @@ export default async function DashboardPage() {
           {tr("Open guest complaints from feedback: {n}", { n: openComplaints })}
         </Link>
       )}
+      <DailySummarySection summary={summary} />
       <DashboardClient data={dashboardData} />
     </>
   )

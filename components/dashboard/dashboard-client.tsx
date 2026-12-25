@@ -1,7 +1,7 @@
 "use client"
 
 import { motion } from "framer-motion"
-import { BedDouble, CalendarCheck, Users, TrendingUp, ArrowUpRight, Clock, AlertCircle, CheckCircle2 } from "lucide-react"
+import { BedDouble, CalendarCheck, Users, ArrowUpRight, Clock, AlertCircle, CheckCircle2 } from "lucide-react"
 import { useState } from "react"
 import { useLanguage, useTr } from "@/components/i18n/language-provider"
 import { DashboardDetails, UNIT_STATUSES, type Detail } from "@/components/dashboard/dashboard-details"
@@ -10,12 +10,9 @@ import { DashboardDetails, UNIT_STATUSES, type Detail } from "@/components/dashb
 const clickable = "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 
 type DashboardData = {
-  todayArrivals: string;
-  arrivalsTrend: string;
   availableUnits: string;
   unitsTrend: string;
   activeGuests: string;
-  occupancyRate: string;
   arrivals: any[];
   departures: any[];
   pendingOperations: any[];
@@ -33,15 +30,6 @@ export function DashboardClient({ data }: { data: DashboardData }) {
   const push = (d: Detail) => setStack((s) => [...s, d])
   const stats = [
     { 
-      name: "Today's Check-ins", 
-      detail: { kind: "arrivals" } as Detail,
-      value: data.todayArrivals, 
-      icon: CalendarCheck, 
-      trend: data.arrivalsTrend,
-      color: "from-rose-500 to-red-600",
-      lightColor: "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400"
-    },
-    { 
       name: "Available Units", 
       detail: { kind: "availableUnits" } as Detail,
       value: data.availableUnits, 
@@ -58,15 +46,6 @@ export function DashboardClient({ data }: { data: DashboardData }) {
       trend: "Currently checked in",
       color: "from-blue-500 to-cyan-600",
       lightColor: "bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400"
-    },
-    { 
-      name: "Occupancy Rate", 
-      detail: { kind: "occupancy" } as Detail,
-      value: data.occupancyRate, 
-      icon: TrendingUp, 
-      trend: "Target: 85%",
-      color: "from-amber-500 to-orange-600",
-      lightColor: "bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"
     },
   ]
 
@@ -115,7 +94,7 @@ export function DashboardClient({ data }: { data: DashboardData }) {
       </motion.div>
 
       {/* Stats Grid */}
-      <div className="grid shrink-0 grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid shrink-0 grid-cols-2 gap-3 sm:gap-4">
         {stats.map((stat, index) => (
           <motion.button
             type="button"
@@ -370,7 +349,6 @@ export function DashboardClient({ data }: { data: DashboardData }) {
           units: data.units ?? [],
           pendingOperations: data.pendingOperations,
           lowInventory: data.lowInventory ?? [],
-          occupancyRate: data.occupancyRate,
         }}
       />
     </div>
