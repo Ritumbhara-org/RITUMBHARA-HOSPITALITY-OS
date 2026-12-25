@@ -159,7 +159,7 @@ function OperationsClientContent({
       className={`p-3.5 mb-2.5 sm:mb-0 lg:mb-2.5 bg-card border rounded-xl shadow-sm cursor-pointer hover:shadow-md transition-all duration-200 group ${isOverdue ? 'border-red-500/50 hover:border-red-500/80' : 'border-border/60 hover:border-border'}`}
     >
       <div className="flex justify-between items-start mb-2">
-        <div className="flex gap-2 items-center">
+        <div className="flex flex-wrap gap-2 items-center">
           <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg ${getPriorityColor(ticket.priority)}`}>
             {tr(ticket.priority)}
           </span>
@@ -171,6 +171,16 @@ function OperationsClientContent({
           {ticket.subcategory === "EMERGENCY_UNVERIFIED" && (
             <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-600 text-white">
               {tr("UNVERIFIED")}
+            </span>
+          )}
+          {ticket.needsAssignment && (
+            <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+              {tr("Needs assignment")}
+            </span>
+          )}
+          {ticket.bookingProblem && (
+            <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border border-red-200 dark:border-red-800">
+              {ticket.bookingProblem === "CANCELLED" ? tr("Booking cancelled") : tr("Room changed")}
             </span>
           )}
           {isOverdue && (

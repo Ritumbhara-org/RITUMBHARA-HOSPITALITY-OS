@@ -198,6 +198,7 @@ model Reservation {
   feedback        Feedback?
   accessChecks    BookingAccessCheck[]
   arrivalWifiSend ArrivalWifiSend?
+  housekeepingTask HousekeepingTask?
 
   @@index([propertyId])
   @@index([guestId])
@@ -298,12 +299,17 @@ model HousekeepingTask {
   completedAt  DateTime?
   photoUrls    Json                   @default("[]")
   notes        String?
+  // Week 9. All three are null on tasks made before it, and those tasks are never due, overdue or alerted.
+  reservationId    String?   @unique // the checkout this task is for: one task per booking
+  dueAt            DateTime? // booked checkout + 3 hours
+  overdueAlertedAt DateTime? // set when the admin was told it is overdue, so they are told once
   createdAt    DateTime               @default(now())
   updatedAt    DateTime               @updatedAt
 
   unit       Unit        @relation(fields: [unitId], references: [id])
   property   Property    @relation(fields: [propertyId], references: [id])
   assignedTo TeamMember? @relation("AssignedTasks", fields: [assignedToId], references: [id])
+  reservation Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
 
   @@index([propertyId])
   @@index([unitId])

@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/auth/guard"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { eventBus } from "@/lib/events/bus"
+import { ensureCheckoutTask } from "@/lib/housekeeping/checkout-tasks"
 
 export async function updateReservationStatus(reservationId: string, status: string) {
   await requireAdmin()
@@ -47,6 +48,8 @@ export async function updateReservationStatus(reservationId: string, status: str
         where: { id: reservation.unitId },
         data: { status: 'AVAILABLE' }
       })
+      // No event is raised for a cancellation made here, so its cleaning task is removed directly.
+      await ensureCheckoutTask(reservation.id).catch((error) => console.error("[Housekeeping] cancelled booking", reservation.id, (error as Error)?.name))
     }
 
     revalidatePath("/reservations")

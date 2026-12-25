@@ -968,8 +968,8 @@ async function assigned() {
     },
   })
 }
-const cleaning = () => prisma.housekeepingTask.create({
-  data: { propertyId: "p1", unitId: "u1", assignedToId: "t1", status: "IN_PROGRESS", type: "CHECKOUT_CLEAN", scheduledFor: new Date() },
+const cleaning = async (status = "IN_PROGRESS") => prisma.housekeepingTask.create({
+  data: { propertyId: "p1", unitId: "u1", assignedToId: "t1", status, type: "CHECKOUT_CLEAN", scheduledFor: new Date(), reservationId: (await stay()).id },
 })
 const settle = () => new Promise((r) => setTimeout(r, 300))
 const statusOf = async (id: string) => (await prisma.ticket.findUnique({ where: { id } })).status
@@ -1292,7 +1292,7 @@ for (const status of ["OPEN", "TRIAGED", "REOPENED", "ESCALATED"]) {
 
 test("an accepted cleaning task is an open job, and closes with DONE", { skip }, async () => {
   const task = await assigned()
-  const job = await prisma.housekeepingTask.create({ data: { propertyId: "p1", unitId: "u1", assignedToId: "t1", status: "ACCEPTED", type: "CHECKOUT_CLEAN", scheduledFor: new Date() } })
+  const job = await cleaning("ACCEPTED")
   await send("DONE", { from: STAFF })
   assert.equal(await statusOf(task.id), "ASSIGNED")
   assert.equal(await jobStatus(job.id), "ACCEPTED")

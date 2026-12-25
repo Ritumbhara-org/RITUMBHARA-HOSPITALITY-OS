@@ -30,13 +30,24 @@ export async function notifyAdmin(draft: NotificationDraft): Promise<void> {
   await recordNotification(draft)
 }
 
+/** The stored form of a draft, for a caller that saves it together with something else and sends the push itself. */
+export function notificationRow(draft: NotificationDraft) {
+  return {
+    type: draft.type,
+    severity: draft.severity,
+    title: clip(draft.title, 140),
+    body: draft.body ? clip(draft.body, 300) : null,
+    href: safeHref(draft.href),
+    groupKey: draft.groupKey ?? null,
+    propertyId: draft.propertyId ?? null,
+  }
+}
+
 /** Same as notifyAdmin, but resolves false when the alert could not be stored, for callers that retry. */
 export async function recordNotification(draft: NotificationDraft, options: { push?: boolean } = {}): Promise<boolean> {
   try {
-    const title = clip(draft.title, 140)
-    const body = draft.body ? clip(draft.body, 300) : null
-    const href = safeHref(draft.href)
-    const severity = draft.severity
+    const row = notificationRow(draft)
+    const { title, body, href, severity } = row
     // Also goes to phones that turned alerts on. A repeat about the same thing reuses the tag, so the phone
     // replaces the earlier alert (and buzzes again) instead of stacking them.
     // Callers that need to know whether a phone accepted the alert send the push themselves.
@@ -66,17 +77,7 @@ export async function recordNotification(draft: NotificationDraft, options: { pu
       }
     }
 
-    await prisma.adminNotification.create({
-      data: {
-        type: draft.type,
-        severity,
-        title,
-        body,
-        href,
-        groupKey: draft.groupKey ?? null,
-        propertyId: draft.propertyId ?? null,
-      },
-    })
+    await prisma.adminNotification.create({ data: row })
     await alertPhones()
     return true
   } catch (err) {

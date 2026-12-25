@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { eventBus } from "@/lib/events/bus";
 import { sendWhatsAppMessage } from "@/lib/whatsapp/client";
+import { bookingProblem } from "@/lib/housekeeping/task-rules";
+import type { Prisma } from "@prisma/client";
 
 // Utility to map TicketCategory (enum) to typical Department names (string)
 function mapCategoryToDepartment(category: string): string {
@@ -134,93 +136,65 @@ export async function assignTicketRoundRobin(ticketId: string, excludeMemberId?:
   }
 }
 
-export async function assignHousekeepingTaskRoundRobin(taskId: string) {
-  try {
-    // 1. Fetch the task
-    const task = await prisma.housekeepingTask.findUnique({
-      where: { id: taskId },
-      include: { property: true, unit: true }
+/** Who may be given cleaning at a property: active, Housekeeping, and registered there. Nobody else, ever. */
+export const activeHousekeepers = (propertyId: string) => ({
+  propertyId,
+  isActive: true,
+  department: { equals: "Housekeeping", mode: "insensitive" as const },
+});
+
+/** Reads the booking and keeps it from being changed until the transaction ends. Waits for a change already under way. */
+export async function lockBooking(tx: Prisma.TransactionClient, reservationId: string) {
+  const [booking] = await tx.$queryRaw<{ status: string; unitId: string; propertyId: string; checkOut: Date }[]>`
+    SELECT "status", "unitId", "propertyId", "checkOut" FROM "Reservation" WHERE "id" = ${reservationId} FOR SHARE`;
+  return booking ?? null;
+}
+
+/**
+ * Sets the assignee only if, at the moment of writing, the booking is still active and in the task's room and
+ * property. The booking row is locked until then: a cancellation or room change that got there first is waited for
+ * and seen, and one that comes later finds the task assigned and deals with it. False means nothing was written.
+ */
+export async function assignIfCurrent(
+  task: { id: string; reservationId: string; unitId: string; propertyId: string },
+  memberId: string,
+  onlyIf: Prisma.HousekeepingTaskWhereInput,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const booking = await lockBooking(tx, task.reservationId);
+    if (!booking || bookingProblem(task, booking)) return false;
+    const { count } = await tx.housekeepingTask.updateMany({
+      where: { AND: [onlyIf, { id: task.id, reservationId: task.reservationId, unitId: task.unitId, propertyId: task.propertyId }] },
+      data: { assignedToId: memberId },
     });
+    return count === 1;
+  });
+}
 
-    if (!task || task.status === 'COMPLETED') {
-      return { success: false, error: "Task not found or already completed." };
-    }
+/**
+ * Gives an unassigned cleaning task to the property's next housekeeper. Sends no message.
+ * It only ever fills an empty assignee on a task nobody has started, so running it again changes nothing.
+ * "booking_changed": the booking was cancelled or moved, so the task must be corrected before anyone gets it.
+ */
+export async function assignHousekeepingTaskRoundRobin(taskId: string): Promise<"assigned" | "no_housekeeper" | "not_open" | "booking_changed"> {
+  // Tasks from before Week 9 have no booking and are left alone.
+  const open = { id: taskId, reservationId: { not: null }, status: "PENDING" as const, startedAt: null, assignedToId: null };
+  const task = await prisma.housekeepingTask.findFirst({ where: open, select: { id: true, reservationId: true, unitId: true, propertyId: true, reservation: { select: { status: true, unitId: true, propertyId: true } } } });
+  if (!task?.reservationId) return "not_open";
+  if (bookingProblem(task, task.reservation)) return "booking_changed";
 
-    // 2. Fetch eligible active team members in that location and Housekeeping department
-    let eligibleMembers = await prisma.teamMember.findMany({
-      where: {
-        propertyId: task.propertyId,
-        isActive: true,
-        department: { equals: "Housekeeping", mode: "insensitive" }
-      },
-      orderBy: { id: 'asc' }
-    });
+  const members = await prisma.teamMember.findMany({ where: activeHousekeepers(task.propertyId), orderBy: { id: "asc" }, select: { id: true } });
+  if (members.length === 0) return "no_housekeeper";
 
-    // Fallback: If no one in Housekeeping, find ANY active member in that location
-    if (eligibleMembers.length === 0) {
-      eligibleMembers = await prisma.teamMember.findMany({
-        where: {
-          propertyId: task.propertyId,
-          isActive: true
-        },
-        orderBy: { id: 'asc' }
-      });
-    }
+  // Whoever got the newest task goes last. By creation, not last edit: finishing or moving a task is not a turn.
+  const last = await prisma.housekeepingTask.findFirst({
+    where: { propertyId: task.propertyId, reservationId: { not: null }, assignedToId: { in: members.map((m) => m.id) }, id: { not: taskId } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { assignedToId: true },
+  });
+  const next = members[(members.findIndex((m) => m.id === last?.assignedToId) + 1) % members.length];
 
-    if (eligibleMembers.length === 0) {
-      return { success: false, error: "No active team members available in this location." };
-    }
-
-    // 3. Determine the "Next" member
-    const lastAssignedTask = await prisma.housekeepingTask.findFirst({
-      where: {
-        propertyId: task.propertyId,
-        assignedToId: { not: null },
-        id: { not: taskId }
-      },
-      orderBy: { updatedAt: 'desc' } 
-    });
-
-    let nextAssignee = eligibleMembers[0]; // Default to first
-
-    if (lastAssignedTask && lastAssignedTask.assignedToId) {
-      const lastIndex = eligibleMembers.findIndex(m => m.id === lastAssignedTask.assignedToId);
-      if (lastIndex !== -1) {
-        const nextIndex = (lastIndex + 1) % eligibleMembers.length;
-        nextAssignee = eligibleMembers[nextIndex];
-      }
-    }
-
-    // 4. Update the task
-    const updatedTask = await prisma.housekeepingTask.update({
-      where: { id: task.id },
-      data: {
-        assignedToId: nextAssignee.id,
-        status: "PENDING"
-      }
-    });
-
-    // 5. Notify via WhatsApp
-    const messageContent = `🧹 *NEW HOUSEKEEPING TASK*\nProperty: ${task.property.name}\nUnit: ${task.unit.name}\nPriority: HIGH\n\nReply ACCEPT to assign it to yourself. Reply DONE when finished.`;
-    
-    await sendWhatsAppMessage(
-      nextAssignee.whatsappNumber,
-      'template',
-      messageContent,
-      'team_new_task',
-      'task',
-      task.id,
-      {
-        '1': task.property.name,
-        '2': task.unit.name,
-        '3': 'HIGH'
-      }
-    );
-
-    return { success: true, assignee: nextAssignee };
-
-  } catch (error: any) {
-    console.error("[Housekeeping Round Robin Assignment Error]", error);
-    return { success: false, error: error.message };
-  }
+  // Checked again in the write: an admin may have assigned it, or its booking may have changed, since it was read.
+  const assigned = await assignIfCurrent({ id: task.id, reservationId: task.reservationId, unitId: task.unitId, propertyId: task.propertyId }, next.id, open);
+  return assigned ? "assigned" : "not_open";
 }
