@@ -76,3 +76,17 @@ A message with no word of three letters (a code, a number, an emoji) is not sent
 - The word rules miss many real emergencies worded in ways they do not know. A missed guest message gets an ordinary AI reply.
 - Alerts depend on detection. Closing jobs does not.
 - An urgent booking page message raises a ticket, not a safety incident. It has no `ACK` and no 10 minute re-alerts. The same is already true of the emergency button.
+
+## After DONE: "Is it fixed?"
+
+When a guest's own request is resolved (WhatsApp or the board), the guest is asked "Is it fixed? Reply YES or NO."
+
+| Case | Result |
+|---|---|
+| The guest wrote to us in the last 23.5 hours | The question is sent as text |
+| They did not, or the text fails | The `ticket_resolved` template, as before. Nothing is asked |
+| Plain YES (or haan, हाँ) as the reply to the question | Ticket Closed, recorded as confirmed by the guest |
+| Plain NO (or nahi, नहीं) | Ticket Reopened, and the assignee is told |
+| Anything else, or we have sent another message since | Normal chat. The ticket is not changed |
+
+Complaint tickets are never asked about. A photo sent with `DONE` shows on the ticket in Operations (Twilio photos only).

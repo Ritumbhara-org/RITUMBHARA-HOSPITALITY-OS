@@ -8,6 +8,7 @@ import { formatDistanceToNow, isPast, addMinutes, differenceInMinutes } from "da
 import { AlertCircle, Clock, CheckCircle2, User, Wrench, Building, History, TimerReset } from "lucide-react"
 import { TicketStatus } from "@prisma/client"
 import { format } from "date-fns"
+import { isTwilioMedia, photoLinks } from "@/lib/tickets/photos"
 import { useTr } from "@/components/i18n/language-provider"
 
 function mapCategoryToDepartment(category: string): string {
@@ -155,6 +156,7 @@ export function TicketDetailsModal({
   }
 
   const isAutoTask = !!ticket.isAutoTask;
+  const photos = photoLinks(ticket.attachments).flatMap((link, i) => (isTwilioMedia(link) ? [`/api/tickets/${ticket.id}/photos/${i}`] : []));
 
   // Calculate assignee display name safely outside of JSX
   let assigneeDisplayName = ticket.assignedToId;
@@ -307,6 +309,20 @@ export function TicketDetailsModal({
             </div>
           </div>
           
+          {photos.length > 0 && (
+            <div className="pt-4 border-t border-border/40">
+              <h4 className="font-semibold text-sm mb-3">{tr("Staff photos")}</h4>
+              <div className="flex flex-wrap gap-3">
+                {photos.map((src) => (
+                  <a key={src} href={src} target="_blank" rel="noreferrer">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={src} alt={tr("Photo sent by staff")} className="h-40 rounded-xl border border-border/40 object-cover" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Audit Logs Timeline */}
           {ticket.auditLogs && ticket.auditLogs.length > 0 && (
             <div className="pt-4 border-t border-border/40">

@@ -124,7 +124,10 @@ test("code scan: every Twilio client creation is in a guarded sender, after the 
     }
   };
   for (const d of ["app", "lib", "components"]) walk(path.join(root, d));
-  const creators = files.filter((f) => /\btwilio\s*\(|api\.twilio\.com|\.messages\.create\s*\(/.test(fs.readFileSync(f, "utf8")));
+  // Names Twilio's media address to check staff photo links. It must stay unable to send.
+  const reader = path.join(root, "lib/tickets/photos.ts");
+  assert.doesNotMatch(fs.readFileSync(reader, "utf8"), /\btwilio\s*\(|\.create\s*\(|\bfetch\s*\(|\bimport\b/);
+  const creators = files.filter((f) => f !== reader && /\btwilio\s*\(|api\.twilio\.com|\.messages\.create\s*\(/.test(fs.readFileSync(f, "utf8")));
   const rel = creators.map((f) => path.relative(root, f)).sort();
   assert.deepEqual(rel, ["lib/feedback/transport.ts", "lib/long-stay/server.ts", "lib/loyalty/notify.ts", "lib/whatsapp/client.ts"]);
   for (const f of creators) {
