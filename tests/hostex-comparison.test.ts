@@ -188,8 +188,29 @@ test("signed out, not set up, or failing: no report, and nothing sensitive in th
   assert.ok(!off.ok && /RECONCILE_DATABASE_URL/.test(off.message))
 })
 
+test("invented data: only on a preview with no real settings, and it contacts nobody", async () => {
+  const { inventedDataOnly } = await import("../lib/reconcile/invented")
+  assert.equal(inventedDataOnly({ VERCEL_ENV: "preview" }), true)
+  for (const env of [{}, { VERCEL_ENV: "production" }, { VERCEL_ENV: "development" }, { VERCEL_ENV: "preview", HOSTEX_READONLY_TOKEN: "x" }, { VERCEL_ENV: "preview", RECONCILE_DATABASE_URL: "x" }]) assert.equal(inventedDataOnly(env), false)
+  const { runComparison } = (await import(mod("lib/reconcile/run.ts"))) as typeof import("../lib/reconcile/run")
+  hostex(() => reply({}))
+  delete process.env.HOSTEX_READONLY_TOKEN
+  delete process.env.RECONCILE_DATABASE_URL
+  process.env.VERCEL_ENV = "preview"
+  try {
+    signedIn = false
+    await assert.rejects(runComparison(), /Not signed in/)
+    signedIn = true
+    const r = await runComparison() // the database client throws in this test, so reaching it would fail
+    assert.ok(r.ok && r.invented)
+    assert.equal(calls.length, 0)
+    const { report } = r
+    for (const list of [report.missingInOs, report.notInHostex, report.differences, report.multiRoom, report.noCode, report.unconfirmedDepartures, report.sharedGuests, report.mapping, report.nights]) assert.ok(list.length > 0, "every section has an example")
+  } finally { delete process.env.VERCEL_ENV }
+})
+
 test("the code has no way to write, sync, message or touch loyalty", () => {
-  const files = ["lib/reconcile/hostex-readonly.ts", "lib/reconcile/os-readonly.ts", "lib/reconcile/compare.ts", "lib/reconcile/run.ts", "lib/reconcile/days.ts", "components/reconcile/comparison-report.tsx", "app/(dashboard)/reservations/hostex-comparison/page.tsx"]
+  const files = ["lib/reconcile/hostex-readonly.ts", "lib/reconcile/os-readonly.ts", "lib/reconcile/compare.ts", "lib/reconcile/run.ts", "lib/reconcile/days.ts", "lib/reconcile/invented.ts", "components/reconcile/comparison-report.tsx", "app/(dashboard)/reservations/hostex-comparison/page.tsx"]
   const allowed = [/^react$/, /^next$/, /^@prisma\/client$/, /^@\/lib\/(reconcile\/|auth\/guard$|utils\/phone$|hostex\/(map|guest-audit)$|db\/preview-isolation$)/, /^@\/components\/reconcile\//, /^\.\//]
   for (const file of files) {
     const code = fs.readFileSync(path.join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "")

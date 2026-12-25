@@ -33,7 +33,7 @@ const Rows = ({ rows, last }: { rows: Row[]; last: string }) => (
   <Table head={["Record", "Unit", "Stay", last]} rows={rows.map((r) => [r.ref, r.unit, r.stay, r.note])} />
 )
 
-export function ComparisonReport({ action, missing, result }: { action: string; missing: string[]; result: ComparisonResult | null }) {
+export function ComparisonReport({ invented, action, missing, result }: { invented: boolean; action: string; missing: string[]; result: ComparisonResult | null }) {
   return (
     <div className="space-y-5">
       <header className="space-y-1">
@@ -43,13 +43,19 @@ export function ComparisonReport({ action, missing, result }: { action: string; 
         </p>
       </header>
 
+      {invented && (
+        <p role="status" className="rounded-lg border-2 border-destructive p-3 text-sm font-semibold">
+          Invented data. This preview is not connected to Hostex or to the OS bookings, and every booking below is made up.
+        </p>
+      )}
+
       {missing.length > 0 ? (
         <p role="status" className="rounded-lg border p-3 text-sm">Not set up on this deployment. Missing: {missing.join(", ")}.</p>
       ) : (
         <form method="get" action={action}>
           <input type="hidden" name="run" value="1" />
           <button type="submit" className="rounded-md border px-4 py-2 text-sm font-medium">Run comparison</button>
-          <span className="ml-3 text-sm text-muted-foreground">Takes up to a minute.</span>
+          <span className="ml-3 text-sm text-muted-foreground">{invented ? "Uses invented data." : "Takes up to a minute."}</span>
         </form>
       )}
 
@@ -59,12 +65,12 @@ export function ComparisonReport({ action, missing, result }: { action: string; 
   )
 }
 
-function Results({ report: r, ranAt, requests, changedWhileReading }: Extract<ComparisonResult, { ok: true }>) {
+function Results({ report: r, ranAt, requests, changedWhileReading, invented }: Extract<ComparisonResult, { ok: true }>) {
   const t = r.totals
   return (
     <div className="space-y-4">
       <p className="text-sm">
-        Read on {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(ranAt)} IST, with {requests} booking requests to Hostex.
+        Read on {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(ranAt)} IST, {invented ? "with no request to Hostex" : `with ${requests} booking requests to Hostex`}.
       </p>
       {changedWhileReading && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">A booking arrived while this was running. Run it again before relying on the missing bookings.</p>}
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { ComparisonReport } from "@/components/reconcile/comparison-report"
 import { requireAdminPage } from "@/lib/auth/guard"
-import { missingSettings, runComparison } from "@/lib/reconcile/run"
+import { missingSettings, runComparison, showsInventedData } from "@/lib/reconcile/run"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 60
@@ -13,7 +13,8 @@ const PATH = "/reservations/hostex-comparison"
 export default async function HostexComparisonPage({ searchParams }: { searchParams: Promise<{ run?: string | string[] }> }) {
   await requireAdminPage(PATH)
   const run = (await searchParams).run === "1"
-  const missing = missingSettings()
+  const invented = showsInventedData()
+  const missing = invented ? [] : missingSettings()
   const result = run && missing.length === 0 ? await runComparison() : null
-  return <ComparisonReport action={PATH} missing={missing} result={result} />
+  return <ComparisonReport invented={invented} action={PATH} missing={missing} result={result} />
 }
