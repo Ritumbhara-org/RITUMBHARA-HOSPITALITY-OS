@@ -234,6 +234,8 @@ export const hi: Record<string, string> = {
   "In Progress": "काम चल रहा",
   "RESOLVED": "हल हो गया",
   "Resolved": "हल हो गया",
+  "Staff photos": "स्टाफ़ की फ़ोटो",
+  "Photo sent by staff": "स्टाफ़ की भेजी फ़ोटो",
   "VERIFIED": "पुष्टि हो गई",
   "CLOSED": "बंद",
   "Closed": "बंद",

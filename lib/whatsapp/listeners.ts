@@ -1,3 +1,4 @@
+import { FIX_CHECK, canAskByText, fixQuestion } from "@/lib/tickets/fix-check";
 import { eventBus, BookingEventPayload, TicketEventPayload } from "@/lib/events/bus";
 import { sendWhatsAppMessage } from "./client";
 import { sendOnce } from "./send-once";
@@ -326,17 +327,16 @@ export function initWhatsAppListeners() {
         };
         const messageContent = `Hi ${ticket.guest.name}, your request "${issue}" has been resolved by our team. Please let us know if you need anything else!`;
 
-        await sendOnce(`ticket_resolved:${ticket.id}:${statusChanges}`, () =>
-          sendWhatsAppMessage(
-            ticket.guest!.phone,
-            messageType,
-            messageContent,
-            templateName,
-            'Ticket',
-            ticket.id,
-            templateVariables
-          ),
-        );
+        const phone = ticket.guest.phone;
+        const guestName = ticket.guest.name;
+        await sendOnce(`ticket_resolved:${ticket.id}:${statusChanges}`, async () => {
+          // Within a day of the guest's last message we can ask them (lib/tickets/fix-check.ts).
+          if (await canAskByText(phone)) {
+            const asked = await sendWhatsAppMessage(phone, 'text', fixQuestion(guestName, issue), undefined, FIX_CHECK, ticket.id);
+            if (asked.success) return asked;
+          }
+          return sendWhatsAppMessage(phone, messageType, messageContent, templateName, 'Ticket', ticket.id, templateVariables);
+        });
         console.log(`[WhatsApp Listener] Sent ticket resolution notification for ticket ${ticket.id}`);
       }
     } catch (error) {

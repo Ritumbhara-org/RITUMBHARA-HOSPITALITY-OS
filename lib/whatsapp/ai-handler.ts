@@ -15,6 +15,7 @@ import { answerReference, expectReference, referenceConfirmed } from "@/lib/gues
 import { basicStayInfo, notYetReply } from "@/lib/guests/basic-info";
 import { roomSecrets, withoutCredentials } from "@/lib/guests/redact";
 import { raiseIdentityCheck } from "@/lib/guests/staff-check";
+import { answerFixCheck } from "@/lib/tickets/fix-check";
 import { AI_UNAVAILABLE } from "@/lib/safety/replies";
 
 const REOPEN_REFUSED =
@@ -68,6 +69,14 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
   // Without a real number there is nobody to identify, and blank stored numbers must not match a blank sender.
   if (!isSenderPhone(cleanedPhone)) return outcome;
   
+  // A plain YES or NO to "Is it fixed?" settles that ticket. The model is not asked.
+  const fixReply = await answerFixCheck(cleanedPhone, messageText);
+  if (fixReply) {
+    outcome.ticketed = true;
+    await reply(senderPhone, fixReply, false);
+    return outcome;
+  }
+
   // Never one record picked from several: see lib/guests/identity.ts.
   const identity = await resolveGuestIdentity(cleanedPhone);
   const isGuest = identity.kind !== "UNKNOWN";
