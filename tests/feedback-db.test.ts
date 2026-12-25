@@ -493,6 +493,39 @@ test("AI down: plain praise raises nothing, and a feedback nobody processed is s
   assert.equal(await prisma.ticket.count(), 1)
 })
 
+test("bell: a low rating's early bell shows the real summary once classification finishes", { skip }, async () => {
+  modelAnswer = () => verdict({ summary: "The bathroom was not clean." })
+  const f = await stored("The bathroom was dirty and the AC was loud", { rating: 2 })
+  await L.process.processFeedback(f.id, NOON)
+  const bells = await prisma.adminNotification.findMany({ where: { type: "FEEDBACK_COMPLAINT" } })
+  assert.equal(bells.length, 1)
+  assert.equal(bells[0].body, "The bathroom was not clean.")
+  assert.doesNotMatch(bells[0].body, /not been classified/)
+  assert.equal(bells[0].count, 1, "the text changed; it was not raised again")
+  assert.equal((await prisma.feedback.findUnique({ where: { id: f.id } })).classifyStatus, "DONE")
+})
+
+test("bell: placeholder stays while classification is down, is replaced when it recovers, and a read bell is left alone", { skip }, async () => {
+  modelAnswer = () => { throw new Error("groq unavailable") }
+  const f = await stored("Worst stay ever, nothing worked", { rating: 1 })
+  await L.process.processFeedback(f.id, NOON)
+  const bell = await prisma.adminNotification.findFirst({ where: { type: "FEEDBACK_COMPLAINT" } })
+  assert.match(bell.body, /not been classified yet/, "still true while the model is down")
+
+  const other = await stored("The AC rattled all night", { rating: 2 })
+  await L.process.processFeedback(other.id, NOON)
+  const bells = await prisma.adminNotification.findMany({ where: { type: "FEEDBACK_COMPLAINT" }, orderBy: { createdAt: "asc" } })
+  assert.equal(bells.length, 2)
+  await prisma.adminNotification.update({ where: { id: bells[0].id }, data: { readAt: NOON } })
+
+  modelAnswer = () => verdict({ summary: "The guest had a poor stay." })
+  await L.process.processPending(later(1))
+  const [read, unread] = await Promise.all(bells.map((b: { id: string }) => prisma.adminNotification.findUnique({ where: { id: b.id } })))
+  assert.match(read.body, /not been classified yet/, "a bell the team already read is not rewritten")
+  assert.equal(unread.body, "The guest had a poor stay.")
+  assert.equal(await prisma.adminNotification.count({ where: { type: "FEEDBACK_COMPLAINT" } }), 2)
+})
+
 test("a safety report is ticketed before the model is even asked", { skip }, async () => {
   let ticketsWhenAsked = -1
   const f = await stored("My laptop was stolen from the room")
