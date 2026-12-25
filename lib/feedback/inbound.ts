@@ -16,7 +16,6 @@ import { recordStayMessage } from "./record"
 import { matchStay } from "./stay-match"
 import { DAY, HOUR, MAX_REMINDERS, REQUEST_LIFETIME_MS, feedbackPhone, nextSendTime } from "./rules"
 import { isOptedOut, lockKey, optOut, type Tx } from "./store"
-import { isTestReservationId } from "./test-override"
 
 export const BUTTONS = { share: "fb_share", remind: "fb_remind", never: "fb_never" } as const
 export type FeedbackButton = keyof typeof BUTTONS
@@ -111,8 +110,7 @@ async function onButton(button: FeedbackButton, phone: string, input: InboundFee
     return { reply: already ? REPLIES.alreadyOptedOut : REPLIES.optedOut }
   }
   const found = await findRequest(phone, input.repliedToSid)
-  const isTest = isTestReservationId(found?.request.reservationId, now)
-  if (!found || (!isTest && !feedbackConfig().enabled)) return { reply: REPLIES.expired }
+  if (!found || !feedbackConfig().enabled) return { reply: REPLIES.expired }
   const { request } = found
   // Share still works after a submission: the guest may want to add to it, or someone else wrote it.
   if (request.status === "SUBMITTED" && button !== "share") return { reply: REPLIES.alreadySubmitted }
@@ -173,8 +171,7 @@ async function onFeedbackText(phone: string, text: string, input: InboundFeedbac
   if (!config.startAt || text.length < 1) return null
   const match = await matchStay(phone, input.repliedToSid, now)
   if (match.kind === "none" || match.kind === "live") return null
-  const isTest = match.kind !== "unclear" && isTestReservationId(match.stay.reservationId, now)
-  if (!config.enabled && !isTest) return null
+  if (!config.enabled) return null
   if (match.kind === "unclear") return toStaff(phone, text, input, match.asked)
 
   const { stay, quoted } = match
