@@ -11,7 +11,6 @@ import { statusCallbackFor } from "./delivery"
 import { CHECKIN_GRACE_MS, DAY, MAX_REMINDERS, REQUEST_LIFETIME_MS, checkoutEligibility, checkoutTime, feedbackPhone, inSendWindow, nextSendTime } from "./rules"
 import { isOptedOut, isUniqueViolation, lockKey, type Tx } from "./store"
 import { sendTemplate } from "./transport"
-import { isTestReservationId } from "./test-override"
 
 export const MAX_SEND_ATTEMPTS = 3
 const RETRY_DELAY_MS = 30 * 60 * 1000
@@ -22,8 +21,7 @@ export type CreateResult =
 
 export async function createRequestForReservation(reservationId: string, now: Date = new Date()): Promise<CreateResult> {
   const config = feedbackConfig()
-  const isTest = isTestReservationId(reservationId, now)
-  if (!isTest && !config.enabled) return { created: false, reason: "disabled" }
+  if (!config.enabled) return { created: false, reason: "disabled" }
   if (!config.startAt) return { created: false, reason: "disabled" }
 
   const reservation = await prisma.reservation.findUnique({
@@ -181,10 +179,7 @@ export type SendResult = "sent" | "skipped" | "rejected" | "unknown"
 /** Sends the message due for one request, if it is still due. Safe to call from two places at once. */
 export async function sendDue(requestId: string, now: Date = new Date()): Promise<SendResult> {
   const config = feedbackConfig()
-  const requestRow = await prisma.feedbackRequest.findUnique({ where: { id: requestId }, select: { reservationId: true } })
-  const isTest = isTestReservationId(requestRow?.reservationId, now)
-  if (!isTest && (!config.enabled || !inSendWindow(now))) return "skipped"
-  if (isTest && !inSendWindow(now)) return "skipped"
+  if (!config.enabled || !inSendWindow(now)) return "skipped"
   const claim = await claimSend(requestId, now)
   if (!claim) return "skipped"
 
