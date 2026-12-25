@@ -8,6 +8,7 @@ import type { PrismaClient } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { startOfDayIST } from "@/lib/hk/time"
 import { istDateTime, istDay } from "@/lib/hostex/map"
+import { isOverdue } from "@/lib/housekeeping/task-rules"
 import { loadLeads, STATUS_HEADER } from "@/lib/leads/service"
 import { LEAD_TABS, type Lead, type LeadsLoadResult } from "@/lib/leads/types"
 import { FINISHED_STATUSES } from "@/lib/tickets/ownership"
@@ -148,9 +149,8 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
   const horizon = new Date(today.getTime() + BLOCKED_DAYS * DAY_MS)
 
   const unfinished = { status: { notIn: [...FINISHED_STATUSES] } }
-  const openCleaning = { status: { not: "COMPLETED" as const } }
 
-  const [reservations, longStays, units, calendar, tickets, complaintFeedback, cleaning, cleaningOverdue] = await Promise.all([
+  const [reservations, longStays, units, calendar, tickets, complaintFeedback, cleaning] = await Promise.all([
     db.reservation.findMany({
       where: { status: { notIn: NOT_EXPECTED }, checkOut: { gte: start }, checkIn: { lt: horizon } },
       select: { unitId: true, checkIn: true, checkOut: true, status: true },
@@ -174,9 +174,14 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
       console.error("[daily-summary] feedback unavailable", (error as Error)?.name)
       return []
     }),
-    db.housekeepingTask.count({ where: openCleaning }),
-    // Overdue once its scheduled day has passed.
-    db.housekeepingTask.count({ where: { ...openCleaning, scheduledFor: { lt: start } } }),
+    // With the booking, which the overdue rule needs.
+    db.housekeepingTask.findMany({
+      where: { status: { not: "COMPLETED" } },
+      select: {
+        reservationId: true, status: true, startedAt: true, dueAt: true, unitId: true, propertyId: true,
+        reservation: { select: { status: true, unitId: true, propertyId: true, checkOut: true } },
+      },
+    }),
   ])
 
   const stays: Stay[] = [...reservations, ...longStays]
@@ -198,9 +203,10 @@ export async function getDailySummary(now: Date = new Date(), db: Db = prisma): 
     },
     openComplaints: complaints,
     pendingTasks: {
-      total: others.total + cleaning,
+      total: others.total + cleaning.length,
       tickets: others,
-      cleaning: { total: cleaning, overdue: cleaningOverdue },
+      // The same rule as the operations board and the overdue alerts.
+      cleaning: { total: cleaning.length, overdue: cleaning.filter((t) => isOverdue(t, t.reservation, now)).length },
     },
   }
 }

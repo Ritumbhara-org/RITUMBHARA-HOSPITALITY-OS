@@ -13,6 +13,7 @@ import type { Stay } from "../lib/dashboard/daily-summary"
 import { FakeGoogleSheets, HANDOFF_HEADERS, QUALIFIED_HEADERS, handoffRow, qualifiedRow, sampleSheet } from "./helpers/fake-google-sheets"
 import { createGoogleSheetsApi } from "../lib/leads/google-sheets"
 import { loadLeads as realLoadLeads } from "../lib/leads/service"
+import { dueTime } from "../lib/housekeeping/task-rules"
 import { makeTestPrisma, resetDb, TEST_DB_URL } from "./helpers/loyalty-db"
 
 const mod = (p: string) => pathToFileURL(path.resolve(__dirname, "..", p)).href
@@ -145,9 +146,20 @@ test("a unit is blocked only with a full closed calendar and no booking", async 
 
 // ---------- queries (recorded) ----------
 
-type Where = { category?: unknown; status?: unknown; slaDeadline?: unknown; scheduledFor?: unknown; checkIn?: unknown; checkOut?: unknown }
+// A cleaning task as the Week 9 sweep makes it: due 3 hours after the booked checkout.
+type Booking = { status: string; unitId: string; propertyId: string; checkOut: Date }
+function cleaningTask(checkOut: string, over: { task?: object; booking?: Partial<Booking> } = {}) {
+  const booked: Booking = { status: "CHECKED_OUT", unitId: "u1", propertyId: "p1", checkOut: ist(checkOut) }
+  return {
+    reservationId: "r1", status: "PENDING", startedAt: null, dueAt: dueTime(booked), unitId: "u1", propertyId: "p1",
+    reservation: { ...booked, ...over.booking }, ...over.task,
+  }
+}
+const oldTask = { ...cleaningTask("2026-10-20 11:00"), reservationId: null, dueAt: null, reservation: null }
+
+type Where = { category?: unknown; status?: unknown; slaDeadline?: unknown; checkIn?: unknown; checkOut?: unknown }
 const complaint = (id: string, category = "GUEST_COMPLAINT") => ({ id, category, slaDeadline: ist("2026-12-24 07:00") })
-function fakeDb(over: { tickets?: unknown[]; feedback?: { ticketId: string | null }[] | Error; units?: unknown[]; reservations?: Stay[]; longStays?: Stay[]; calendar?: unknown[] | Error } = {}) {
+function fakeDb(over: { tickets?: unknown[]; cleaning?: unknown[]; feedback?: { ticketId: string | null }[] | Error; units?: unknown[]; reservations?: Stay[]; longStays?: Stay[]; calendar?: unknown[] | Error } = {}) {
   const asked: { ticket: Where[]; feedback: Where[]; task: Where[]; reservation: Where[] } = { ticket: [], feedback: [], task: [], reservation: [] }
   const db = {
     reservation: { findMany: async (a: { where: Where }) => { asked.reservation.push(a.where); return over.reservations ?? [] } },
@@ -156,7 +168,7 @@ function fakeDb(over: { tickets?: unknown[]; feedback?: { ticketId: string | nul
     hostexCalendarDay: { groupBy: async () => { if (over.calendar instanceof Error) throw over.calendar; return over.calendar ?? [] } },
     ticket: { findMany: async ({ where }: { where: Where }) => { asked.ticket.push(where); return over.tickets ?? [] } },
     feedback: { findMany: async (a: { where: Where }) => { asked.feedback.push(a.where); if (over.feedback instanceof Error) throw over.feedback; return over.feedback ?? [] } },
-    housekeepingTask: { count: async ({ where }: { where: Where }) => { asked.task.push(where); return where.scheduledFor ? 4 : 5 } },
+    housekeepingTask: { findMany: async ({ where }: { where: Where }) => { asked.task.push(where); return over.cleaning ?? [] } },
   }
   return { db: db as never, asked }
 }
@@ -164,18 +176,54 @@ function fakeDb(over: { tickets?: unknown[]; feedback?: { ticketId: string | nul
 test("complaints and tasks: only unfinished work is asked for, and the overdue rules are applied", async () => {
   const { getDailySummary } = await load()
   const ticket = (id: string, slaDeadline: string) => ({ id, category: "MAINTENANCE", slaDeadline: ist(slaDeadline) })
-  const { db, asked } = fakeDb({ tickets: [complaint("c1"), complaint("c2"), ticket("t1", "2026-12-24 07:59"), ticket("t2", "2026-12-24 08:00"), ticket("t3", "2026-12-25 08:00")] })
+  const { db, asked } = fakeDb({ tickets: [complaint("c1"), complaint("c2"), ticket("t1", "2026-12-24 07:59"), ticket("t2", "2026-12-24 08:00"), ticket("t3", "2026-12-25 08:00")], cleaning: [cleaningTask("2026-12-23 11:00"), cleaningTask("2026-12-24 07:00"), oldTask] })
   const s = await getDailySummary(NOW, db)
   assert.equal(s.openComplaints, 2)
-  assert.deepEqual(s.pendingTasks, { total: 8, tickets: { total: 3, overdue: 1 }, cleaning: { total: 5, overdue: 4 } })
+  assert.deepEqual(s.pendingTasks, { total: 6, tickets: { total: 3, overdue: 1 }, cleaning: { total: 3, overdue: 1 } })
 
   const unfinished = { status: { notIn: ["RESOLVED", "VERIFIED", "CLOSED"] } } // so escalated and reopened tickets still count
   assert.deepEqual(asked.ticket, [unfinished])
   assert.deepEqual(asked.feedback, [{ isComplaint: true, ticket: unfinished }]) // the same complaints as the feedback banner
-  assert.deepEqual(asked.task, [
-    { status: { not: "COMPLETED" } },
-    { status: { not: "COMPLETED" }, scheduledFor: { lt: ist("2026-12-24 00:00") } },
-  ])
+  assert.deepEqual(asked.task, [{ status: { not: "COMPLETED" } }])
+})
+
+// The rule itself is isOverdue() in lib/housekeeping/task-rules.ts. An open task always stays in the total.
+async function cleaningAt(now: string, ...cleaning: unknown[]) {
+  const { getDailySummary } = await load()
+  const { pendingTasks } = await getDailySummary(ist(now), fakeDb({ cleaning }).db)
+  assert.equal(pendingTasks.total, cleaning.length)
+  assert.equal(pendingTasks.cleaning.total, cleaning.length)
+  return pendingTasks.cleaning.overdue
+}
+
+test("cleaning is overdue the same day, once 3 hours have passed since the booked checkout", async () => {
+  const task = cleaningTask("2026-12-24 11:00")
+  assert.equal(await cleaningAt("2026-12-24 13:59", task), 0)
+  assert.equal(await cleaningAt("2026-12-24 14:00", task), 0)
+  assert.equal(await cleaningAt("2026-12-24 14:01", task), 1)
+})
+
+test("after a late checkout, midnight alone does not make cleaning overdue", async () => {
+  const task = cleaningTask("2026-12-24 22:00")
+  assert.equal(await cleaningAt("2026-12-25 00:30", task), 0)
+  assert.equal(await cleaningAt("2026-12-25 01:00", task), 0)
+  assert.equal(await cleaningAt("2026-12-25 01:01", task), 1)
+})
+
+test("a task from before Week 9, without a booking, is counted but never overdue", async () => {
+  assert.equal(await cleaningAt("2026-12-24 14:01", oldTask, cleaningTask("2026-12-24 11:00")), 1)
+})
+
+test("cleaning not started is not overdue when its booking was cancelled, moved or extended", async () => {
+  const next = "2026-12-25 11:00"
+  assert.equal(await cleaningAt(next, cleaningTask("2026-12-24 11:00", { booking: { status: "CANCELLED" } })), 0)
+  assert.equal(await cleaningAt(next, cleaningTask("2026-12-24 11:00", { booking: { unitId: "u2" } })), 0)
+  assert.equal(await cleaningAt(next, cleaningTask("2026-12-24 11:00", { booking: { checkOut: ist("2026-12-26 11:00") } })), 0)
+})
+
+test("cleaning already started stays overdue even if its booking was cancelled", async () => {
+  const started = { status: "IN_PROGRESS", startedAt: ist("2026-12-24 12:00") }
+  assert.equal(await cleaningAt("2026-12-24 14:01", cleaningTask("2026-12-24 11:00", { task: started, booking: { status: "CANCELLED" } })), 1)
 })
 
 test("a SAFETY ticket linked to complaint feedback is a complaint, not a task", async () => {
@@ -474,10 +522,19 @@ test("the real queries give the same rules", { skip: !TEST_DB_URL && "LOYALTY_TE
     await feedback("f3", (await ticket("HOUSEKEEPING", "OPEN", past)).id, false)
     await feedback("f4", (await ticket("HOUSEKEEPING", "OPEN", past)).id, null)
     await ticket("OTHER", "CLOSED", past)
-    const clean = (status: string, scheduledFor: Date) => db.housekeepingTask.create({ data: { unitId: a.id, propertyId: property.id, type: "CHECKOUT_CLEAN", status, scheduledFor } })
-    await clean("PENDING", ist("2026-12-23 23:59"))
-    await clean("IN_PROGRESS", ist("2026-12-24 00:00"))
-    await clean("COMPLETED", ist("2026-12-20 12:00"))
+    // Bookings that ended before today, so they only matter to their cleaning tasks.
+    const clean = async (checkOut: string, over: { status?: string; booking?: string; old?: boolean; startedAt?: Date } = {}) => {
+      const booking = over.old ? null : await book(a.id, stay("2026-12-20 14:00", checkOut, over.booking ?? "CHECKED_OUT"))
+      await db.housekeepingTask.create({ data: {
+        unitId: a.id, propertyId: property.id, type: "CHECKOUT_CLEAN", status: over.status ?? "PENDING", scheduledFor: ist(checkOut),
+        startedAt: over.startedAt ?? null, reservationId: booking?.id ?? null, dueAt: booking ? dueTime(booking) : null,
+      } })
+    }
+    await clean("2026-12-23 11:00") // overdue
+    await clean("2026-12-23 11:00", { status: "IN_PROGRESS", startedAt: past, booking: "CANCELLED" }) // started, so still overdue
+    await clean("2026-12-23 11:00", { booking: "CANCELLED" })
+    await clean("2026-10-20 11:00", { old: true })
+    await clean("2026-12-23 11:00", { status: "COMPLETED" })
 
     assert.ok(closed.id)
     assert.deepEqual(await getDailySummary(NOW, db), {
@@ -486,7 +543,7 @@ test("the real queries give the same rules", { skip: !TEST_DB_URL && "LOYALTY_TE
       departures: { total: 1, checkedOut: 1 },
       occupancy: { percent: 50, bookedTonight: 1, units: 2, inHouseNow: 0, blockedUnits: 1 },
       openComplaints: 2,
-      pendingTasks: { total: 6, tickets: { total: 4, overdue: 3 }, cleaning: { total: 2, overdue: 1 } },
+      pendingTasks: { total: 8, tickets: { total: 4, overdue: 3 }, cleaning: { total: 4, overdue: 2 } },
     })
   } finally {
     await db.$disconnect()
