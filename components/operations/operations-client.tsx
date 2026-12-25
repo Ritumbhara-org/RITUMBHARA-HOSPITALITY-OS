@@ -17,6 +17,8 @@ import { TicketDetailsModal } from "./ticket-details-modal"
 import { useTr } from "@/components/i18n/language-provider"
 import { boardColumn } from "@/lib/tickets/board"
 
+const BOARD_REFRESH_MS = 10000
+
 type OperationStats = {
   total: number
   open: number
@@ -95,6 +97,22 @@ function OperationsClientContent({
       router.replace("/operations")
     }
   }, [searchParams, router, initialData])
+
+  // New tickets and status changes show without a reload. Paused in a hidden tab and while a window is open, so
+  // nothing changes under someone who is typing or choosing.
+  const paused = isDialogOpen || selectedTicket !== null
+  useEffect(() => {
+    if (paused) return
+    const refresh = () => {
+      if (document.visibilityState === "visible") router.refresh()
+    }
+    const timer = window.setInterval(refresh, BOARD_REFRESH_MS)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", refresh)
+    }
+  }, [paused, router])
 
   const filteredData = initialData.filter((ticket: any) => {
     // Search
