@@ -222,9 +222,13 @@ export async function flushOutbox(items: OutboxItem[]): Promise<{ sent: number; 
   return out
 }
 
+// Messages created before this are never retried. They failed while the Twilio account was inactive (6 Nov to 7 Dec 2026),
+// and a guest should not hear about them weeks later. Their rows are left exactly as they are.
+export const RETRY_CREATED_FROM = new Date("2026-12-08T00:00:00Z")
+
 export async function retryFailedNotifications(now = new Date()): Promise<number> {
   const rows = await prisma.loyaltyNotification.findMany({
-    where: { status: "FAILED", attempts: { lt: MAX_NOTIFICATION_ATTEMPTS }, updatedAt: { lt: new Date(now.getTime() - 10 * 60 * 1000) } },
+    where: { status: "FAILED", attempts: { lt: MAX_NOTIFICATION_ATTEMPTS }, createdAt: { gte: RETRY_CREATED_FROM }, updatedAt: { lt: new Date(now.getTime() - 10 * 60 * 1000) } },
     take: 50,
     orderBy: { createdAt: "asc" },
   })
