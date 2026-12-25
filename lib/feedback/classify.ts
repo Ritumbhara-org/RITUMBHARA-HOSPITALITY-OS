@@ -119,6 +119,15 @@ export function clearlyPositive(text: string, rating: number | null): boolean {
   return (rating !== null && rating >= 4) || PRAISE.test(text)
 }
 
+/**
+ * Cleans a model summary after the guest's name has been swapped for "the guest". "The Asha was unhappy" would
+ * otherwise read "The the guest was unhappy". Only small joining words are collapsed, so real repeats such as
+ * "very very" or "had had" are left alone.
+ */
+export function tidySummary(text: string): string {
+  return text.replace(/\b(the|a|an|and|of|to|is|was)(?:\s+\1)+\b/gi, "$1").replace(/\b(the guest)(?:\s+the guest)+\b/gi, "$1")
+}
+
 /** Removes contact details and the guest's name before text goes into tickets or email. */
 export function redact(text: string, guestName?: string | null): string {
   let out = text

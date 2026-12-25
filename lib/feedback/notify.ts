@@ -58,6 +58,27 @@ export async function notifyBell(feedbackId: string, now: Date = new Date()): Pr
   }
 }
 
+/**
+ * A low rating or an urgent word raises the bell before the model has answered, so it first carries the
+ * "not classified yet" placeholder. Once classification is done, swap in the real summary. Only the text of an
+ * unread bell changes: no new count, no new push, and a bell the team has already read is left alone.
+ */
+export async function refreshBell(feedbackId: string): Promise<void> {
+  const f = await load(feedbackId)
+  if (!f?.ticket || !f.bellNotifiedAt || f.classifyStatus !== "DONE") return
+  const draft = complaintFeedback({
+    ticketId: f.ticket.id,
+    priority: f.ticket.priority,
+    summary: f.ticket.subcategory === SAFETY_SUBCATEGORY ? null : f.summary,
+    propertyName: f.property.name,
+    propertyId: f.propertyId,
+  })
+  await prisma.adminNotification.updateMany({
+    where: { groupKey: draft.groupKey, type: draft.type, readAt: null, NOT: { body: draft.body } },
+    data: { body: draft.body },
+  })
+}
+
 export type EmailResult = "sent" | "skipped" | "failed" | "not_configured"
 
 export async function emailTeam(feedbackId: string, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<EmailResult> {

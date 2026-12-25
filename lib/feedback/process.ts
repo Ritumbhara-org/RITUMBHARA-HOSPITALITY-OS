@@ -7,10 +7,10 @@ import { prisma } from "@/lib/prisma"
 import { notifyAdmin } from "@/lib/notifications/service"
 import { complaintTicketFailed } from "@/lib/notifications/builders"
 import { resendConfigured } from "@/lib/inbox/email-send"
-import { classifyFeedback, clearlyPositive, redact } from "./classify"
+import { classifyFeedback, clearlyPositive, redact, tidySummary } from "./classify"
 import { feedbackConfig } from "./config"
 import { complaintPriority, ensureComplaintTicket, escalateTicket, isUrgent, refreshTicket, ticketDescription } from "./tickets"
-import { MAX_BELL_TRIES, MAX_EMAIL_ATTEMPTS, emailTeam, notifyBell } from "./notify"
+import { MAX_BELL_TRIES, MAX_EMAIL_ATTEMPTS, emailTeam, notifyBell, refreshBell } from "./notify"
 import { alertReview, flagForReview, submissionReasons } from "./review"
 import { REVIEW_REASONS, type ReviewReason } from "./review-reasons"
 import { lockKey, type Tx } from "./store"
@@ -29,7 +29,7 @@ type Room = Parameters<typeof roomSecrets>[0]
 
 /** A summary goes into tickets, alerts and email: never with a name, a code or a password in it. */
 function safeSummary(summary: string, guestName: string | undefined, room: Room): string {
-  const clean = redact(summary, guestName).slice(0, 400)
+  const clean = tidySummary(redact(summary, guestName)).slice(0, 400)
   return holdsCredential(clean, roomSecrets(room)) ? "See the feedback record." : clean
 }
 
@@ -129,6 +129,8 @@ async function isolated(label: string, feedbackId: string, step: () => Promise<u
 export async function followUp(feedbackId: string, now: Date = new Date()): Promise<void> {
   if (!(await raiseTicket(feedbackId, now))) return
   await isolated("bell", feedbackId, () => notifyBell(feedbackId, now))
+  // A bell that went out before classification finished gets the real summary once it exists.
+  await isolated("bell refresh", feedbackId, () => refreshBell(feedbackId))
   await isolated("email", feedbackId, () => emailTeam(feedbackId, now))
 }
 
