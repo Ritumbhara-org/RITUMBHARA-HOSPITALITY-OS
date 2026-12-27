@@ -24,9 +24,11 @@ export type WebsiteTraffic =
   | { ok: false; reason: "not_configured" | "failed" }
 
 interface Row { dimensionValues?: { value?: string }[]; metricValues?: { value?: string }[] }
-interface Report { metricHeaders?: { name?: string }[]; rows?: Row[] }
+interface Report { dimensionHeaders?: { name?: string }[]; metricHeaders?: { name?: string }[]; rows?: Row[] }
 
 // Seven full days up to yesterday, and the seven before. Google counts the days in the property's own time zone.
+// With more than one range Google adds a "dateRange" column holding each range's name. (Only ranges without a name are
+// called "date_range_0", "date_range_1".) A range where every number is 0 gets no row.
 export const TRAFFIC_REQUEST = {
   requests: [
     {
@@ -59,13 +61,15 @@ export function parseTraffic(body: unknown): Extract<WebsiteTraffic, { ok: true 
   if (!Array.isArray(reports) || headers(reports[0]) !== METRICS.join() || headers(reports[1]) !== "sessions") throw new Error("unexpected answer")
   const [totals, bySource] = reports
 
+  const rangeColumn = (totals.dimensionHeaders ?? []).findIndex((h) => h.name === "dateRange")
+  const rangeOf = (r: Row) => r.dimensionValues?.[rangeColumn]?.value ?? ""
   const range = (name: string): TrafficTotals | null => {
-    const row = totals.rows?.find((r) => r.dimensionValues?.[0]?.value === name)
+    const row = totals.rows?.find((r) => rangeOf(r) === name)
     if (!row) return null
     const [visitors, sessions, pageViews] = numbers(row, METRICS.length)
     return { visitors, sessions, pageViews }
   }
-  if ((totals.rows ?? []).some((r) => !["current", "previous"].includes(r.dimensionValues?.[0]?.value ?? ""))) throw new Error("unexpected answer")
+  if ((totals.rows ?? []).some((r) => !["current", "previous"].includes(rangeOf(r)))) throw new Error("unexpected answer")
 
   return {
     ok: true,

@@ -3,8 +3,8 @@
 // The log is its own Google Sheet (IMPLEMENTATION_LOG_SHEET_ID), kept apart from the leads Sheet because that one holds
 // guest phone numbers. The leads service account needs Viewer access to it, and only a read-only scope is asked for.
 
-import { createWorkloadIdentityTokenSource, readWorkloadIdentityConfig, SHEETS_READONLY_SCOPE } from "@/lib/leads/google-auth"
-import { createGoogleSheetsApi, type Grid, type SheetsApi } from "@/lib/leads/google-sheets"
+import { createWorkloadIdentityTokenSource, readWorkloadIdentityConfig, SHEETS_READONLY_SCOPE, type TokenSourceDeps } from "@/lib/leads/google-auth"
+import { createGoogleSheetsApi, type Grid } from "@/lib/leads/google-sheets"
 import { parseSheetId } from "@/lib/leads/service"
 
 export const LOG_TAB = "Implementation Log"
@@ -48,7 +48,9 @@ export function summariseLog(rows: Grid): Omit<Extract<ImplementationLog, { ok: 
 
 export interface LogDeps {
   env?: Record<string, string | undefined>
-  api?: SheetsApi
+  // Tests only: stand-ins for Google sign-in and for the network.
+  auth?: Pick<TokenSourceDeps, "getSubjectToken" | "createClient">
+  fetchImpl?: typeof fetch
 }
 
 export async function getImplementationLog(deps: LogDeps = {}): Promise<ImplementationLog> {
@@ -58,12 +60,14 @@ export async function getImplementationLog(deps: LogDeps = {}): Promise<Implemen
   if (!spreadsheetId || !wif.ok) return { ok: false, reason: "not_configured" }
 
   try {
-    const api = deps.api ?? createGoogleSheetsApi({
+    const api = createGoogleSheetsApi({
       spreadsheetId,
       tokenSource: createWorkloadIdentityTokenSource(wif.config, {
+        ...deps.auth,
         scope: SHEETS_READONLY_SCOPE,
         log: (event, detail) => console.error("[dashboard] implementation log " + event, detail),
       }),
+      fetchImpl: deps.fetchImpl,
     })
     const [rows] = await api.batchGet(["'" + LOG_TAB + "'"], "FORMATTED_VALUE")
     return { ok: true, ...summariseLog(rows), sheetUrl: "https://docs.google.com/spreadsheets/d/" + spreadsheetId + "/edit" }

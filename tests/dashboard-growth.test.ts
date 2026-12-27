@@ -9,7 +9,6 @@ import { pathToFileURL } from "node:url"
 import { createElement, type ReactElement } from "react"
 import { renderToReadableStream } from "react-dom/server"
 import { FakeGoogleSheets } from "./helpers/fake-google-sheets"
-import { createGoogleSheetsApi } from "../lib/leads/google-sheets"
 import {
   ANALYTICS_READONLY_SCOPE, clearGoogleAuthCache, createWorkloadIdentityTokenSource, SHEETS_READONLY_SCOPE, SHEETS_SCOPE,
 } from "../lib/leads/google-auth"
@@ -38,11 +37,18 @@ const ENV = { ...WIF, GA4_PROPERTY_ID: "123456789", IMPLEMENTATION_LOG_SHEET_ID:
 
 const loadTraffic = () => import("../lib/dashboard/website-traffic")
 const row = (dimension: string, ...values: (string | number)[]) => ({ dimensionValues: [{ value: dimension }], metricValues: values.map((v) => ({ value: String(v) })) })
+// Google's shape for batchRunReports: the "dateRange" column it adds is named in dimensionHeaders, and an empty report
+// keeps its headers but has no "rows" or "rowCount".
+const report = (dimension: string, metrics: string[], rows?: unknown[]) => ({
+  dimensionHeaders: [{ name: dimension }],
+  metricHeaders: metrics.map((name) => ({ name, type: "TYPE_INTEGER" })),
+  ...(rows?.length ? { rows, rowCount: rows.length } : {}),
+  metadata: { currencyCode: "INR", timeZone: "Asia/Calcutta" },
+  kind: "analyticsData#runReport",
+})
 const answer = (totals?: unknown[], sources?: unknown[]) => ({
-  reports: [
-    { metricHeaders: ["activeUsers", "sessions", "screenPageViews"].map((name) => ({ name })), rows: totals },
-    { metricHeaders: [{ name: "sessions" }], rows: sources },
-  ],
+  reports: [report("dateRange", ["activeUsers", "sessions", "screenPageViews"], totals), report("sessionDefaultChannelGroup", ["sessions"], sources)],
+  kind: "analyticsData#batchRunReports",
 })
 
 async function askGoogle(reply: () => Response | Promise<Response>, env: Record<string, string | undefined> = ENV) {
@@ -75,6 +81,67 @@ test("traffic: visitors, sessions, page views and top sources for two full weeks
   assert.equal(calls[0].auth, "Bearer tok")
   const [totals] = JSON.parse(calls[0].body).requests
   assert.deepEqual(totals.dateRanges.map((r: { startDate: string; endDate: string }) => [r.startDate, r.endDate]), [["7daysAgo", "yesterday"], ["14daysAgo", "8daysAgo"]])
+})
+
+// Written out in full, as Google documents it, so the parser is not only checked against the helper above.
+const FULL_ANSWER = `{
+  "reports": [
+    {
+      "dimensionHeaders": [{ "name": "dateRange" }],
+      "metricHeaders": [
+        { "name": "activeUsers", "type": "TYPE_INTEGER" },
+        { "name": "sessions", "type": "TYPE_INTEGER" },
+        { "name": "screenPageViews", "type": "TYPE_INTEGER" }
+      ],
+      "rows": [
+        { "dimensionValues": [{ "value": "current" }], "metricValues": [{ "value": "214" }, { "value": "268" }, { "value": "731" }] },
+        { "dimensionValues": [{ "value": "previous" }], "metricValues": [{ "value": "187" }, { "value": "0" }, { "value": "640" }] }
+      ],
+      "rowCount": 2,
+      "metadata": { "currencyCode": "INR", "timeZone": "Asia/Calcutta" },
+      "kind": "analyticsData#runReport"
+    },
+    {
+      "dimensionHeaders": [{ "name": "sessionDefaultChannelGroup" }],
+      "metricHeaders": [{ "name": "sessions", "type": "TYPE_INTEGER" }],
+      "rows": [
+        { "dimensionValues": [{ "value": "Organic Search" }], "metricValues": [{ "value": "141" }] },
+        { "dimensionValues": [{ "value": "Direct" }], "metricValues": [{ "value": "96" }] },
+        { "dimensionValues": [{ "value": "Organic Social" }], "metricValues": [{ "value": "31" }] }
+      ],
+      "rowCount": 5,
+      "metadata": { "currencyCode": "INR", "timeZone": "Asia/Calcutta" },
+      "kind": "analyticsData#runReport"
+    }
+  ],
+  "kind": "analyticsData#batchRunReports"
+}`
+
+test("traffic: a full Google answer, with the ranges under the names we asked for", async () => {
+  const { result, calls } = await askGoogle(() => new Response(FULL_ANSWER, { headers: { "Content-Type": "application/json; charset=UTF-8" } }))
+  assert.deepEqual(result, {
+    ok: true,
+    current: { visitors: 214, sessions: 268, pageViews: 731 },
+    previous: { visitors: 187, sessions: 0, pageViews: 640 },
+    sources: [{ name: "Organic Search", sessions: 141 }, { name: "Direct", sessions: 96 }, { name: "Organic Social", sessions: 31 }],
+  })
+  // Google's rule: every range is named, and no name starts with "date_range_" or "RESERVED_".
+  const names = JSON.parse(calls[0].body).requests[0].dateRanges.map((r: { name?: string }) => r.name)
+  assert.deepEqual(names, ["current", "previous"])
+})
+
+test("traffic: the week is read from the dateRange column, wherever it is", async () => {
+  const { parseTraffic } = await loadTraffic()
+  const two = (range: string, ...n: number[]) => ({ dimensionValues: [{ value: "(other)" }, { value: range }], metricValues: n.map((v) => ({ value: String(v) })) })
+  const body = answer([two("previous", 1, 2, 3), two("current", 4, 5, 6)])
+  body.reports[0].dimensionHeaders.unshift({ name: "platform" })
+  assert.deepEqual(parseTraffic(body).current, { visitors: 4, sessions: 5, pageViews: 6 })
+  // Without that column the weeks could be mixed up, so it is unavailable.
+  const noColumn = answer([row("current", 1, 1, 1)])
+  noColumn.reports[0].dimensionHeaders = []
+  assert.throws(() => parseTraffic(noColumn))
+  // Google uses these names only when a range was sent without one, which this request never does.
+  assert.throws(() => parseTraffic(answer([row("date_range_0", 1, 1, 1), row("date_range_1", 1, 1, 1)])))
 })
 
 test("traffic: a week Google has nothing for is empty, not zero", async () => {
@@ -163,16 +230,24 @@ test("the real feedback query", { skip: !TEST_DB_URL && "LOYALTY_TEST_DATABASE_U
 
 // ---------- Implementation Log ----------
 
-const HEADERS = ["Log ID", "Date", "Area", "Change", "Status", "Evidence", "Result", "Entry type", "Logged on", "Notes"]
-const entry = (id: string, date: string, change: string, status: string, type = "Live") => [id, date, "SEO", change, status, "", "", type, "2026-12-27", ""]
+const HEADERS = ["Log ID", "Date", "Area", "Change", "Status", "System", "Evidence", "Result", "Entry type", "Logged on", "Notes"]
+const entry = (id: string, date: string, change: string, status: string, type = "Live") => [id, date, "SEO", change, status, "Website", "", "", type, "2026-12-27", ""]
 
 async function readLog(rows: string[][], over: { tab?: string; status?: number; failAuth?: boolean } = {}) {
   const { getImplementationLog } = await import("../lib/dashboard/implementation-log")
   const sheet = new FakeGoogleSheets(SHEET_ID).addTab(over.tab ?? "Implementation Log", rows)
   if (over.status) sheet.failAlways = { match: "get", status: over.status }
-  sheet.failAuth = over.failAuth ?? false
-  const result = await getImplementationLog({ env: ENV, api: createGoogleSheetsApi({ spreadsheetId: SHEET_ID, tokenSource: sheet.tokenSource(), fetchImpl: sheet.fetch }) })
-  assert.ok(sheet.calls.every((c) => c.method === "GET"), "the log is only ever read")
+  // The real sign-in and Sheets code run. Only Google itself is replaced.
+  clearGoogleAuthCache()
+  const scopes: unknown[] = []
+  const createClient = (options: { scopes?: unknown }) => {
+    scopes.push(options.scopes)
+    return { getAccessToken: async () => { if (over.failAuth) throw new Error("denied"); return { token: "fake-token-1" } } }
+  }
+  const result = await getImplementationLog({ env: ENV, auth: { createClient: createClient as never }, fetchImpl: sheet.fetch })
+  clearGoogleAuthCache()
+  assert.deepEqual(scopes, [["https://www.googleapis.com/auth/spreadsheets.readonly"]], "Viewer access is enough")
+  assert.ok(sheet.calls.length <= 1 && sheet.calls.every((c) => c.method === "GET" && c.url.includes("/values:batchGet?")), "one read, no writes")
   return result
 }
 
