@@ -17,7 +17,7 @@ const COLORS = {
   orange: "bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400",
 }
 
-function Card({ href, title, value, lines, icon: Icon, color, muted }: {
+export function Card({ href, title, value, lines, icon: Icon, color, muted }: {
   href: string
   title: string
   value: string
@@ -29,6 +29,7 @@ function Card({ href, title, value, lines, icon: Icon, color, muted }: {
   return (
     <Link
       href={href}
+      {...(href.startsWith("https://") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
       className="min-w-0 rounded-2xl border bg-card p-3.5 shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:p-4"
     >
       <div className="mb-2 flex items-start justify-between gap-2">

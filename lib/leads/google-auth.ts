@@ -20,6 +20,9 @@ if (typeof window !== "undefined") {
 }
 
 export const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
+// Narrower scopes for the dashboard, which only reads.
+export const SHEETS_READONLY_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
+export const ANALYTICS_READONLY_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 const STS_TOKEN_URL = "https://sts.googleapis.com/v1/token"
 const JWT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:jwt"
 
@@ -65,10 +68,11 @@ export function readWorkloadIdentityConfig(
   return missing.length ? { ok: false, missing } : { ok: true, config }
 }
 
-// The external-account settings from Vercel's "Connect to Google Cloud" guide, scoped to Google Sheets.
+// The external-account settings from Vercel's "Connect to Google Cloud" guide, scoped to Google Sheets unless told otherwise.
 export function externalAccountOptions(
   config: WorkloadIdentityConfig,
   getSubjectToken: () => Promise<string>,
+  scope: string = SHEETS_SCOPE,
 ): ExternalAccountClientOptions {
   return {
     type: "external_account",
@@ -80,7 +84,7 @@ export function externalAccountOptions(
     token_url: STS_TOKEN_URL,
     service_account_impersonation_url:
       "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + config.serviceAccountEmail + ":generateAccessToken",
-    scopes: [SHEETS_SCOPE],
+    scopes: [scope],
     subject_token_supplier: { getSubjectToken },
   }
 }
@@ -108,9 +112,10 @@ export interface TokenSourceDeps {
   getSubjectToken?: () => Promise<string>
   createClient?: (options: ExternalAccountClientOptions) => Pick<BaseExternalAccountClient, "getAccessToken"> | null
   log?: (event: string, detail: Record<string, unknown>) => void
+  scope?: string // default SHEETS_SCOPE
 }
 
-// One client per configuration per server instance, so google-auth-library's token cache is reused.
+// One client per configuration and scope per server instance, so google-auth-library's token cache is reused.
 const clients = new Map<string, Pick<BaseExternalAccountClient, "getAccessToken">>()
 
 export function clearGoogleAuthCache() {
@@ -118,7 +123,8 @@ export function clearGoogleAuthCache() {
 }
 
 export function createWorkloadIdentityTokenSource(config: WorkloadIdentityConfig, deps: TokenSourceDeps = {}): AccessTokenSource {
-  const key = [config.projectNumber, config.poolId, config.providerId, config.serviceAccountEmail].join("|")
+  const scope = deps.scope || SHEETS_SCOPE
+  const key = [config.projectNumber, config.poolId, config.providerId, config.serviceAccountEmail, scope].join("|")
   const log = deps.log || ((event, detail) => console.error("[leads] " + event, detail))
   const fetchOidc = deps.getSubjectToken || (() => getVercelOidcToken())
   const create = deps.createClient || ((options: ExternalAccountClientOptions) => ExternalAccountClient.fromJSON(options))
@@ -137,7 +143,7 @@ export function createWorkloadIdentityTokenSource(config: WorkloadIdentityConfig
   function client() {
     let c = clients.get(key)
     if (!c) {
-      const made = create(externalAccountOptions(config, getSubjectToken))
+      const made = create(externalAccountOptions(config, getSubjectToken, scope))
       if (!made) throw new Error("external account client could not be created")
       // The project ID is informational for google-auth-library; no quota project header is sent.
       ;(made as { projectId?: string | null }).projectId = config.projectId
