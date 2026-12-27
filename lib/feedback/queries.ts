@@ -39,7 +39,7 @@ const include = {
   updates: { orderBy: { sequence: "asc" } },
 } as const
 
-const NEEDS_REVIEW = { reviewReasons: { isEmpty: false }, reviewedAt: null }
+export const NEEDS_REVIEW = { reviewReasons: { isEmpty: false }, reviewedAt: null }
 
 export async function feedbackOverview(f: FeedbackFilters) {
   const scope = f.property ? { propertyId: f.property } : {}

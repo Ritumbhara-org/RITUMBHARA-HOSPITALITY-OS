@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { Gaxios } from "gaxios"
 import { ExternalAccountClient, type ExternalAccountClientOptions } from "google-auth-library"
 import {
-  clearGoogleAuthCache, createWorkloadIdentityTokenSource, externalAccountOptions, SHEETS_SCOPE, type WorkloadIdentityConfig,
+  clearGoogleAuthCache, createWorkloadIdentityTokenSource, externalAccountOptions, ANALYTICS_READONLY_SCOPE, SHEETS_READONLY_SCOPE, SHEETS_SCOPE, type WorkloadIdentityConfig,
 } from "../lib/leads/google-auth"
 import { SheetsRequestError } from "../lib/leads/google-sheets"
 
@@ -99,6 +99,14 @@ test("exchanges the Vercel OIDC token at Google STS, impersonates the service ac
   assert.equal(await createWorkloadIdentityTokenSource(WIF, { getSubjectToken: async () => OIDC_TOKEN, createClient: g.createClient }).getAccessToken(), SHEETS_TOKEN)
   assert.equal(g.seen.length, 2)
   assert.equal(g.created.length, 1)
+})
+
+test("the dashboard's read-only scopes are what Google is asked for, never the leads' read-write one", async () => {
+  for (const scope of [SHEETS_READONLY_SCOPE, ANALYTICS_READONLY_SCOPE]) {
+    const g = fakeGoogle()
+    await createWorkloadIdentityTokenSource(WIF, { getSubjectToken: async () => OIDC_TOKEN, createClient: g.createClient, scope }).getAccessToken()
+    assert.deepEqual(JSON.parse(g.seen[1].body).scope, [scope])
+  }
 })
 
 test("no Vercel OIDC token (e.g. not running on Vercel): clear server-side error, Google is never called", async () => {

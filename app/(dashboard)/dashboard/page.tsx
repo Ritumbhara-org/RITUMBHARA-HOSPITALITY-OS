@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { DashboardClient } from "@/components/dashboard/dashboard-client"
 import { DailySummarySection } from "@/components/dashboard/daily-summary"
+import { GrowthSection } from "@/components/dashboard/growth-section"
 import { getDailySummary, NOT_EXPECTED, todayIST } from "@/lib/dashboard/daily-summary"
 import { requireAdminPage } from "@/lib/auth/guard"
 import { getTranslator } from "@/lib/i18n/server"
@@ -119,6 +120,7 @@ export default async function DashboardPage() {
         </Link>
       )}
       <DailySummarySection summary={summary} />
+      <GrowthSection />
       <DashboardClient data={dashboardData} />
     </>
   )
