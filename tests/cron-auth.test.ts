@@ -32,10 +32,11 @@ mock.module(mod("lib/operations/reminders.ts"), { namedExports: { processTeamRem
 mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: record("assignTicketRoundRobin") } })
 mock.module(mod("lib/housekeeping/checkout-tasks.ts"), { namedExports: { sweepCheckoutTasks: record("sweepCheckoutTasks", { enabled: true }) } })
 mock.module(mod("lib/housekeeping/overdue-alerts.ts"), { namedExports: { alertOverdueTasks: record("alertOverdueTasks", {}) } })
+mock.module(mod("lib/audits/monthly.ts"), { namedExports: { runMonthlyAudit: record("runMonthlyAudit", { status: "already_done", month: "2027-01" }) } })
 // `after()` only works inside a real request; here it records that background work was scheduled.
 mock.module("next/server", { namedExports: { ...realNextServer, after: (fn: () => unknown) => { work.push("after:scheduled"); void fn } } })
 
-const CRON_ROUTES = ["automations", "cleanup", "escalate-tickets", "housekeeping"]
+const CRON_ROUTES = ["automations", "cleanup", "escalate-tickets", "housekeeping", "seo-audit"]
 
 type Handler = (req: Request) => Promise<Response>
 async function handler(route: string): Promise<Handler> {
@@ -137,6 +138,7 @@ test("with the correct secret each cron route runs its job as before", async () 
     cleanup: ["prisma.whatsAppMessage.deleteMany"],
     "escalate-tickets": ["prisma.ticket.findMany"],
     housekeeping: ["sweepCheckoutTasks", "alertOverdueTasks"],
+    "seo-audit": ["runMonthlyAudit"],
   }
   for (const route of CRON_ROUTES) {
     work.length = 0

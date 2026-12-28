@@ -27,12 +27,14 @@ export interface SpreadsheetMeta {
 
 export type ValueRender = "FORMATTED_VALUE" | "UNFORMATTED_VALUE"
 
-// The three Sheets operations the Leads tab needs. Tests use an in-memory implementation of this interface.
+// The Sheets operations the OS needs. Tests use an in-memory implementation of this interface.
 export interface SheetsApi {
   spreadsheetId: string
   getMeta(): Promise<SpreadsheetMeta>
   batchGet(ranges: string[], render: ValueRender): Promise<Grid[]>
   batchUpdate(data: { range: string; values: CellValue[][] }[]): Promise<void>
+  /** Structured edits (add a tab, append rows). Google applies all of them or none. */
+  applyRequests(requests: Record<string, unknown>[]): Promise<void>
 }
 
 // Supplies OAuth access tokens for the Sheets scope. `reset` drops any cached credentials (called after a 401).
@@ -126,6 +128,11 @@ export function createGoogleSheetsApi(options: GoogleSheetsOptions): SheetsApi {
         method: "POST",
         body: JSON.stringify({ valueInputOption: "USER_ENTERED", data }),
       })
+    },
+
+    async applyRequests(requests) {
+      if (!requests.length) return
+      await call(":batchUpdate", { method: "POST", body: JSON.stringify({ requests }) })
     },
   }
 }
