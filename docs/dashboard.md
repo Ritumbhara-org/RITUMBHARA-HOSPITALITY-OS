@@ -32,4 +32,4 @@ A separate Sheet, because the leads Sheet holds guest phone numbers. The tab mus
 - The dashboard needs `Date` (yyyy-mm-dd), `Change`, `Status` and `Entry type`.
 - Status: `Recommended`, `Approved`, `Implemented`, `Measured`. The big number counts Implemented and Measured.
 - Entry type: `Live`, or `Retrospective` for an entry added later from records.
-- The monthly SEO audit adds `Recommended` rows and an `Audit Runs` tab (`docs/monthly-audits.md`).
+- The monthly SEO and UX audits add `Recommended` rows and an `Audit Runs` tab (`docs/monthly-audits.md`).

@@ -70,8 +70,8 @@ export interface AuditLogState {
   usedSheetIds: number[]
 }
 
-/** A Sheet that is not laid out as expected. The message is safe to show to an admin. */
-export class AuditLogError extends Error {}
+/** Something an admin can act on. The message is safe to show. */
+export class AuditError extends Error {}
 
 const text = (value: CellValue | undefined) => String(value ?? "").trim()
 
@@ -79,16 +79,16 @@ export async function readAuditLog(api: SheetsApi): Promise<AuditLogState> {
   const { tabs } = await api.getMeta()
   const logTab = tabs.find((t) => t.title === LOG_TAB)
   const runsTab = tabs.find((t) => t.title === RUNS_TAB)
-  if (!logTab) throw new AuditLogError(`The Sheet has no "${LOG_TAB}" tab.`)
+  if (!logTab) throw new AuditError(`The Sheet has no "${LOG_TAB}" tab.`)
 
   const ranges = [LOG_TAB, ...(runsTab ? [RUNS_TAB] : [])].map((title) => `'${title}'`)
   const [logRows, runRows = []] = await api.batchGet(ranges, "FORMATTED_VALUE")
 
   const logHeaders = (logRows[0] ?? []).map(text)
   const missing = LOG_COLUMNS.filter((name) => !logHeaders.includes(name))
-  if (missing.length) throw new AuditLogError(`The "${LOG_TAB}" tab is missing: ${missing.join(", ")}.`)
+  if (missing.length) throw new AuditError(`The "${LOG_TAB}" tab is missing: ${missing.join(", ")}.`)
   if (runRows.length && RUN_HEADERS.some((name, i) => text(runRows[0][i]) !== name)) {
-    throw new AuditLogError(`The column names in the "${RUNS_TAB}" tab were changed.`)
+    throw new AuditError(`The column names in the "${RUNS_TAB}" tab were changed.`)
   }
 
   const cell = (row: Grid[number], name: (typeof LOG_COLUMNS)[number]) => text(row[logHeaders.indexOf(name)])

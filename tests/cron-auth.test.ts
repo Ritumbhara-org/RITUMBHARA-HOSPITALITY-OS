@@ -208,8 +208,10 @@ const INTENTIONALLY_PUBLIC: Record<string, string> = {
   "app/api/member/referral/route.ts": "Member portal: the signed-in member adds a referral code (401 without a member session)",
 }
 
-// Machine-only routes that check their own secret first (no admin session). See tests/inbox-auth.test.ts.
+// Machine-only routes that check their own secret first (no admin session). See tests/inbox-auth.test.ts and
+// tests/ux-audit-route.test.ts.
 const SELF_AUTHENTICATED_MACHINE: Record<string, RegExp> = {
+  "app/api/audits/ux/route.ts": /^\s*const denied = guard\(request\)\s*\r?\n\s*if \(denied\) return denied/,
   "app/api/inbox/inbound-email/route.ts": /^\s*if \(!process\.env\.INBOX_WEBHOOK_SECRET\) \{[\s\S]{0,160}status: 503[\s\S]{0,40}\}\s*\r?\n\s*if \(!authorized\(request\)\) \{[\s\S]{0,120}status: 401/,
   "app/api/hostex/webhook/route.ts": /^\s*const secret = await resolveWebhookSecret\(\)\s*\r?\n\s*if \(!secret\) return [^\r\n]*status: 503[^\r\n]*\r?\n\s*\r?\n\s*if \(!verifyHostexSecret\([\s\S]{0,160}status: 401/,
 }
