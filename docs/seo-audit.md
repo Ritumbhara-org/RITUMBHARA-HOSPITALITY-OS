@@ -1,7 +1,7 @@
 # Website SEO Audit
 
 Admin-only tool that audits a public website and returns a score, prioritized issues and an AI-written action plan.
-Page: `/seo-audit` (sidebar: "Website Audit"). API: `POST /api/seo/audit`. The older property SEO generator at `/seo` is unchanged.
+Page: `/seo-audit` (sidebar: "SEO Audit"). API: `POST /api/seo/audit`. The older property SEO generator at `/seo` is unchanged.
 
 ## How it works
 1. `lib/seo/url-safety.ts` + `safe-fetch.ts` validate the URL and fetch pages safely (see Security).
@@ -12,7 +12,8 @@ Page: `/seo-audit` (sidebar: "Website Audit"). API: `POST /api/seo/audit`. The o
    leniently and validated item by item; invented URLs are dropped.
 5. If the AI step fails, the technical audit is still returned with a clear message.
 
-No database, no migration: audits are computed per request and not stored.
+No database, no migration: audits run from the page are computed per request and not stored. A monthly audit of our own
+website is recorded in the Implementation Log Sheet (`docs/monthly-audits.md`).
 
 ## Environment variables (set in Vercel, Production + Preview)
 | Variable | Required | Notes |

@@ -7,6 +7,8 @@ import { SheetsRequestError, type AccessTokenSource } from "../../lib/leads/goog
 type Raw = string | number | boolean
 interface Cell { formatted: string; raw: Raw }
 
+type FakeRequest = "meta" | "get" | "update" | "apply"
+
 export interface FakeCall { method: string; url: string; body?: string }
 
 export function istTextToSerial(text: string): number | null {
@@ -25,6 +27,20 @@ export function cellFrom(value: Raw): Cell {
     return { formatted: value, raw: value }
   }
   return { formatted: String(value), raw: value }
+}
+
+interface AppendedCell {
+  userEnteredValue?: { stringValue?: string; numberValue?: number }
+  userEnteredFormat?: { numberFormat: { type: string } }
+}
+
+// Typed cells keep their type: text stays text even when it looks like a formula or a date.
+function appendedCell({ userEnteredValue: v, userEnteredFormat: f }: AppendedCell): Cell {
+  if (v?.stringValue !== undefined) return { formatted: v.stringValue, raw: v.stringValue }
+  if (v?.numberValue === undefined) return { formatted: "", raw: "" }
+  if (!f) return { formatted: String(v.numberValue), raw: v.numberValue }
+  const wall = new Date(Math.round((v.numberValue - 25569) * 86400000)).toISOString()
+  return { formatted: f.numberFormat.type === "DATE" ? wall.slice(0, 10) : wall.slice(0, 19).replace("T", " "), raw: v.numberValue }
 }
 
 function colIndex(letters: string): number {
@@ -49,8 +65,8 @@ export class FakeGoogleSheets {
   // Set to make the token source fail the way lib/leads/google-auth.ts reports a Google sign-in failure.
   failAuth = false
   // Set to make the next matching request fail with this HTTP status.
-  failNext: { match: "meta" | "get" | "update"; status: number } | null = null
-  failAlways: { match: "meta" | "get" | "update"; status: number } | null = null
+  failNext: { match: FakeRequest; status: number } | null = null
+  failAlways: { match: FakeRequest; status: number } | null = null
 
   constructor(spreadsheetId = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd") {
     this.spreadsheetId = spreadsheetId
@@ -91,7 +107,7 @@ export class FakeGoogleSheets {
     }
   }
 
-  private fail(kind: "meta" | "get" | "update"): Response | null {
+  private fail(kind: FakeRequest): Response | null {
     const f = this.failNext && this.failNext.match === kind ? this.failNext : this.failAlways && this.failAlways.match === kind ? this.failAlways : null
     if (!f) return null
     if (f === this.failNext) this.failNext = null
@@ -153,6 +169,29 @@ export class FakeGoogleSheets {
         t.rows[r][c] = cellFrom(d.values[0][0])
       }
       return Response.json({ totalUpdatedCells: payload.data.length })
+    }
+
+    // Structured edits: tabs are added and rows appended after the last row with data. All requests apply, or none.
+    if (rest === ":batchUpdate" && method === "POST") {
+      const failed = this.fail("apply")
+      if (failed) return failed
+      const { requests } = JSON.parse(body || "{}") as { requests: Record<string, never>[] }
+      const next = new Map(Array.from(this.tabs, ([title, t]) => [title, { sheetId: t.sheetId, rows: t.rows.map((r) => r.slice()) }]))
+      for (const request of requests) {
+        const add = request.addSheet as { properties: { sheetId: number; title: string } } | undefined
+        const append = request.appendCells as { sheetId: number; rows: { values: AppendedCell[] }[] } | undefined
+        if (add) {
+          if (next.has(add.properties.title) || Array.from(next.values()).some((t) => t.sheetId === add.properties.sheetId)) return new Response("{}", { status: 400 })
+          next.set(add.properties.title, { sheetId: add.properties.sheetId, rows: [] })
+        } else if (append) {
+          const tab = Array.from(next.values()).find((t) => t.sheetId === append.sheetId)
+          if (!tab) return new Response("{}", { status: 400 })
+          while (tab.rows.length && tab.rows[tab.rows.length - 1].every((c) => c.formatted === "")) tab.rows.pop()
+          tab.rows.push(...append.rows.map((r) => r.values.map(appendedCell)))
+        } else return new Response("{}", { status: 400 })
+      }
+      this.tabs = next
+      return Response.json({ spreadsheetId: this.spreadsheetId, replies: requests.map(() => ({})) })
     }
 
     return new Response("{}", { status: 404 })

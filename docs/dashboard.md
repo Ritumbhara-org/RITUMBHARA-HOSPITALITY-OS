@@ -19,7 +19,7 @@ Both Google cards use the leads service account (`GCP_*`, see `lib/leads/google-
 | Variable | Value | Access the service account needs |
 |---|---|---|
 | `GA4_PROPERTY_ID` | The numeric property ID, not the `G-` tag ID | Viewer on the GA4 property. The Google Analytics Data API must be on in the Google Cloud project |
-| `IMPLEMENTATION_LOG_SHEET_ID` | Sheet ID or URL | Viewer on the Sheet |
+| `IMPLEMENTATION_LOG_SHEET_ID` | Sheet ID or URL | Viewer on the Sheet. Editor for the monthly audits (`docs/monthly-audits.md`) |
 
 Without them the cards say "not connected yet" and the rest of the page is unchanged.
 
@@ -32,3 +32,4 @@ A separate Sheet, because the leads Sheet holds guest phone numbers. The tab mus
 - The dashboard needs `Date` (yyyy-mm-dd), `Change`, `Status` and `Entry type`.
 - Status: `Recommended`, `Approved`, `Implemented`, `Measured`. The big number counts Implemented and Measured.
 - Entry type: `Live`, or `Retrospective` for an entry added later from records.
+- The monthly SEO and UX audits add `Recommended` rows and an `Audit Runs` tab (`docs/monthly-audits.md`).

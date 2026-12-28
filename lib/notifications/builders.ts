@@ -202,6 +202,18 @@ export function syncFailed(error: string | null | undefined): NotificationDraft 
   }
 }
 
+/** A monthly SEO or UX website audit did not finish, or its results could not be saved. */
+export function auditFailed(a: { agent: string; month: string; error: string }): NotificationDraft {
+  return {
+    type: "AUDIT_FAILED",
+    severity: "ACTION",
+    title: `Monthly ${a.agent} audit failed (${a.month})`,
+    body: clip(a.error, 250),
+    href: a.agent === "UX" ? "/ux-audit" : "/seo-audit",
+    groupKey: `audit-failed:${a.agent}:${a.month}`,
+  }
+}
+
 /** A complaint raised from post-stay feedback. No guest name or phone in the alert. */
 export function complaintFeedback(t: { ticketId: string; priority: string; summary?: string | null; propertyName: string; propertyId?: string | null }): NotificationDraft {
   return {

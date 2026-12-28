@@ -32,10 +32,11 @@ mock.module(mod("lib/operations/reminders.ts"), { namedExports: { processTeamRem
 mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: record("assignTicketRoundRobin") } })
 mock.module(mod("lib/housekeeping/checkout-tasks.ts"), { namedExports: { sweepCheckoutTasks: record("sweepCheckoutTasks", { enabled: true }) } })
 mock.module(mod("lib/housekeeping/overdue-alerts.ts"), { namedExports: { alertOverdueTasks: record("alertOverdueTasks", {}) } })
+mock.module(mod("lib/audits/monthly.ts"), { namedExports: { runMonthlyAudit: record("runMonthlyAudit", { status: "already_done", month: "2027-01" }) } })
 // `after()` only works inside a real request; here it records that background work was scheduled.
 mock.module("next/server", { namedExports: { ...realNextServer, after: (fn: () => unknown) => { work.push("after:scheduled"); void fn } } })
 
-const CRON_ROUTES = ["automations", "cleanup", "escalate-tickets", "housekeeping"]
+const CRON_ROUTES = ["automations", "cleanup", "escalate-tickets", "housekeeping", "seo-audit"]
 
 type Handler = (req: Request) => Promise<Response>
 async function handler(route: string): Promise<Handler> {
@@ -137,6 +138,7 @@ test("with the correct secret each cron route runs its job as before", async () 
     cleanup: ["prisma.whatsAppMessage.deleteMany"],
     "escalate-tickets": ["prisma.ticket.findMany"],
     housekeeping: ["sweepCheckoutTasks", "alertOverdueTasks"],
+    "seo-audit": ["runMonthlyAudit"],
   }
   for (const route of CRON_ROUTES) {
     work.length = 0
@@ -206,8 +208,10 @@ const INTENTIONALLY_PUBLIC: Record<string, string> = {
   "app/api/member/referral/route.ts": "Member portal: the signed-in member adds a referral code (401 without a member session)",
 }
 
-// Machine-only routes that check their own secret first (no admin session). See tests/inbox-auth.test.ts.
+// Machine-only routes that check their own secret first (no admin session). See tests/inbox-auth.test.ts and
+// tests/ux-audit-route.test.ts.
 const SELF_AUTHENTICATED_MACHINE: Record<string, RegExp> = {
+  "app/api/audits/ux/route.ts": /^\s*const denied = guard\(request\)\s*\r?\n\s*if \(denied\) return denied/,
   "app/api/inbox/inbound-email/route.ts": /^\s*if \(!process\.env\.INBOX_WEBHOOK_SECRET\) \{[\s\S]{0,160}status: 503[\s\S]{0,40}\}\s*\r?\n\s*if \(!authorized\(request\)\) \{[\s\S]{0,120}status: 401/,
   "app/api/hostex/webhook/route.ts": /^\s*const secret = await resolveWebhookSecret\(\)\s*\r?\n\s*if \(!secret\) return [^\r\n]*status: 503[^\r\n]*\r?\n\s*\r?\n\s*if \(!verifyHostexSecret\([\s\S]{0,160}status: 401/,
 }
