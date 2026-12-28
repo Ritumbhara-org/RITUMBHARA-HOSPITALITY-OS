@@ -23,6 +23,11 @@ logged, and the month counts as done. `Failed` runs log no issues and are tried 
 
 The two scores are not comparable: SEO is the share of checks passed, UX starts at 100 and loses points for each finding.
 
+## Where to see it
+`/ux-audit` and `/seo-audit` show the latest result, the open recommendations and every past run, read live from the two tabs
+(`lib/audits/history.ts`, read-only). A failure alert opens the page of the audit that failed. The findings are in English. The
+UX Agent's evidence and screenshots are not kept by the monthly run; start an audit in the UX Agent itself to see them.
+
 ## No duplicates
 Each row's Notes end with a key such as `Key: seo:thin_content` or `Key: ux:WA_MISSING`. **Do not remove it.** An issue is
 added only when:

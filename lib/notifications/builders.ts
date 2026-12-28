@@ -209,7 +209,7 @@ export function auditFailed(a: { agent: string; month: string; error: string }):
     severity: "ACTION",
     title: `Monthly ${a.agent} audit failed (${a.month})`,
     body: clip(a.error, 250),
-    href: "/dashboard",
+    href: a.agent === "UX" ? "/ux-audit" : "/seo-audit",
     groupKey: `audit-failed:${a.agent}:${a.month}`,
   }
 }
