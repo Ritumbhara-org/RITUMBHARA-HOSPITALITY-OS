@@ -378,3 +378,112 @@ test("loyalty job enrols existing guests and credits completed stays once", { sk
   assert.equal(m.points, 1000)
   assert.match(m.membershipNumber, /^RBM-\d+$/)
 })
+
+// ---------- the scheduled job as a whole ----------
+
+const JOB = new Date("2026-12-20T04:02:00Z")
+const phoneOf = (i: number) => "+9198" + String(10000000 + i)
+
+// Members enrolled earlier, last evaluated two days before the job. Returns their ids in order.
+async function seedMembers(n: number) {
+  const ids = Array.from({ length: n }, (_, i) => "m" + String(i).padStart(4, "0"))
+  await prisma.guest.createMany({ data: ids.map((id, i) => ({ id: "g-" + id, name: "Guest " + i, phone: phoneOf(i) })) })
+  await prisma.membership.createMany({
+    data: ids.map((id, i) => ({ id, guestId: "g-" + id, phone: phoneOf(i), name: "Guest " + i, membershipNumber: "RBM-T" + i, referralCode: "RBT" + i, tierEvaluatedAt: daysAgo(2, JOB) })),
+  })
+  return ids
+}
+const failedMessage = (id: string, membershipId: string, to: string) =>
+  prisma.loyaltyNotification.create({
+    data: { id, membershipId, kind: "POINTS_CREDITED", dedupeKey: "POINTS_CREDITED:" + id, to, body: "b", variables: {}, status: "FAILED", attempts: 1, createdAt: daysAgo(1, JOB), updatedAt: daysAgo(1, JOB) },
+  })
+const evaluatedAt = (at: Date) => prisma.membership.count({ where: { tierEvaluatedAt: at } })
+// Everything that must stay the same when the job runs again.
+async function ledgerState() {
+  const [points, allocations, messages, tiers] = await Promise.all([
+    prisma.pointTransaction.findMany({ select: { idempotencyKey: true, amount: true }, orderBy: { idempotencyKey: "asc" } }),
+    prisma.pointAllocation.count(),
+    prisma.loyaltyNotification.findMany({ select: { dedupeKey: true, status: true, attempts: true }, orderBy: { dedupeKey: "asc" } }),
+    prisma.memberTierHistory.count(),
+  ])
+  return { points, allocations, messages, tiers, sent: sent.length }
+}
+const noDuplicateMessages = () => {
+  const keys = sent.map((s) => s.kind + "|" + s.to)
+  assert.equal(new Set(keys).size, keys.length, "each message was sent once")
+}
+
+test("loyalty job evaluates 800 members in one run; running it again changes nothing", { skip }, async () => {
+  const ids = await seedMembers(800)
+  for (const id of ids.slice(0, 50)) await stay({ id: "g-" + id }, { amount: 13000, checkOut: daysAgo(3, JOB) }) // RockStar
+  await failedMessage("waiting", ids[799], phoneOf(799))
+
+  const run1 = await L.jobs.runLoyaltyJobs(JOB)
+  assert.deepEqual(run1.bookings, { earned: 50, adjusted: 0, reversed: 0 })
+  assert.equal(run1.notificationRetries, 1)
+  assert.equal(await evaluatedAt(JOB), 800)
+  assert.equal(await prisma.membership.count({ where: { tier: "ROCKSTAR" } }), 50)
+  assert.equal(sent.length, 50 + 50 + 1) // points credited, tier upgrade, the retried message
+  noDuplicateMessages()
+
+  const before = await ledgerState()
+  const run2 = await L.jobs.runLoyaltyJobs(JOB)
+  assert.deepEqual([run2.bookings, run2.notificationRetries, run2.tierChanges], [{ earned: 0, adjusted: 0, reversed: 0 }, 0, 0])
+  assert.deepEqual(await ledgerState(), before)
+})
+
+test("loyalty job stopped during the tier step: retries were already sent and the next run finishes the rest", { skip }, async (t) => {
+  const ids = await seedMembers(40)
+  for (const id of ids.slice(0, 5)) await stay({ id: "g-" + id }, { amount: 13000, checkOut: daysAgo(3, JOB) })
+  await failedMessage("waiting", ids[39], phoneOf(39))
+
+  // 5 transactions for the stays, 10 for tiers. The 16th is rolled back and never returns, like a function that is killed.
+  const original = prisma.$transaction.bind(prisma)
+  let calls = 0
+  let killed = () => {}
+  const stopped = new Promise<void>((resolve) => (killed = resolve))
+  const patched = t.mock.method(prisma, "$transaction", async (fn: any, opts: any) => {
+    if (++calls <= 15) return original(fn, opts)
+    await original(async (tx: any) => {
+      await fn(tx)
+      throw new Error("killed")
+    }, opts).catch(() => {})
+    killed()
+    return new Promise(() => {})
+  })
+  void L.jobs.runLoyaltyJobs(JOB)
+  await stopped
+  patched.mock.restore()
+
+  assert.equal(await evaluatedAt(JOB), 15)
+  assert.equal((await prisma.loyaltyNotification.findUnique({ where: { id: "waiting" } })).status, "SENT")
+  const before = await ledgerState()
+
+  const next = new Date(JOB.getTime() + 60000)
+  const run2 = await L.jobs.runLoyaltyJobs(next)
+  assert.deepEqual(run2.bookings, { earned: 0, adjusted: 0, reversed: 0 })
+  assert.equal(await prisma.membership.count({ where: { tierEvaluatedAt: { lt: JOB } } }), 0, "every member is evaluated")
+  assert.deepEqual(await ledgerState(), before)
+  noDuplicateMessages()
+})
+
+test("two loyalty jobs at once award, expire and send once", { skip }, async () => {
+  const ids = await seedMembers(20)
+  for (const id of ids.slice(0, 10)) await stay({ id: "g-" + id }, { amount: 13000, checkOut: daysAgo(3, JOB) })
+  await prisma.membership.update({ where: { id: ids[10] }, data: { birthday: new Date(Date.UTC(1990, 11, 20)) } })
+  const batch = (id: string, expiresAt: Date) => prisma.pointTransaction.create({ data: { membershipId: id, amount: 70, type: "ADJUSTMENT", description: "seed", idempotencyKey: "SEED:" + id, expiresAt, createdAt: daysAgo(150, JOB) } })
+  await batch(ids[11], daysAgo(1, JOB))
+  await batch(ids[12], daysAgo(-10, JOB))
+  await failedMessage("waiting", ids[13], phoneOf(13))
+
+  await Promise.all([L.jobs.runLoyaltyJobs(JOB), L.jobs.runLoyaltyJobs(JOB)])
+
+  const byType = async (type: string) => prisma.pointTransaction.count({ where: { type } })
+  assert.deepEqual([await byType("EARN_BOOKING"), await byType("BONUS_BIRTHDAY"), await byType("EXPIRY")], [10, 1, 1])
+  assert.equal((await prisma.membership.findUnique({ where: { id: ids[11] } })).points, 0)
+  assert.equal(await evaluatedAt(JOB), 20)
+  const count = (kind: string) => sent.filter((s) => s.kind === kind).length
+  assert.deepEqual(["POINTS_CREDITED", "TIER_UPGRADE", "BIRTHDAY_BONUS", "POINTS_EXPIRED", "POINTS_EXPIRING"].map(count), [11, 10, 1, 1, 1])
+  noDuplicateMessages()
+  assert.equal((await prisma.loyaltyNotification.findUnique({ where: { id: "waiting" } })).attempts, 2)
+})

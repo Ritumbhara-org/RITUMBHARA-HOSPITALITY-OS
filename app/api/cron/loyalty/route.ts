@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { cronGuard } from "@/lib/auth/cron"
 import { runLoyaltyJobs } from "@/lib/loyalty/jobs"
 
-export const maxDuration = 60
+export const maxDuration = 300 // tier step: ~0.1 s per member, up to 1,000 members a run
 
 // Daily loyalty work: enrolment, booking points safety net, birthday/anniversary bonuses, expiry, 30-day expiry
 // reminders, rolling tier re-evaluation and WhatsApp retries. Cron service only (Authorization: Bearer CRON_SECRET).
