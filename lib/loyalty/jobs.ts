@@ -206,8 +206,9 @@ export async function runLoyaltyJobs(now = new Date()) {
     occasionBonuses: await step("occasions", () => awardOccasionBonuses(now)),
     expiredPoints: await step("expiry", () => expireLapsedPoints(now)),
     expiryReminders: await step("reminders", () => remindExpiringPoints(now)),
-    tierChanges: await step("tiers", () => recalculateTiers(now)),
+    // Before the tiers: that is the slowest step, and the retries must not wait for it.
     notificationRetries: await step("retries", () => retryFailedNotifications(now)),
+    tierChanges: await step("tiers", () => recalculateTiers(now)),
   }
 }
 
