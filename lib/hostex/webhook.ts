@@ -9,6 +9,7 @@ import { notifyAdmin } from "@/lib/notifications/service"
 import { syncFailed } from "@/lib/notifications/builders"
 import { syncHostexConversation, syncHostexReservationByCode } from "./sync"
 import { createWebhook, hostexConfigured } from "./client"
+import { refreshAvailability, refreshListingPrices } from "./calendar-live"
 
 function digest(v: string): Buffer {
   return createHmac("sha256", "hostex-webhook-compare").update(v).digest()
@@ -125,6 +126,13 @@ export async function handleHostexEvent(e: HostexEvent): Promise<string> {
         if (!e.conversation_id) return "no_conversation"
         await syncHostexConversation(String(e.conversation_id))
         return "message_synced"
+      // Calendar: nights opened/closed, or prices pushed to a channel. Values are read again from Hostex.
+      case "property_availability_updated": {
+        const dates = (Array.isArray(e.availabilities) ? e.availabilities : []).map((a) => String((a as { date?: unknown } | null)?.date ?? ""))
+        return `availability_${await refreshAvailability(Number(e.property_id), dates)}`
+      }
+      case "listing_calendar_updated":
+        return `prices_${await refreshListingPrices(String(e.channel_type ?? ""), String(e.listing_id ?? ""), String(e.start_date ?? ""), String(e.end_date ?? ""))}`
       case "authorization_revoked":
         await notifyAdmin(syncFailed("Hostex access was revoked. Create a new Hostex API token and update HOSTEX_ACCESS_TOKEN."))
         return "revoked"

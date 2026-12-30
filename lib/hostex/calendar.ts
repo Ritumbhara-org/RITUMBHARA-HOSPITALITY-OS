@@ -13,8 +13,8 @@ import { istDay } from "./map"
 
 export const DEFAULT_CALENDAR_DAYS = 90
 export const MAX_CALENDAR_DAYS = 365
-const PROPERTY_CHUNK = 50
-const LISTING_CHUNK = 20
+export const PROPERTY_CHUNK = 50
+export const LISTING_CHUNK = 20
 const WRITE_CHUNK = 500
 
 // Which channel's price represents the property. Airbnb first: it is where most bookings come from.
@@ -53,7 +53,7 @@ export function calendarDates(days: number, now: Date = new Date()): string[] {
   return out
 }
 
-function num(v: unknown): number | null {
+export function num(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null
   const n = typeof v === "object" ? Number((v as { amount?: unknown })?.amount) : Number(v)
   return Number.isFinite(n) ? n : null
@@ -98,13 +98,13 @@ export function buildCalendarRows(input: {
   return rows
 }
 
-function chunk<T>(xs: T[], n: number): T[][] {
+export function chunk<T>(xs: T[], n: number): T[][] {
   const out: T[][] = []
   for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n))
   return out
 }
 
-async function writeRows(rows: CalendarRow[]): Promise<number> {
+export async function writeCalendarRows(rows: CalendarRow[]): Promise<number> {
   let written = 0
   for (const part of chunk(rows, WRITE_CHUNK)) {
     const values = part.map(
@@ -171,7 +171,7 @@ export async function syncHostexCalendar(opts: { days?: number; deadline?: numbe
     if (!availability.length && !listings.length) throw new Error(errors.join(" | ") || "Hostex returned no calendar data")
 
     const rows = buildCalendarRows({ properties, dates, availability, listings, unitByHostexId })
-    const written = await writeRows(rows)
+    const written = await writeCalendarRows(rows)
     const unlinked = properties.filter((p) => !unitByHostexId.has(Number(p.id))).length
     await prisma.syncLog.update({
       where: { id: log.id },

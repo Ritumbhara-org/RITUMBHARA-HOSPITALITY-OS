@@ -11,6 +11,8 @@ Hostex is the channel manager for the Airbnb / Booking.com / Agoda listings. The
 | Hostex → OS | Safety net for dropped webhooks | Cron `/api/cron/hostex-sync` |
 | Hostex → OS | Availability (open / closed) and nightly price + min stay, next 90 nights, read-only | Cron `/api/cron/hostex-calendar`, daily, into `HostexCalendarDay` |
 | OS → Hostex | Inbox replies, delivered by Hostex on the guest's OTA | `sendReply` in `lib/inbox/service.ts` |
+| Hostex → OS | Single nights opened/closed and price pushes, for the OS calendar | Webhook (`property_availability_updated`, `listing_calendar_updated`) |
+| OS → Hostex | Prices and open/closed nights changed on `/calendar` | Only when `HOSTEX_CALENDAR_EDIT=true` |
 | OS → Hostex | Date blocks for bookings made in the OS | Only when `HOSTEX_PUSH_BLOCKS=true` |
 
 Bookings only sync for Hostex properties linked to an OS unit (`Unit.hostexPropertyId`). If the same stay already exists
@@ -39,7 +41,7 @@ Once a guest is checked in/out in the OS, Hostex no longer changes that booking'
 
 Check `SyncLog` rows with `source = 'HOSTEX'` for results; unlinked properties are counted in its `error` field.
 
-## Calendar and rates (read-only)
+## Calendar and rates: the daily copy (read-only)
 
 `/api/cron/hostex-calendar?days=90` runs daily (06:15 UTC, 11:45 IST) and copies, for every Hostex property and each
 of the next N nights (max 365), whether the night is open on Hostex and the nightly price and minimum stay into
@@ -53,6 +55,24 @@ changes prices, availability or restrictions on Hostex.
 - If Hostex returns no price for a night, the last stored price is kept.
 - Setup: run `prisma/sql/2026-12-10_hostex_calendar.sql` in the Supabase SQL editor once. Results: `SyncLog` rows
   with `source = 'HOSTEX_CALENDAR'`.
+
+## OS calendar (`/calendar`)
+
+All units on Hostex in one grid: bookings, open/closed nights, price, minimum stay and open units per night.
+
+- **Reading**: opening the page or changing dates copies those nights from Hostex (`lib/hostex/calendar-live.ts`, at most
+  once a minute). The webhook then keeps single nights current, and the page re-reads the OS every 30 seconds.
+  A price changed directly on an OTA raises no Hostex event; it shows after the next copy, if Hostex has it.
+- **Editing** (`lib/hostex/calendar-edit.ts`): prices per channel and open/closed for all channels, by unit, dates and
+  weekday. The person reviews old and new values, read live, before anything is sent. If Hostex changed in between,
+  nothing is sent and the new list is shown.
+- Booked nights (OS or Hostex) are never opened or closed. Prices are whole rupees from 300 to 200000.
+- Hostex queues changes, so the OS reads them back. "Confirmed" means Hostex shows the new value, not that the OTA does.
+- Hostex's API can't change prices for MakeMyTrip/Goibibo, Hostex Direct and other channels not in `PRICE_WRITABLE`.
+- Every change is stored in `HostexCalendarChange` (who, old value, new value, result) before it is sent.
+
+To turn editing on: run `prisma/sql/2026-12-31_hostex_calendar_changes.sql` in the Supabase SQL editor, then set
+`HOSTEX_CALENDAR_EDIT=true` in Vercel (Production) and redeploy. Remove the variable and redeploy to go back to view-only.
 
 ## Notes
 

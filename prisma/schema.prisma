@@ -1088,6 +1088,29 @@ model HostexCalendarDay {
   @@index([date])
 }
 
+// Every price or availability change sent to Hostex from the OS calendar (lib/hostex/calendar-edit.ts).
+model HostexCalendarChange {
+  id               String    @id @default(cuid())
+  batchId          String
+  actor            String
+  unitId           String
+  hostexPropertyId Int
+  kind             String // PRICE | AVAILABILITY
+  channelType      String?
+  listingId        String?
+  dates            String[]
+  oldValue         Json // [{ date, value }] as read live from Hostex just before the change
+  newValue         String // whole price, or "open" / "closed"
+  status           String    @default("PENDING") // PENDING | SENT | UNKNOWN | FAILED | CONFIRMED
+  error            String?
+  createdAt        DateTime  @default(now())
+  checkedAt        DateTime?
+
+  @@index([batchId])
+  @@index([unitId, createdAt])
+  @@index([createdAt])
+}
+
 // ---------------------------------------------------------------------------
 // Week 8: post-checkout feedback and complaints (lib/feedback, prisma/sql/2026-12-13_guest_feedback.sql)
 // ---------------------------------------------------------------------------
