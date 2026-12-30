@@ -27,7 +27,7 @@ type Query = Record<string, string | number | boolean | undefined | null>
 export async function hostexRequest<T = any>(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
-  opts: { query?: Query; body?: unknown; retries?: number } = {},
+  opts: { query?: Query; body?: unknown; retries?: number; timeoutMs?: number } = {},
 ): Promise<T> {
   const token = String(process.env.HOSTEX_ACCESS_TOKEN || "").trim()
   if (!token) throw new HostexError("HOSTEX_ACCESS_TOKEN is not set", 503)
@@ -49,6 +49,7 @@ export async function hostexRequest<T = any>(
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       cache: "no-store",
+      ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
     })
     let json: any = null
     try {
@@ -169,6 +170,28 @@ export async function updateAvailability(propertyIds: number[], available: boole
   await hostexRequest("POST", "/availabilities", {
     body: { property_ids: propertyIds, available, start_date: startDate, end_date: endDate },
     retries: 0,
+  })
+}
+
+/** Opens or closes single nights on one Hostex property (cascades to every connected channel). Queued, not instant. */
+export async function updateAvailabilityDates(propertyId: number, available: boolean, dates: string[]): Promise<void> {
+  if (!dates.length) return
+  await hostexRequest("POST", "/availabilities", {
+    body: { property_ids: [propertyId], available, dates },
+    timeoutMs: 15_000,
+  })
+}
+
+/** Sets nightly prices (whole currency units) on one channel listing. Queued: 200 means accepted, not applied. */
+export async function updateListingPrices(
+  channelType: string,
+  listingId: string,
+  prices: { start_date: string; end_date: string; price: number }[],
+): Promise<void> {
+  if (!prices.length) return
+  await hostexRequest("POST", "/listings/prices", {
+    body: { channel_type: channelType, listing_id: listingId, prices },
+    timeoutMs: 15_000,
   })
 }
 
