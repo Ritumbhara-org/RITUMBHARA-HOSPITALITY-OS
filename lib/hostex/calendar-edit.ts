@@ -8,7 +8,7 @@
 // - Every change is written to HostexCalendarChange before it is sent. If that fails, nothing is sent.
 // - Hostex only queues changes, so checkBatch() reads the values back before a change is called confirmed.
 
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import {
   HostexError, getAvailabilities, getListingsCalendar, hostexConfigured, listProperties, listReservations,
@@ -149,6 +149,33 @@ export async function applyEdit(edit: EditInput, reviewedHash: string, batchId: 
     }))
   }
   return { status: "sent", batchId, failed }
+}
+
+/**
+ * Closes the nights of a booking just made in the OS, so no channel can sell them again. Recorded like any other
+ * calendar change. Returns whether Hostex accepted it; never throws, because the booking itself already exists.
+ */
+export async function closeNightsForBooking(unit: { id: string; hostexPropertyId: number | null }, dates: string[], actor: string): Promise<boolean> {
+  const nights = dates.filter((d) => d >= istDay(new Date()))
+  if (unit.hostexPropertyId === null || !nights.length || !calendarEditEnabled()) return false
+  const batchId = randomUUID()
+  const id = `${batchId}:0`
+  try {
+    await prisma.hostexCalendarChange.create({
+      data: {
+        id, batchId, actor, unitId: unit.id, hostexPropertyId: unit.hostexPropertyId, kind: "AVAILABILITY",
+        dates: nights, oldValue: nights.map((date) => ({ date, value: "open" })), newValue: "closed",
+      },
+    })
+    await updateAvailabilityDates(unit.hostexPropertyId, false, nights)
+    await prisma.hostexCalendarChange.update({ where: { id }, data: { status: "SENT" } }).catch(() => {})
+    return true
+  } catch (e) {
+    const error = (e instanceof Error ? e.message : String(e)).slice(0, 300)
+    console.error("[calendar] could not close nights for a booking:", error)
+    await prisma.hostexCalendarChange.update({ where: { id }, data: { status: e instanceof HostexError ? "FAILED" : "UNKNOWN", error } }).catch(() => {})
+    return false
+  }
 }
 
 export interface BatchLine { id: string; unitName: string; kind: string; channelType: string | null; nights: number; newValue: string; status: string; error: string | null }

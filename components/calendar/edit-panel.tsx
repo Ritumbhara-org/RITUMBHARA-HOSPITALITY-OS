@@ -44,6 +44,11 @@ function toRows(prices: ChannelPrice[], single: boolean): Row[] {
   return [...rows.values()]
 }
 
+/** One rate per channel for "Fill": the dearest, since a channel's cheaper rates are usually discounts worked out from it. */
+function mainRates(rows: Row[]): Row[] {
+  return rows.filter((r) => r.writable && !rows.some((o) => o !== r && o.channelType === r.channelType && ((o.max ?? 0) > (r.max ?? 0) || (o.max === r.max && rows.indexOf(o) < rows.indexOf(r)))))
+}
+
 const oldText = (it: PlanItem, notKnown: string) => {
   const v = [...new Set(it.old.map((o) => o.value))]
   if (it.kind === "AVAILABILITY") return v.map((x) => x ?? notKnown).join(" / ")
@@ -230,7 +235,7 @@ export function EditPanel({ target, units, today, onClose, onChanged }: { target
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-end gap-2">
                       <div className="grid flex-1 gap-1.5"><Label htmlFor="cal-all">{tr("Same price everywhere")}</Label><Input id="cal-all" inputMode="numeric" placeholder="₹" value={all} onChange={(e) => setAll(e.target.value.replace(/\D/g, ""))} /></div>
-                      <Button variant="outline" disabled={!all} onClick={() => setPrices(Object.fromEntries(rows.filter((r) => r.writable).map((r) => [r.key, all])))}>{tr("Fill")}</Button>
+                      <Button variant="outline" disabled={!all} onClick={() => setPrices(Object.fromEntries(mainRates(rows).map((r) => [r.key, all])))}>{tr("Fill")}</Button>
                     </div>
                     {rows.map((r) => (
                       <div key={r.key} className="grid grid-cols-[1fr_7rem] items-center gap-3">
@@ -242,6 +247,7 @@ export function EditPanel({ target, units, today, onClose, onChanged }: { target
                           : <span className="text-xs text-muted-foreground">{tr("Change in Hostex")}</span>}
                       </div>
                     ))}
+                    {single && rows.some((r) => r.listingId) && <p className="text-xs text-muted-foreground">{tr("Fill changes only the highest rate on a channel with several rates. The others are often discounts that the channel works out from it.")}</p>}
                     {!single && <p className="text-xs text-muted-foreground">{tr("Each price is set on every selected unit listed on that channel.")}</p>}
                   </div>
                 )}

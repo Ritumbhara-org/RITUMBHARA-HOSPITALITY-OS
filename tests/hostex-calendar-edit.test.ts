@@ -84,7 +84,7 @@ test("dates: ranges join consecutive nights; weekdays filter; impossible dates a
 })
 
 test("grid: check-out day is free, booked beats closed, booked but open on Hostex is a conflict", () => {
-  const stay = { id: "r", unitId: "u", guest: "G", source: "Airbnb", checkIn: new Date("2027-01-01T08:30:00Z"), checkOut: new Date("2027-01-03T05:30:00Z") }
+  const stay = { id: "r", unitId: "u", guest: "G", source: "Airbnb", kind: "booking" as const, checkIn: new Date("2027-01-01T08:30:00Z"), checkOut: new Date("2027-01-03T05:30:00Z") }
   const day = (date: string, available: boolean) => ({ unitId: "u", date, available, price: 2000, minStay: 1, blockRemarks: null })
   const [u] = plan.buildGrid({
     units: [{ id: "u", name: "U", property: "P" }], dates: ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05"], stays: [stay],

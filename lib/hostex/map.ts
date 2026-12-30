@@ -72,6 +72,27 @@ export function hostexAmounts(r: Pick<HostexReservation, "payment" | "rates">): 
   }
 }
 
+/**
+ * What the host keeps for one stay: the rate minus the channel's commission, as Hostex reports them. Payment-gateway
+ * fees and tax withheld by a channel are not in Hostex, so the bank credit can be lower. An OTA with no commission
+ * reported is "not known", never "free".
+ */
+export function hostexPayout(r: Pick<HostexReservation, "rates" | "payment" | "channel_type" | "custom_channel">): { total: number | null; commission: number | null; net: number | null } {
+  const total = num(r.rates?.rate) ?? num(r.rates?.total_rate) ?? num(r.payment?.total_amount)
+  const reported = num(r.rates?.commission) ?? num(r.rates?.total_commission)
+  const direct = Boolean(r.custom_channel) || ["hostex_direct", "booking_site", "bookingsite"].includes(String(r.channel_type || "").toLowerCase())
+  const commission = reported ? Math.abs(reported) : direct ? 0 : null
+  return { total, commission, net: total === null || commission === null ? null : Math.round((total - commission) * 100) / 100 }
+}
+
+/** "HH:MM" from Hostex's { hour, minute }, or null when the guest gave no time. */
+export function hostexTime(v: unknown): string | null {
+  const t = v as { hour?: unknown; minute?: unknown } | null
+  const h = Number(t?.hour ?? NaN)
+  const m = Number(t?.minute ?? 0)
+  return Number.isInteger(h) && h >= 0 && h < 24 && Number.isInteger(m) && m >= 0 && m < 60 ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` : null
+}
+
 /** Notes shown on the booking: OTA remarks plus the Hostex codes, so the inbox email matcher can find it too. */
 export function hostexNotes(r: Pick<HostexReservation, "reservation_code" | "channel_id" | "remarks" | "channel_remarks" | "number_of_guests">): string {
   const lines = [

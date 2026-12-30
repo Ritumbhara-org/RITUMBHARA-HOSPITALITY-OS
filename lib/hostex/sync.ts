@@ -3,7 +3,7 @@
 // IN  (Hostex -> OS): reservations (create/update/cancel), guests, and guest conversations for the unified inbox.
 //     Driven by the webhook (/api/hostex/webhook) in real time, and by /api/cron/hostex-sync as a safety net
 //     (Hostex drops a webhook that fails; it never redelivers later).
-// OUT (OS -> Hostex): inbox replies (sendHostexReply) and date blocks for bookings made in the OS (pushUnitBlock).
+// OUT (OS -> Hostex): inbox replies (sendHostexReply). Nights of bookings made in the OS are closed by calendar-edit.ts.
 //
 // A Hostex property is linked to an OS Unit through Unit.hostexPropertyId (set with scripts/hostex-map.ts).
 // Reservations on unlinked properties are skipped and counted, never guessed.
@@ -20,7 +20,6 @@ import {
   getReservation,
   listReservations,
   sendConversationMessage,
-  updateAvailability,
   type HostexReservation,
 } from "./client"
 import { sameName } from "./guest-audit"
@@ -329,37 +328,5 @@ export async function sendHostexReply(replyTo: string, text: string): Promise<{ 
     if (code === 429) return { ok: false, error: "Hostex is limiting messages on this thread right now. Wait a minute and try again." }
     if (code === 420) return { ok: false, error: "The Hostex subscription doesn't allow API access. Reply from Hostex." }
     return { ok: false, error: "Hostex didn't accept the message. Reply from Hostex for now." }
-  }
-}
-
-/**
- * Blocks (or reopens) a unit's dates on Hostex, and so on every OTA it is listed on. For bookings created in the OS
- * (long stays, walk-ins). End date is the last night (check-out day minus one).
- */
-export async function pushUnitBlock(unitId: string, checkIn: Date, checkOut: Date, available = false) {
-  const unit = await prisma.unit.findUnique({ where: { id: unitId }, select: { hostexPropertyId: true } })
-  if (!unit?.hostexPropertyId) return { pushed: false as const, reason: "unit_not_linked" }
-  const start = istDay(checkIn)
-  const lastNight = istDay(new Date(checkOut.getTime() - 24 * 3600 * 1000))
-  const today = istDay(new Date())
-  if (lastNight < today) return { pushed: false as const, reason: "in_past" }
-  await updateAvailability([unit.hostexPropertyId], available, start < today ? today : start, lastNight < start ? start : lastNight)
-  return { pushed: true as const }
-}
-
-/** Called after a booking is made in the OS. Only acts when HOSTEX_PUSH_BLOCKS=true; never throws. */
-export async function maybePushBlockForNewBooking(unitId: string, checkIn: Date, checkOut: Date) {
-  if (String(process.env.HOSTEX_PUSH_BLOCKS || "").toLowerCase() !== "true") return
-  try {
-    const r = await pushUnitBlock(unitId, checkIn, checkOut, false)
-    if (r.pushed) console.log("[hostex] blocked dates for unit", unitId)
-  } catch (e: any) {
-    console.error("[hostex] date block failed:", e?.message)
-    await notifyAdmin({
-      type: "SYNC_FAILED", severity: "ACTION",
-      title: "Couldn't block dates on Hostex",
-      body: `A booking made in the OS (${istDay(checkIn)} → ${istDay(checkOut)}) is not blocked on the OTAs. Block it in the Hostex calendar.`,
-      href: "/reservations",
-    })
   }
 }

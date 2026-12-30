@@ -90,9 +90,12 @@ export interface HostexReservation {
   guest_name?: string | null
   guest_phone?: string | null
   guest_email?: string | null
-  rates?: { total_rate?: { amount?: number; currency?: string } | number; total_commission?: unknown; tax?: unknown } | null
+  number_of_adults?: number | null
+  number_of_children?: number | null
+  /** rate and commission are for this stay; the total_ ones are for the whole order (more than one room). Both include commission. */
+  rates?: { rate?: unknown; commission?: unknown; total_rate?: { amount?: number; currency?: string } | number; total_commission?: unknown; tax?: unknown } | null
   payment?: { currency?: string; total_amount?: number; received_amount?: number; balance_amount?: number; status?: string } | null
-  check_in_details?: { arrival_at?: string | null; departure_at?: string | null } | null
+  check_in_details?: { arrival_at?: unknown; departure_at?: unknown } | null
   remarks?: string | null
   channel_remarks?: string | null
   conversation_id?: string | null
@@ -163,14 +166,6 @@ export async function getConversation(id: string): Promise<HostexConversation> {
 /** Sends a guest message through Hostex to the OTA. NOT idempotent: never retried automatically. */
 export async function sendConversationMessage(id: string, message: string): Promise<void> {
   await hostexRequest("POST", `/conversations/${encodeURIComponent(id)}`, { body: { message }, retries: 0 })
-}
-
-/** Opens or blocks dates on Hostex properties (cascades to every connected channel). Queued, not instant. */
-export async function updateAvailability(propertyIds: number[], available: boolean, startDate: string, endDate: string): Promise<void> {
-  await hostexRequest("POST", "/availabilities", {
-    body: { property_ids: propertyIds, available, start_date: startDate, end_date: endDate },
-    retries: 0,
-  })
 }
 
 /** Opens or closes single nights on one Hostex property (cascades to every connected channel). Queued, not instant. */

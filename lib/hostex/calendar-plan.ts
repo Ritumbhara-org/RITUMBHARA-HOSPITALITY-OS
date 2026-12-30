@@ -53,6 +53,7 @@ export interface StayRow {
   checkOut: Date
   guest: string
   source: string
+  kind: "booking" | "long-stay"
 }
 
 /** The nights a stay holds: from the check-in day up to the night before check-out (India dates). */
@@ -73,7 +74,7 @@ export interface GridNight {
   /** A booking in the OS, but the night is still on sale on Hostex: a double-booking risk. */
   conflict: boolean
 }
-export interface GridBooking { id: string; guest: string; source: string; first: string; last: string }
+export interface GridBooking { id: string; kind: StayRow["kind"]; guest: string; source: string; first: string; last: string }
 export interface GridUnit { id: string; name: string; property: string; nights: GridNight[]; bookings: GridBooking[] }
 
 export interface DayRow {
@@ -94,7 +95,7 @@ export function buildGrid(input: { units: { id: string; name: string; property: 
       .filter((s) => s.unitId === u.id)
       .flatMap((s) => {
         const n = stayNights(s)
-        return n && n.first <= last && n.last >= first ? [{ id: s.id, guest: s.guest, source: s.source, ...n }] : []
+        return n && n.first <= last && n.last >= first ? [{ id: s.id, kind: s.kind, guest: s.guest, source: s.source, ...n }] : []
       })
       .sort((a, b) => a.first.localeCompare(b.first))
     return {
