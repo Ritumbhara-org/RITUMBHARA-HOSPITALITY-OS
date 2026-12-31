@@ -1479,11 +1479,42 @@ model UnitExpense {
   amount    Float
   unitIds   String[]
   note      String?
-  source    String   @default("manual") // manual | accounts | copied
+  source    String   @default("manual") // manual | accounts | copied | hostex
+  fixedCategory String? // chosen by an admin for a Hostex expense; kept when Hostex is copied again
   createdBy String?
   createdAt DateTime @default(now())
 
   @@index([month])
+}
+
+// Asset owners and what was paid to them (lib/analytics/owners.ts).
+model AssetOwner {
+  id         String   @id @default(cuid())
+  name       String
+  unitIds    String[]
+  feeBase    String // PROFIT | REVENUE | COMPANY
+  feePercent Float
+  tdsPercent Float    @default(0)
+  updatedBy  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  payments OwnerPayment[]
+}
+
+model OwnerPayment {
+  id        String   @id @default(cuid())
+  ownerId   String
+  month     String // YYYY-MM
+  amount    Float
+  paidOn    String // YYYY-MM-DD
+  statement Json // the figures it was paid on
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  owner AssetOwner @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@unique([ownerId, month])
 }
 
 // ---------- Unit brains (lib/brain, docs/unit-brains.md) ----------

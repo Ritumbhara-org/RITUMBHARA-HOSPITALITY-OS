@@ -39,7 +39,7 @@ export function moneyOf(b: { total: number; tax: number; source: string; sourceD
 /** The accounts' own heads, joined where they mean the same thing. */
 export const CATEGORIES = [
   "Rent", "Housekeeping", "Electricity and utilities", "Maintenance", "Internet", "Laundry", "Room supplies", "Diesel and petrol", "Software",
-  "Staff salaries", "Sales team", "Marketing", "Legal and accounts", "Licences", "Repairs", "Setup (one-time)", "Other",
+  "Staff salaries", "Sales team", "Marketing", "Legal and accounts", "Licences", "Repairs", "Guest refunds", "Setup (one-time)", "Other",
 ] as const
 /** Entered as an expense but not a running cost. Kept visible, never added up. */
 export const NOT_COUNTED = "Not counted"
@@ -57,22 +57,33 @@ export function headFor(item: string | null, note: string | null): string {
     if (/house ?keep|cleaning|cleaner|maid/.test(t)) return "Housekeeping"
     if (/laundry|linen/.test(t)) return "Laundry"
     if (/diesel|petrol|fuel|transport|travel|logistic|cab\b/.test(t)) return "Diesel and petrol"
-    if (/electric|utilit|water|power|\bgas\b/.test(t)) return "Electricity and utilities"
-    if (/internet|wi-?fi|broadband/.test(t)) return "Internet"
-    if (/software|subscription|hostex/.test(t)) return "Software"
-    if (/marketing|advert|\bads?\b|promotion/.test(t)) return "Marketing"
+    if (/electric|utilit|water|power|\bgas\b|\bjvvnl\b|\bavvnl\b|\bdiscom\b|bijli/.test(t)) return "Electricity and utilities"
+    if (/internet|wi-?fi|broadband|\bjio\b|\bairtel\b/.test(t)) return "Internet"
+    if (/refund/.test(t)) return "Guest refunds"
+    if (/\bconnection\b|\bnew conn\b/.test(t)) return "Electricity and utilities"
+    if (/software|subscription|hostex|\btwill?io\b/.test(t)) return "Software"
+    if (/marketing|advert|\bads?\b|prom[oi]tion/.test(t)) return "Marketing"
     if (/legal|account|audit/.test(t)) return "Legal and accounts"
     if (/licen[cs]e|govt|government|permit/.test(t)) return "Licences"
-    if (/repair|plumb|carpent/.test(t)) return "Repairs"
+    if (/repair|plumb|carpent|faucet|pigeon net/.test(t)) return "Repairs"
     if (/maint|society/.test(t)) return "Maintenance"
     if (/\brent(al)?\b/.test(t)) return "Rent"
     if (/salar|wages|staff/.test(t)) return "Staff salaries"
     if (/sales/.test(t)) return "Sales team"
     if (/setup|furnish|furniture|renovat/.test(t)) return "Setup (one-time)"
-    if (/suppl|consumable|toiletr|amenit|grocer|room expense|kitchen/.test(t)) return "Room supplies"
+    if (/suppl|consumable|toiletr|amenit|grocer|room expense|kitchen|towel|bed ?sheet|blanket|pillow|mattress|re-?stock|chemical/.test(t)) return "Room supplies"
     return null
   }
   return find(item ?? "") ?? find(note ?? "") ?? "Other"
+}
+/**
+ * An expense on no unit whose item names one property ("Lakeside Common Expense") is that property's alone.
+ * A property is known by the first word of its name; when that word is short or fits several properties, nothing is guessed.
+ */
+export function propertyNamed(item: string | null, properties: { id: string; name: string }[]): string | null {
+  const words = new Set((item ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u))
+  const found = properties.filter((p) => { const first = p.name.trim().toLowerCase().split(/[^\p{L}\p{N}]+/u)[0]; return first.length > 3 && words.has(first) })
+  return found.length === 1 ? found[0].id : null
 }
 /** The same every month, so they can be copied forward. Bills that change are never copied. */
 export const STANDING = ["Rent", "Housekeeping", "Software", "Sales team", "Marketing", "Legal and accounts"]
@@ -137,5 +148,5 @@ export function headsMissing(months: ProfitPeriod[], key: string): string[] {
   const now = months.find((m) => m.key === key)
   const before = months.filter((m) => m.key < key && m.total.expenses > 0).pop()
   if (!now || !before || !(now.total.expenses > 0)) return []
-  return Object.keys(before.total.costs).filter((h) => !["Setup (one-time)", "Licences", "Repairs", "Other"].includes(h) && !now.total.costs[h])
+  return Object.keys(before.total.costs).filter((h) => !["Setup (one-time)", "Licences", "Repairs", "Guest refunds", "Other"].includes(h) && !now.total.costs[h])
 }

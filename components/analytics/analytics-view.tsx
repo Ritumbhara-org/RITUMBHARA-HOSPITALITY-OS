@@ -10,10 +10,11 @@ import type { Core } from "@/lib/analytics/metrics"
 import type { Report } from "@/lib/analytics/report"
 import { weekday } from "@/lib/hostex/calendar-plan"
 import { inr, pct, saveCsv, Section } from "./parts"
+import { OwnersTab } from "./owners"
 import { ProfitTab } from "./profit"
 import { Columns, ShareRows, type Bar } from "./charts"
 
-const TABS = ["Overview", "Profit", "Units", "Channels", "Booking patterns", "Looking ahead", "Operations", "How it works"] as const
+const TABS = ["Overview", "Profit", "Owner accounts", "Units", "Channels", "Booking patterns", "Looking ahead", "Operations", "How it works"] as const
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const fmt = (d: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", ...o }).format(new Date(d + "T00:00:00Z"))
 const day = (d: string) => fmt(d, { day: "numeric", month: "short" })
@@ -115,6 +116,7 @@ export function AnalyticsView({ report: r }: { report: Report }) {
         )}
 
         {tab === "Profit" && <ProfitTab profit={r.profit} />}
+        {tab === "Owner accounts" && <OwnersTab data={r.owners} units={r.profit.units} />}
 
         {tab === "Units" && (
           <Section title={tr("Every unit, best RevPAR first")} note={tr("Index 100 is the average of the units shown. Under 100 because of rate, or because of empty nights? Compare the ADR and occupancy columns.")} action={<DownloadButton report={r} />}>

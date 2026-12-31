@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache"
 import { requireAdmin } from "@/lib/auth/guard"
 import { backfillPage, type BackfillStep } from "@/lib/analytics/facts"
-import { addCost, copyRecentFromHostex, copyStanding, removeCost, type CostInput } from "@/lib/analytics/expenses"
+import { addCost, copyRecentFromHostex, copyStanding, removeCost, setHead, type CostInput } from "@/lib/analytics/expenses"
+import { recordPayment, saveOwner, undoPayment, type OwnerInput, type PaymentInput } from "@/lib/analytics/owner-store"
+import { ownerReport } from "@/lib/analytics/report"
 import { hostexConfigured } from "@/lib/hostex/client"
 
 /** One page of the one-time copy of commission and booking dates from Hostex. The browser calls it until next is null. */
@@ -50,6 +52,36 @@ export async function copyStandingAction(month: string): Promise<Done> {
     revalidatePath("/analytics")
     return { ok: true }
   } catch (e) { log(e); return { ok: false, error: FAILED } }
+}
+
+async function attempt(work: () => Promise<string | null>): Promise<Done> {
+  try {
+    const error = await work()
+    if (error) return { ok: false, error }
+    revalidatePath("/analytics")
+    return { ok: true }
+  } catch (e) { log(e); return { ok: false, error: FAILED } }
+}
+
+export async function setHeadAction(id: string, category: string): Promise<Done> {
+  await requireAdmin()
+  return attempt(() => setHead(id, category))
+}
+
+export async function saveOwnerAction(input: OwnerInput): Promise<Done> {
+  const session = await requireAdmin()
+  return attempt(() => saveOwner(input, session.u))
+}
+
+/** Only a record: no money moves. The figures are worked out again here, never taken from the browser. */
+export async function recordPaymentAction(input: PaymentInput): Promise<Done> {
+  const session = await requireAdmin()
+  return attempt(async () => recordPayment(input, (await ownerReport())?.months.find((m) => m.ownerId === input.ownerId && m.month === input.month), session.u))
+}
+
+export async function undoPaymentAction(ownerId: string, month: string): Promise<Done> {
+  await requireAdmin()
+  return attempt(() => undoPayment(ownerId, month))
 }
 
 /** Brings in the newest expenses from Hostex. The Profit tab calls it once when opened. */

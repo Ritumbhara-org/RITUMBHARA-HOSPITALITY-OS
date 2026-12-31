@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { listExpenses } from "@/lib/hostex/client"
 import { addDays } from "@/lib/hostex/calendar-plan"
 import { istDay } from "@/lib/hostex/map"
-import { CATEGORIES, HOSTEX_COSTS_FROM, NOT_COUNTED, STANDING, headFor, type Cost } from "./money"
+import { CATEGORIES, HOSTEX_COSTS_FROM, NOT_COUNTED, STANDING, headFor, propertyNamed, type Cost } from "./money"
 
 const select = { id: true, month: true, category: true, amount: true, unitIds: true, note: true, source: true } as const
 
@@ -31,6 +31,13 @@ export async function addCost(input: CostInput, by: string): Promise<string | nu
   return null
 }
 
+/** Moves a Hostex expense to another head, for entries whose note does not say what they are. The amount stays Hostex's. */
+export async function setHead(id: string, category: string): Promise<string | null> {
+  if (![...CATEGORIES, NOT_COUNTED].includes(category as never)) return "Choose what the cost is for."
+  const { count } = await prisma.unitExpense.updateMany({ where: { id: String(id), source: "hostex", unitIds: { isEmpty: false } }, data: { category, fixedCategory: category } })
+  return count ? null : "Reload the page and try again."
+}
+
 /** Costs from Hostex are changed in Hostex: removing one here would only bring it back. */
 export async function removeCost(id: string): Promise<void> {
   await prisma.unitExpense.deleteMany({ where: { id: String(id), source: { not: "hostex" } } })
@@ -51,7 +58,8 @@ export async function copyStanding(month: string, by: string): Promise<{ copied:
 
 /**
  * Copies one month's expenses from Hostex, replacing the copy from last time, so edits and deletions there follow.
- * READ-ONLY towards Hostex. An expense on a property goes to its unit; one on no property is shared by every live unit.
+ * READ-ONLY towards Hostex. An expense on a property goes to its unit; one that only names a property
+ * ("... Common Expense") is shared by its live units, and one with neither by every live unit.
  */
 export async function copyFromHostex(month: string): Promise<{ copied: number } | { error: string }> {
   if (!isMonth(month) || month < HOSTEX_COSTS_FROM) return { error: "Costs for this month come from the accounts." }
@@ -60,17 +68,26 @@ export async function copyFromHostex(month: string): Promise<{ copied: number } 
   const end = addDays(addDays(month + "-01", 32).slice(0, 8) + "01", -1)
   const expenses = await listExpenses(month + "-01", end)
   const [units, seen] = await Promise.all([
-    prisma.unit.findMany({ where: { hostexPropertyId: { not: null } }, select: { id: true, hostexPropertyId: true } }),
+    prisma.unit.findMany({ where: { hostexPropertyId: { not: null } }, select: { id: true, hostexPropertyId: true, propertyId: true, property: { select: { name: true } } } }),
     prisma.hostexCalendarDay.groupBy({ by: ["hostexPropertyId"], where: { fetchedAt: { gte: new Date(Date.now() - 3 * 86_400_000) } } }),
   ])
-  const live = units.filter((u) => seen.some((x) => x.hostexPropertyId === u.hostexPropertyId)).map((u) => u.id)
-  const everyone = live.length ? live : units.map((u) => u.id)
+  const live = units.filter((u) => seen.some((x) => x.hostexPropertyId === u.hostexPropertyId))
+  const everyone = live.length ? live : units
+  const properties = [...new Map(units.map((u) => [u.propertyId, { id: u.propertyId, name: u.property.name }])).values()]
+  const sharedBy = (item: string | null) => {
+    const property = propertyNamed(item, properties)
+    const own = everyone.filter((u) => u.propertyId === property)
+    return (own.length ? own : everyone).map((u) => u.id)
+  }
+  // Heads an admin chose stay, even though the rows are replaced.
+  const fixed = new Map((await prisma.unitExpense.findMany({ where: { id: { in: expenses.map((t) => `hostex-${t.id}`) }, fixedCategory: { not: null } }, select: { id: true, fixedCategory: true } })).map((r) => [r.id, r.fixedCategory]))
   const data = expenses.filter((t) => t.direction === "expense" && Number(t.amount) > 0).map((t) => {
     const unit = t.property_id === null || t.property_id === undefined ? undefined : units.find((u) => u.hostexPropertyId === Number(t.property_id))
     const unlinked = Boolean(t.property_id) && !unit
     const foreign = Boolean(t.currency) && t.currency !== "INR"
     const note = [t.item_name, t.note, unlinked ? "property not linked in the OS" : "", foreign ? t.currency : ""].map((x) => String(x ?? "").trim()).filter(Boolean).join(" · ").slice(0, 200)
-    return { id: `hostex-${t.id}`, month, category: unlinked || foreign ? NOT_COUNTED : headFor(t.item_name, t.note), amount: Number(t.amount), unitIds: unit ? [unit.id] : unlinked ? [] : everyone, note: note || null, source: "hostex", createdBy: "Hostex" }
+    const fixedCategory = fixed.get(`hostex-${t.id}`) ?? null
+    return { id: `hostex-${t.id}`, month, category: unlinked || foreign ? NOT_COUNTED : fixedCategory ?? headFor(t.item_name, t.note), fixedCategory, amount: Number(t.amount), unitIds: unit ? [unit.id] : unlinked ? [] : sharedBy(t.item_name), note: note || null, source: "hostex", createdBy: "Hostex" }
   })
   await prisma.$transaction([prisma.unitExpense.deleteMany({ where: { OR: [{ month, source: "hostex" }, { id: { in: data.map((d) => d.id) } }] } }), prisma.unitExpense.createMany({ data })])
   return { copied: data.length }
