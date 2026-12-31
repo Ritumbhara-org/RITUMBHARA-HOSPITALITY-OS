@@ -182,6 +182,27 @@ export async function listReservations(query: Query): Promise<HostexReservation[
   return data?.reservations ?? []
 }
 
+export interface HostexTransaction {
+  id: number
+  direction: "income" | "expense"
+  amount: number
+  currency: string
+  item_name: string | null
+  note: string | null
+  property_id: number | null
+}
+
+/** Every expense entered in Hostex with a date in the range (both ends included), whether paid or still to pay. */
+export async function listExpenses(start: string, end: string): Promise<HostexTransaction[]> {
+  const out: HostexTransaction[] = []
+  for (let offset = 0; offset < 3000; offset += 100) {
+    const data = await hostexRequest<{ transactions: HostexTransaction[]; total?: number }>("GET", "/transactions", { query: { start_date: start, end_date: end, direction: "expense", offset, limit: 100 }, timeoutMs: 15_000 })
+    out.push(...(data?.transactions ?? []))
+    if ((data?.transactions?.length ?? 0) < 100) return out
+  }
+  throw new HostexError("Too many expenses for one month", 500)
+}
+
 export async function listProperties(): Promise<HostexProperty[]> {
   const out: HostexProperty[] = []
   for (let offset = 0; offset < 1000; offset += 100) {

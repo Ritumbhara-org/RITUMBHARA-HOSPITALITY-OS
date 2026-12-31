@@ -1,5 +1,7 @@
 import { NextResponse, after } from "next/server"
 import { cronGuard } from "@/lib/auth/cron"
+import { copyRecentFromHostex } from "@/lib/analytics/expenses"
+import { fillMissingFacts } from "@/lib/analytics/facts"
 import { hostexConfigured } from "@/lib/hostex/client"
 import { syncHostexReservations, syncRecentHostexConversations } from "@/lib/hostex/sync"
 import { ensureHostexWebhook } from "@/lib/hostex/webhook"
@@ -31,6 +33,9 @@ export async function GET(request: Request) {
     const result = await syncHostexReservations({ pages, deadline: started + 30_000 })
     if (!result.success) await notifyAdmin(syncFailed(`Hostex: ${result.error}`))
     else console.log("[hostex-sync]", JSON.stringify(result.counts), result.errors.length ? `${result.errors.length} errors` : "")
+    await copyRecentFromHostex()
+    // Commission and booking dates for older bookings, a little more each run until none are missing.
+    await fillMissingFacts(started + 38_000)
     try {
       const inbox = await syncRecentHostexConversations({ limit: conversations, deadline: started + 50_000 })
       console.log("[hostex-sync] inbox", JSON.stringify({ ...inbox, errors: inbox.errors.length }))

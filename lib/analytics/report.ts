@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma"
 import { blockedUnitIds } from "@/lib/dashboard/daily-summary"
 import { addDays, stayNights } from "@/lib/hostex/calendar-plan"
 import { istDay } from "@/lib/hostex/map"
+import { loadCosts } from "./expenses"
+import { joinMonths, moneyOf, monthsOf, profitMonth } from "./money"
 import {
   NOT_STAYED, UNNAMED_OTA, behaviour, byChannel, byUnit, byWeekday, forward, inRange, insights, measure, netOf, periodRange, toStays, trend,
   type BookingRow, type Period, type Range, type UnitInfo,
@@ -26,7 +28,7 @@ async function loadBookings(): Promise<{ rows: BookingRow[]; factsReady: boolean
   const [bookings, longStays, facts] = await Promise.all([
     prisma.reservation.findMany({
       select: {
-        id: true, unitId: true, checkIn: true, checkOut: true, status: true, totalAmount: true, source: true, sourceDetail: true, createdAt: true, updatedAt: true,
+        id: true, unitId: true, checkIn: true, checkOut: true, status: true, totalAmount: true, taxAmount: true, source: true, sourceDetail: true, createdAt: true, updatedAt: true,
         guestId: true, hostexReservationCode: true, intellistayReservationId: true, guest: { select: { phone: true } },
       },
     }),
@@ -36,19 +38,19 @@ async function loadBookings(): Promise<{ rows: BookingRow[]; factsReady: boolean
   const key = (phone: string | null, fallback: string) => ((phone ?? "").replace(/\D/g, "").length >= 10 ? phone!.replace(/\D/g, "").slice(-10) : fallback)
   const rows: BookingRow[] = bookings.map((b) => {
     const f = facts?.get(b.id)
+    const n = stayNights(b)
+    const money = moneyOf({ total: b.totalAmount, tax: b.taxAmount, source: b.source, sourceDetail: b.sourceDetail, first: n?.first ?? "", nights: n ? Math.max(1, Math.round((Date.parse(n.last) - Date.parse(n.first)) / 86_400_000) + 1) : 1 }, f)
     return {
-      id: b.id, unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut, status: b.status, amount: b.totalAmount, source: b.source, sourceDetail: b.sourceDetail,
+      id: b.id, unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut, status: b.status, amount: money.gross, commission: money.commission, source: b.source, sourceDetail: b.sourceDetail,
       guestKey: key(b.guest.phone, b.guestId),
       bookedAt: f?.bookedAt ?? (b.createdAt >= LIVE_SINCE && !b.intellistayReservationId ? b.createdAt : null),
       cancelledAt: b.status === "CANCELLED" ? f?.cancelledAt ?? null : null,
-      gross: f?.rateAmount ?? (b.hostexReservationCode || /ota/i.test(b.source) ? null : b.totalAmount),
-      commission: f?.commission ?? (f || b.hostexReservationCode || /ota/i.test(b.source) ? null : 0),
     }
   })
   for (const b of longStays) {
     rows.push({
       id: b.id, unitId: b.unitId!, checkIn: b.checkIn, checkOut: b.checkOut, status: b.status, amount: b.totalAmount, source: "DIRECT", sourceDetail: null,
-      guestKey: key(b.contactNumber, b.id), bookedAt: b.createdAt, cancelledAt: null, gross: b.totalAmount, commission: 0,
+      guestKey: key(b.contactNumber, b.id), bookedAt: b.createdAt, cancelledAt: null, commission: 0,
     })
   }
   return { rows, factsReady: facts !== null, facts: facts?.size ?? 0, hostexBookings: bookings.filter((b) => b.hostexReservationCode).length }
@@ -114,11 +116,12 @@ export async function buildReport(input: { period: Period; custom?: Range; prope
   const cancelled = every.filter((s) => s.status === "CANCELLED" && ids.has(s.unitId))
   const { current: range, previous } = periodRange(input.period, today, input.custom)
 
-  const [calendar, operations] = await Promise.all([
+  const [calendar, costs, operations] = await Promise.all([
     prisma.hostexCalendarDay.findMany({
       where: { unitId: { in: [...ids] }, date: { gte: new Date(today + "T00:00:00Z"), lte: new Date(addDays(today, 30) + "T00:00:00Z") } },
       select: { unitId: true, date: true, available: true, price: true },
     }),
+    loadCosts(),
     range.end < range.start ? null : loadOperations(range, input.propertyId).catch(() => null),
   ])
 
@@ -135,6 +138,11 @@ export async function buildReport(input: { period: Period; custom?: Range; prope
   const behave = behaviour(stays, cancelled, range, everyStay)
   const ahead = forward(units, stays, cancelled, calendar.map((c) => ({ unitId: c.unitId!, date: c.date.toISOString().slice(0, 10), available: c.available, price: c.price === null ? null : Number(c.price) })), today, now)
 
+  // Profit goes month by month, whatever period is chosen: costs are monthly.
+  const profitMonths = monthsOf({ start: historyRange.start, end: today }).map((m) => profitMonth(m, units, stays, costs ?? [], lastYear.end)).filter((m) => m.lines.length)
+  const closed = profitMonths.filter((m) => m.total.costed && !m.partial)
+  const ownCosts = (costs ?? []).filter((c) => c.unitIds.some((id) => ids.has(id)) || (!c.unitIds.length && !input.propertyId))
+
   const touching = stays.filter((s) => s.first <= range.end && s.last >= range.start)
   const live = units.filter((u) => u.until === null)
   return {
@@ -146,6 +154,7 @@ export async function buildReport(input: { period: Period; custom?: Range; prope
     trend: trend(units, stays, range),
     months: historyRange.end < historyRange.start ? [] : monthly(units, stays, historyRange),
     units: unitLines, channels, weekdays, behaviour: behave, forward: ahead, operations,
+    profit: { ready: costs !== null, periods: closed.length > 1 ? [...profitMonths, joinMonths("all", closed)] : profitMonths, costs: ownCosts, units: allUnits.map((u) => ({ id: u.id, name: u.name, property: u.property })) },
     insights: insights({ current, units: unitLines.filter((u) => live.some((l) => l.id === u.id)), channels, weekdays, behaviour: behave, forward: ahead }),
     quality: {
       ...factInfo,

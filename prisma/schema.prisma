@@ -1469,3 +1469,19 @@ model ReservationFact {
   cleaningFee   Float?
   updatedAt     DateTime  @default(now()) @updatedAt
 }
+
+// A running cost, entered by the team or taken from the monthly accounts (lib/analytics/expenses.ts). Shared equally
+// between unitIds. Not a relation, for the same reason as above.
+model UnitExpense {
+  id        String   @id @default(cuid())
+  month     String // YYYY-MM
+  category  String
+  amount    Float
+  unitIds   String[]
+  note      String?
+  source    String   @default("manual") // manual | accounts | copied
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([month])
+}

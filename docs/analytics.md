@@ -13,4 +13,20 @@ Data: `lib/analytics/report.ts` (read-only). Definitions and known data gaps are
 
 Kept in `ReservationFact`, a separate table. Run `prisma/sql/2026-12-31_reservation_facts.sql` once, then use "Copy commission
 and booking dates from Hostex" on the Channels tab for past bookings. New and changed bookings are saved by the Hostex sync.
-Without the table everything else still works.
+The daily Hostex sync also fills older bookings by itself, a few hundred a run. Without the table everything else still works.
+
+## Revenue, commission and profit (`lib/analytics/money.ts`)
+
+`Reservation.totalAmount` means different things by channel, so analytics restates every booking first:
+
+- Airbnb, and old OTA bookings with no channel name: the total is Airbnb's payout (rate + GST - 15.5% fee). The rate comes
+  from the GST on the booking, or from the fee when there was no GST. Checked against the accounts, July-November 2026.
+- Direct: what the guest paid. GST is taken out for stays from 25 September 2026 (5%, or 18% above 7,500 a night).
+- Other channels: Hostex's own rate and commission from `ReservationFact`. Until known, commission is shown as unknown.
+
+Profit = net revenue - costs, one calendar month at a time, per unit. Costs are in `UnitExpense`
+(`prisma/sql/2026-12-31_unit_expenses.sql`, run once), from the monthly accounts up to November 2026
+and from the expenses entered in Hostex from December 2026 (`copyFromHostex`: daily and whenever the Profit tab is opened;
+read-only, replaces its own copy). More can be typed in on the Profit tab. A cost naming several units is split
+equally. Never enter channel commission or GST as a cost: both are already out of revenue. A unit with no costs entered
+shows no profit. Loan EMIs, income tax and owner payouts are not included.

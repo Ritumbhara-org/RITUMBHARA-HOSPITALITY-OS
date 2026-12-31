@@ -1,7 +1,9 @@
 "use server"
 
+import { revalidatePath } from "next/cache"
 import { requireAdmin } from "@/lib/auth/guard"
 import { backfillPage, type BackfillStep } from "@/lib/analytics/facts"
+import { addCost, copyRecentFromHostex, copyStanding, removeCost, type CostInput } from "@/lib/analytics/expenses"
 import { hostexConfigured } from "@/lib/hostex/client"
 
 /** One page of the one-time copy of commission and booking dates from Hostex. The browser calls it until next is null. */
@@ -15,4 +17,46 @@ export async function backfillFactsAction(offset: number): Promise<({ ok: true }
     console.error("[analytics] backfill:", e instanceof Error ? e.message.slice(0, 300) : e)
     return { ok: false, error: "Couldn't copy from Hostex. Try again: it carries on safely." }
   }
+}
+
+type Done = { ok: true } | { ok: false; error: string }
+const FAILED = "Couldn't save. Try again."
+const log = (e: unknown) => console.error("[analytics] costs:", e instanceof Error ? e.message.slice(0, 300) : e)
+
+export async function addCostAction(input: CostInput): Promise<Done> {
+  const session = await requireAdmin()
+  try {
+    const error = await addCost(input, session.u)
+    if (error) return { ok: false, error }
+    revalidatePath("/analytics")
+    return { ok: true }
+  } catch (e) { log(e); return { ok: false, error: FAILED } }
+}
+
+export async function removeCostAction(id: string): Promise<Done> {
+  await requireAdmin()
+  try {
+    await removeCost(id)
+    revalidatePath("/analytics")
+    return { ok: true }
+  } catch (e) { log(e); return { ok: false, error: FAILED } }
+}
+
+export async function copyStandingAction(month: string): Promise<Done> {
+  const session = await requireAdmin()
+  try {
+    const r = await copyStanding(month, session.u)
+    if ("error" in r) return { ok: false, error: r.error }
+    revalidatePath("/analytics")
+    return { ok: true }
+  } catch (e) { log(e); return { ok: false, error: FAILED } }
+}
+
+/** Brings in the newest expenses from Hostex. The Profit tab calls it once when opened. */
+export async function refreshHostexCostsAction(): Promise<Done> {
+  await requireAdmin()
+  if (!hostexConfigured()) return { ok: false, error: "Hostex is not connected." }
+  const { ok } = await copyRecentFromHostex()
+  revalidatePath("/analytics")
+  return ok ? { ok: true } : { ok: false, error: "Couldn't read costs from Hostex. Showing the last copy." }
 }

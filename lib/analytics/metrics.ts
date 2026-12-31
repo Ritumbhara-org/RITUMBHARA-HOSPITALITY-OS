@@ -20,6 +20,7 @@ export interface BookingRow {
   checkIn: Date
   checkOut: Date
   status: string
+  /** The rate for the stay, without GST and before commission (see money.ts). */
   amount: number
   source: string
   sourceDetail: string | null
@@ -28,14 +29,14 @@ export interface BookingRow {
   /** When the guest booked. Null when it was never recorded (old imports). */
   bookedAt: Date | null
   cancelledAt: Date | null
-  /** From Hostex, for this stay. commission is null when the channel did not report one. */
-  gross: number | null
+  /** Null when it is not known. */
   commission: number | null
 }
 export interface UnitInfo { id: string; name: string; property: string; propertyId: string; from: string; /** First night no longer in the portfolio. */ until: string | null }
 export interface CalendarNight { unitId: string; date: string; available: boolean | null; price: number | null }
 export interface Range { start: string; end: string }
 
+export type Stays = Stay[]
 interface Stay extends BookingRow { first: string; last: string; nights: number; channel: string }
 
 export function channelOf(source: string, detail: string | null): string {
@@ -131,13 +132,23 @@ export interface Net { /** Share of nights sold whose commission is known. */ co
  */
 export function netOf(stays: Stay[], range: Range, c: Core): Net {
   const nights = nightsOf(stays, range)
-  const known = nights.filter((n) => n.stay.commission !== null && n.stay.gross !== null)
-  const gross = sum(known.map((n) => n.stay.gross! / n.stay.nights))
+  const known = nights.filter((n) => n.stay.commission !== null)
+  const gross = sum(known.map((n) => n.revenue))
   const commission = sum(known.map((n) => n.stay.commission! / n.stay.nights))
   const coverage = div(known.length, nights.length) ?? 0
   if (coverage < 0.5) return { coverage, commission: null, commissionRate: null, netAdr: null, netRevpar: null }
   const netAdr = div(gross - commission, known.length)
   return { coverage, commission, commissionRate: div(commission, gross), netAdr, netRevpar: coverage >= 0.95 && netAdr !== null && c.occupancy !== null ? netAdr * c.occupancy : null }
+}
+
+/** Earned in the range. Bookings whose commission is unknown count in full, and their value is reported as uncertain. */
+export function moneyIn(stays: Stay[], range: Range): { gross: number; commission: number; uncertain: number } {
+  const nights = nightsOf(stays, range)
+  return {
+    gross: sum(nights.map((n) => n.revenue)),
+    commission: sum(nights.map((n) => (n.stay.commission ?? 0) / n.stay.nights)),
+    uncertain: sum(nights.map((n) => (n.stay.commission === null ? n.revenue : 0))),
+  }
 }
 
 // ---------------------------------------------------------------- breakdowns

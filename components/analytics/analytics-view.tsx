@@ -9,32 +9,20 @@ import { Button } from "@/components/ui/button"
 import type { Core } from "@/lib/analytics/metrics"
 import type { Report } from "@/lib/analytics/report"
 import { weekday } from "@/lib/hostex/calendar-plan"
+import { inr, pct, saveCsv, Section } from "./parts"
+import { ProfitTab } from "./profit"
 import { Columns, ShareRows, type Bar } from "./charts"
 
-const TABS = ["Overview", "Units", "Channels", "Booking patterns", "Looking ahead", "Operations", "How it works"] as const
+const TABS = ["Overview", "Profit", "Units", "Channels", "Booking patterns", "Looking ahead", "Operations", "How it works"] as const
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const fmt = (d: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", ...o }).format(new Date(d + "T00:00:00Z"))
 const day = (d: string) => fmt(d, { day: "numeric", month: "short" })
 const span = (a: string, b: string) => (a === b ? day(a) : `${day(a)}–${day(b)}`)
-const inr = (n: number | null) => (n === null ? "–" : "₹" + Math.round(n).toLocaleString("en-IN"))
 const short = (n: number) => (n >= 1e7 ? `₹${(n / 1e7).toFixed(1)}Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(1)}L` : n >= 1e4 ? `₹${Math.round(n / 1e3)}k` : inr(n))
-const pct = (n: number | null, digits = 0) => (n === null ? "–" : `${(n * 100).toFixed(digits)}%`)
 const dec = (n: number | null) => (n === null ? "–" : n.toFixed(1))
 
 type Metric = "occupancy" | "adr" | "revpar" | "revenue"
 const METRICS: { key: Metric; label: string }[] = [{ key: "occupancy", label: "Occupancy" }, { key: "adr", label: "ADR" }, { key: "revpar", label: "RevPAR" }, { key: "revenue", label: "Revenue" }]
-
-function Section({ title, note, children, action }: { title: string; note?: string; children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <section className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0"><h2 className="font-semibold">{title}</h2>{note && <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>}</div>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
 
 function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
   return (
@@ -80,7 +68,7 @@ export function AnalyticsView({ report: r }: { report: Report }) {
     { label: "Occupancy", value: pct(r.current.occupancy, 1), sub: tr("{a} of {b} nights sold", { a: r.current.sold, b: r.current.available }), change: <Change now={r.current.occupancy} before={r.before?.occupancy} points /> },
     { label: "ADR", value: inr(r.current.adr), sub: tr("average rate per night sold"), change: <Change now={r.current.adr} before={r.before?.adr} /> },
     { label: "RevPAR", value: inr(r.current.revpar), sub: tr("revenue per available night"), change: <Change now={r.current.revpar} before={r.before?.revpar} /> },
-    { label: "Revenue", value: inr(r.current.revenue), sub: tr("booking value of nights stayed"), change: <Change now={r.current.revenue} before={r.before?.revenue} /> },
+    { label: "Revenue", value: inr(r.current.revenue), sub: tr("before commission, without GST"), change: <Change now={r.current.revenue} before={r.before?.revenue} /> },
   ]
 
   return (
@@ -125,6 +113,8 @@ export function AnalyticsView({ report: r }: { report: Report }) {
             </Section>
           </>
         )}
+
+        {tab === "Profit" && <ProfitTab profit={r.profit} />}
 
         {tab === "Units" && (
           <Section title={tr("Every unit, best RevPAR first")} note={tr("Index 100 is the average of the units shown. Under 100 because of rate, or because of empty nights? Compare the ADR and occupancy columns.")} action={<DownloadButton report={r} />}>
@@ -206,8 +196,10 @@ export function AnalyticsView({ report: r }: { report: Report }) {
                 {[
                   ["Occupancy", "Nights sold ÷ nights available. Closed or under-repair nights still count as available, as STR asks, so occupancy is not flattered."],
                   ["ADR", "Revenue ÷ nights sold."], ["RevPAR", "Revenue ÷ nights available. The best single number: it joins price and occupancy."],
-                  ["Revenue", "The booking total saved in the OS, spread evenly over the nights of the stay. It can include cleaning fees, and is before commission as far as Hostex reports it."],
+                  ["Revenue", "The rate for the stay, without GST and before commission, spread evenly over its nights. Airbnb bookings are saved as the payout, so their rate is worked back from the GST on the booking, or from Airbnb's 15.5% fee."],
                   ["Net ADR and net RevPAR", "The same after the channel's commission."],
+                  ["Commission", "Airbnb: 15.5% of the rate. Direct: none. Other channels: what Hostex reports for each booking."],
+                  ["Profit", "Net revenue − costs. Costs shared by several units are split equally between them. Loan EMIs, income tax and the owners' share are not in it. It is the hotel measure GOP, and GOPPAR is that per available night."],
                   ["Index", "A unit's RevPAR ÷ the average RevPAR × 100. It compares your units with each other, not with other hotels: that needs paid market data."],
                   ["Cancelled", "Cancelled bookings ÷ all bookings that were due to arrive in the period."],
                   ["Nights available", "Each unit counts from its first stay until it left your portfolio."],
@@ -221,7 +213,7 @@ export function AnalyticsView({ report: r }: { report: Report }) {
                 {r.behaviour.sharedStays > 0 && <li>{tr("{n} stays are left out of returning guests: many different bookings share one guest record.", { n: r.behaviour.sharedStays })}</li>}
                 <li>{r.quality.factsReady ? tr("Commission and booking dates are copied for {a} of {b} Hostex bookings.", { a: r.quality.facts, b: r.quality.hostexBookings }) : tr("Commission and booking dates are not set up yet.")}</li>
                 {r.quality.leftPortfolio.length > 0 && <li>{tr("No longer in the portfolio, counted only while they were:")} {r.quality.leftPortfolio.join(", ")}</li>}
-                <li>{tr("Profit (GOPPAR) is not shown: the OS has no cost data.")}</li>
+                <li>{tr("Bookings never entered in the OS are not counted, so revenue here can be lower than in the accounts.")}</li>
               </ul>
               <Backfill report={r} />
             </Section>
@@ -271,14 +263,7 @@ function DownloadButton({ report: r }: { report: Report }) {
       ["Month from", "To", "Nights sold", "Nights available", "Occupancy", "ADR", "RevPAR", "Revenue"],
       ...r.months.map((m) => [m.start, m.end, m.sold, m.available, n(m.occupancy, 4), n(m.adr), n(m.revpar), n(m.revenue)]),
     ]
-    // A leading = + - @ would run as a formula in Excel.
-    const cell = (c: string | number) => `"${String(typeof c === "string" && /^[=+\-@]/.test(c) ? "'" + c : c).replace(/"/g, '""')}"`
-    const url = URL.createObjectURL(new Blob(["\uFEFF" + rows.map((x) => x.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }))
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `analytics_${r.range.start}_${r.range.end}.csv`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    saveCsv(`analytics_${r.range.start}_${r.range.end}.csv`, rows)
   }
   return <Button size="sm" variant="outline" onClick={save}><Download aria-hidden />{tr("Excel (CSV)")}</Button>
 }

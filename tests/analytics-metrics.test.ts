@@ -10,7 +10,7 @@ const unit = (id: string, from = "2026-01-01", until: string | null = null): Uni
 let n = 0
 const booking = (unitId: string, a: string, b: string, amount: number, x: Partial<BookingRow> = {}): BookingRow => ({
   id: String(n++), unitId, checkIn: new Date(a + "T08:30:00Z"), checkOut: new Date(b + "T05:30:00Z"), status: "CONFIRMED", amount, source: "OTA", sourceDetail: "Airbnb",
-  guestKey: "g" + n, bookedAt: null, cancelledAt: null, gross: null, commission: null, ...x,
+  guestKey: "g" + n, bookedAt: null, cancelledAt: null, commission: null, ...x,
 })
 const near = (a: number | null, b: number) => assert.ok(a !== null && Math.abs(a - b) < 1e-9, `${a} != ${b}`)
 const JAN = { start: "2026-01-01", end: "2026-01-10" }
@@ -68,7 +68,7 @@ test("channels: names are tidied, and an unnamed OTA is never guessed", () => {
 })
 
 test("net figures use only nights with a known commission, and net RevPAR needs 95% of them", () => {
-  const known = booking("a", "2026-01-01", "2026-01-03", 4000, { gross: 4000, commission: 600 })
+  const known = booking("a", "2026-01-01", "2026-01-03", 4000, { commission: 600 })
   const range = JAN
   const all = toStays([known])
   const full = netOf(all, range, measure([unit("a")], all, range))

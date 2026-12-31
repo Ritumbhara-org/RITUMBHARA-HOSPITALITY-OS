@@ -46,3 +46,21 @@ export async function backfillPage(offset: number): Promise<BackfillStep> {
   }
   return { next: batch.length < 100 || offset >= 9900 ? null : offset + 100, saved }
 }
+
+/** Fills bookings that still have no facts, from the daily job. Stops at the deadline and carries on next run. Never throws. */
+export async function fillMissingFacts(deadline: number): Promise<void> {
+  try {
+    const [facts, bookings] = await Promise.all([prisma.reservationFact.count(), prisma.reservation.count({ where: { hostexReservationCode: { not: null } } })])
+    if (facts >= bookings) return
+    let saved = 0
+    // Newest first in Hostex, and the newest already have facts: start about where those end.
+    for (let next: number | null = Math.floor(facts / 100) * 100; next !== null && Date.now() < deadline; ) {
+      const step: BackfillStep = await backfillPage(next)
+      saved += step.saved
+      next = step.next
+    }
+    console.log(`[analytics] facts filled: ${saved}`)
+  } catch (e) {
+    console.error("[analytics] facts not filled:", (e as { code?: string } | null)?.code ?? (e instanceof Error ? e.message.slice(0, 200) : e))
+  }
+}
