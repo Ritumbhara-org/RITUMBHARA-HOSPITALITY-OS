@@ -81,7 +81,7 @@ export async function searchInboxReservations(query: string) {
   return inbox.searchReservations(query);
 }
 
-export async function draftInboxReply(key: string): Promise<ActionResult<{ draft: string }>> {
+export async function draftInboxReply(key: string): Promise<ActionResult<{ draft: string; note?: string }>> {
   await requireAdmin();
   try {
     return await inbox.draftReply(key);

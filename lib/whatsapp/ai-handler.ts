@@ -4,6 +4,8 @@ import { lockStayTickets } from "@/lib/tickets/stay-ticket";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { FINISHED_STATUSES, checkReopen, isAlreadyReopened, isFinished, isSenderPhone } from "@/lib/tickets/ownership";
 import { ai } from "@/lib/ai/groq";
+import { guestFactLines, staffFactLines } from "@/lib/brain/facts";
+import { noteUnknown } from "@/lib/brain/answer";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { sendWhatsAppMessage } from "./client";
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin";
@@ -96,6 +98,9 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
 
   // Nothing secret goes in here: Wi-Fi passwords, gate and door codes and check-in notes stay out of the prompt.
   let contextStr = "";
+  // Facts the team approved for this unit (lib/brain). None approved: this assistant works as it did before.
+  const brainUnit = verified?.stay.unit ?? upcoming?.unit ?? null;
+  const known = brainUnit ? await guestFactLines(brainUnit) : "";
 
   if (verified) {
     const { stay } = verified;
@@ -124,7 +129,7 @@ export async function handleGuestAIChat(senderPhone: string, messageText: string
   } else if (isGuest) {
     contextStr = `User Type: Guest, not matched to one current booking. You have no booking, property or room details. Do not state or guess any. If they ask about their booking or the property, use intent "ESCALATE_ISSUE" with escalationCategory "GUEST_REQUEST".`;
   } else if (teamMember) {
-    contextStr = `User Type: Staff/Team Member. Name: ${teamMember.name}. Role: ${teamMember.role}. Department: ${teamMember.department}. Property: ${teamMember.property.name}.`;
+    contextStr = `User Type: Staff/Team Member. Name: ${teamMember.name}. Role: ${teamMember.role}. Department: ${teamMember.department}. Property: ${teamMember.property.name}.${(await staffFactLines(teamMember.propertyId, messageText)) ?? ""}`;
   }
 
   // Get current hour in IST
@@ -148,12 +153,16 @@ ${availabilityRules}
 
 Your goal is to answer the user's question politely, concisely, and accurately.
 
+${known}
+
 CRITICAL ACCESS & ACCURACY RULES:
 1. You MUST answer the guest's questions using ONLY the specific room details provided in the context above.
 2. You do NOT have Wi-Fi passwords, gate codes, door codes or check-in instructions, and you MUST NEVER invent or guess one. When a guest asks for any of these, respond with intent "SHARE_ACCESS" and list ONLY what they asked for in "accessItems": "WIFI" (network or password), "ENTRY" (gate code, door PIN, keys, how to get in, check-in instructions), "CHECKOUT" (check-out instructions). The system sends the details itself. If something is broken or not working, that is a problem: use "ESCALATE_ISSUE".
 3. If the guest asks for EARLY CHECK-IN, LATE CHECK-OUT, ROOM UPGRADE, or CANCELLATION:
    You are NOT authorized to approve or decline time changes. You MUST respond with intent "ESCALATE_ISSUE" and escalationCategory "GUEST_REQUEST". Assure the guest that our team has been notified and will verify the schedule. For early check-in, tell the guest it is possible up to ${EARLY_CHECKIN_LATEST} at the latest, subject to availability, and never promise an earlier time.
 
+${known ? `4. If the question about the unit, its rules or the area is not answered by the details above, do NOT guess. Set "unknown" to true, use intent "ESCALATE_ISSUE" with escalationCategory "GUEST_REQUEST", and say our team will confirm.
+` : ""}
 OTHER OPERATIONAL RULES:
 - If the user is reporting a CLEAR and ACTIONABLE new maintenance issue, a complaint, requesting an item, or making a request that requires human approval, you MUST respond with intent "ESCALATE_ISSUE".
 - If the user's message is just a greeting, a brief statement, ambiguous, or sharing information without asking for help, DO NOT escalate. Respond with intent "ANSWER_QUESTION" and reply naturally.
@@ -167,6 +176,7 @@ IMPORTANT: Always output valid JSON in the following schema:
   "accessItems": ["WIFI" | "ENTRY" | "CHECKOUT"],
   "replyText": "The message to send back to the user",
   "escalationCategory": "GUEST_REQUEST" | "HOUSEKEEPING" | "MAINTENANCE" | "GUEST_COMPLAINT" | null,
+  "unknown": "Optional. true only when rule 4 applies.",
   "unitName": "Optional. The room or unit name extracted from the message, if any.",
   "ticketId": "Optional. The ID of the ticket to reopen if intent is REOPEN_ISSUE.",
   "ticketDescription": "Optional. If intent is ESCALATE_ISSUE, provide a clear, concise, generalized summary of the issue (e.g. 'Guest requested late check-out at 2 PM'). Do NOT just copy the user's raw message."
@@ -327,6 +337,7 @@ If intent is ESCALATE_ISSUE or REOPEN_ISSUE, replyText should assure the user th
        }
     }
 
+    if (known && brainUnit && parsed.unknown === true) await noteUnknown(brainUnit, messageText, verified ? [verified.guestName] : upcoming ? [upcoming.guest.name] : []);
     if (parsed.replyText) await reply(senderPhone, parsed.replyText, secretReply);
   } catch (error) {
     // Only the error's name is logged. The guest is never told what went wrong inside.
