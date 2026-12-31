@@ -132,6 +132,51 @@ export async function getReservation(code: string): Promise<HostexReservation | 
   return data?.reservations?.[0] ?? null
 }
 
+export interface HostexOption { id: number; name: string }
+
+/** Channels made in Hostex under Settings > Custom options ("Direct", "Walk-in"...). */
+export async function listCustomChannels(): Promise<HostexOption[]> {
+  const data = await hostexRequest<{ custom_channels?: HostexOption[] }>("GET", "/custom_channels", { timeoutMs: 15_000 })
+  return data?.custom_channels ?? []
+}
+
+/** Ways of being paid, as named in Hostex ("Cash", "UPI"...). */
+export async function listIncomeMethods(): Promise<HostexOption[]> {
+  const data = await hostexRequest<{ income_methods?: HostexOption[] }>("GET", "/income_methods", { timeoutMs: 15_000 })
+  return data?.income_methods ?? []
+}
+
+export interface NewHostexReservation {
+  property_id: number
+  custom_channel_id: number
+  check_in_date: string
+  check_out_date: string
+  guest_name: string
+  currency: string
+  rate_amount: number
+  commission_amount: number
+  received_amount: number
+  income_method_id: number
+  number_of_guests?: number
+  email?: string
+  mobile?: string
+  remarks?: string
+  /** Our booking id. Hostex returns the same reservation for a repeated id, so a retry can't create a second one. */
+  channel_id: string
+}
+
+/** Creates a direct booking in Hostex. A repeated channel_id returns the earlier booking, which may be cancelled: check status. */
+export async function createHostexReservation(body: NewHostexReservation): Promise<{ reservation_code: string; status: string }> {
+  const data = await hostexRequest<{ reservation?: { reservation_code?: string; status?: string } }>("POST", "/reservations", { body, timeoutMs: 20_000 })
+  if (!data?.reservation?.reservation_code) throw new Error("Hostex returned no reservation code")
+  return { reservation_code: String(data.reservation.reservation_code), status: String(data.reservation.status ?? "") }
+}
+
+/** Cancels a DIRECT booking and frees its nights. Can't be undone. Hostex refuses this for channel bookings. */
+export async function cancelHostexReservation(code: string): Promise<void> {
+  await hostexRequest("DELETE", `/reservations/${encodeURIComponent(code)}`, { timeoutMs: 20_000 })
+}
+
 export async function listReservations(query: Query): Promise<HostexReservation[]> {
   const data = await hostexRequest<{ reservations: HostexReservation[] }>("GET", "/reservations", { query })
   return data?.reservations ?? []

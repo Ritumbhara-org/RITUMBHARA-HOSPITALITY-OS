@@ -4,6 +4,7 @@
 
 import { prisma } from "@/lib/prisma"
 import { hostexConfigured, listReservations, type HostexReservation } from "@/lib/hostex/client"
+import { calendarEditEnabled } from "@/lib/hostex/calendar-edit"
 import { nightsBetween, stayNights } from "@/lib/hostex/calendar-plan"
 import { hostexPayout, hostexSourceName, hostexTime, istDay } from "@/lib/hostex/map"
 import { normalizePhoneNumber } from "@/lib/utils/phone"
@@ -30,6 +31,8 @@ export interface BookingDetails {
   /** live = read from Hostex now; os = made in the OS; unavailable = Hostex didn't answer, so some fields are missing. */
   source: "live" | "os" | "unavailable"
   href: string
+  /** Made in the OS and not in Hostex yet: can be sent there. */
+  canSend: boolean
 }
 
 const positive = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null)
@@ -83,6 +86,7 @@ export async function bookingDetails(id: string): Promise<BookingDetails | null>
     notes: r ? [r.channel_remarks, r.remarks].filter(Boolean).join("\n") || null : b.bookingNotes,
     source: r ? "live" : b.hostexReservationCode ? "unavailable" : "os",
     href: "/guests/" + b.guest.id,
+    canSend: !b.hostexReservationCode && b.unit.hostexPropertyId !== null && b.status !== "CANCELLED" && b.checkOut > new Date() && calendarEditEnabled(),
   }
 }
 
@@ -101,6 +105,6 @@ export async function longStayDetails(id: string): Promise<BookingDetails | null
     checkIn: b.checkIn.toISOString(), checkOut: b.checkOut.toISOString(), arrival: null, departure: null,
     nights: nightCount(b.checkIn, b.checkOut), guests: b.occupants, adults: null, children: null, bookedOn: b.createdAt.toISOString(),
     money: { total: b.totalAmount, commission: 0, net: b.totalAmount, received: b.advancePaid, balance: null },
-    currency: "INR", notes: b.notes, source: "os", href: "/long-stay/" + b.id,
+    currency: "INR", notes: b.notes, source: "os", href: "/long-stay/" + b.id, canSend: false,
   }
 }

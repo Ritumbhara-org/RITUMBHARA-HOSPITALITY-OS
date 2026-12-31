@@ -1,13 +1,14 @@
 // Bookings made by staff in the OS (direct, phone, walk-in). SERVER-ONLY.
 //
 // A unit is offered only when it is free in the OS (bookings and long stays) AND open on Hostex for every night, read
-// live. Saving checks again under a per-unit lock, then closes the nights on Hostex so no channel sells them too.
+// live. Saving checks again under a per-unit lock, then adds the booking to Hostex so no channel sells the nights too.
 
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { eventBus } from "@/lib/events/bus"
 import { getAvailabilities, hostexConfigured, listProperties } from "@/lib/hostex/client"
 import { closeNightsForBooking } from "@/lib/hostex/calendar-edit"
+import { ensureNightsClosed, sendBookingToHostex } from "@/lib/hostex/direct-booking"
 import { loadStays } from "@/lib/hostex/calendar-live"
 import { PROPERTY_CHUNK, chunk } from "@/lib/hostex/calendar"
 import { MAX_AHEAD_DAYS, addDays, isDate, nightsBetween } from "@/lib/hostex/calendar-plan"
@@ -63,6 +64,10 @@ export async function freeUnits(checkIn: string, checkOut: string): Promise<Free
     .sort((a, b) => a.property.localeCompare(b.property) || a.name.localeCompare(b.name, "en", { numeric: true }))
 }
 
+/** booked: in Hostex with details. closed_only: nights closed, details missing. open: still on sale there. */
+export type HostexOutcome = "booked" | "closed_only" | "open" | "not_listed"
+export interface BookingResult { id: string; hostex: HostexOutcome; problem: string | null }
+
 export interface NewBookingInput {
   checkIn: string
   checkOut: string
@@ -71,6 +76,11 @@ export interface NewBookingInput {
   newGuest?: { name: string; phone: string; email?: string }
   source: string
   totalAmount: number
+  received?: number
+  guests?: number
+  /** Hostex custom channel and payment method, from directBookingOptions(). */
+  channelId?: number
+  methodId?: number
   notes?: string
 }
 
@@ -89,8 +99,7 @@ async function guestIdFor(tx: Prisma.TransactionClient, input: NewBookingInput):
   return same?.id ?? (await tx.guest.create({ data: { name, phone, email } })).id
 }
 
-/** closedOnHostex is null for a unit that is not on Hostex: there is nothing to close. */
-export async function createBooking(input: NewBookingInput, actor: string): Promise<{ id: string; closedOnHostex: boolean | null }> {
+export async function createBooking(input: NewBookingInput, actor: string): Promise<BookingResult> {
   const today = istDay(new Date())
   const nights = bookingNights(input.checkIn, input.checkOut, today)
   if (!input.guestId) {
@@ -99,6 +108,10 @@ export async function createBooking(input: NewBookingInput, actor: string): Prom
   }
   if (!BOOKING_SOURCES.includes(input.source)) throw new BookingError("Pick a booking source.")
   if (typeof input.totalAmount !== "number" || !Number.isFinite(input.totalAmount) || input.totalAmount < 0 || input.totalAmount > 10_000_000) throw new BookingError("Enter the total amount, or 0.")
+  const total = Math.round(input.totalAmount * 100) / 100
+  const received = Math.round((input.received ?? 0) * 100) / 100
+  if (!Number.isFinite(received) || received < 0 || received > total) throw new BookingError("The amount received can't be more than the total.")
+  if (input.guests !== undefined && (!Number.isInteger(input.guests) || input.guests < 1 || input.guests > 50)) throw new BookingError("Enter the number of guests, from 1 to 50.")
   if (!(await freeUnits(input.checkIn, input.checkOut)).some((u) => u.id === input.unitId)) throw new BookingError("This unit is no longer free for these dates. Pick another.")
 
   const checkIn = istDateTime(input.checkIn, process.env.HOSTEX_CHECKIN_TIME || "14:00")
@@ -111,25 +124,34 @@ export async function createBooking(input: NewBookingInput, actor: string): Prom
     const booking = await tx.reservation.create({
       data: {
         guestId: await guestIdFor(tx, input), unitId: unit.id, propertyId: unit.propertyId, checkIn, checkOut,
-        status: "CONFIRMED", source: input.source, totalAmount: Math.round(input.totalAmount * 100) / 100,
+        status: "CONFIRMED", source: input.source, totalAmount: total,
+        paidAmount: received, paymentStatus: received === 0 ? "unreceived" : received < total ? "partial" : "received",
         bookingNotes: String(input.notes ?? "").trim().slice(0, 2000) || null,
       },
     })
     return { booking, unit }
   })
 
-  const closedOnHostex = unit.hostexPropertyId === null ? null : await closeNightsForBooking(unit, nights, actor)
-  if (closedOnHostex === false) {
-    await notifyAdmin({
-      type: "SYNC_FAILED", severity: "ACTION", title: "Close these nights on Hostex",
-      body: `${unit.name}, ${input.checkIn} to ${input.checkOut}, was booked in the OS but could not be closed on Hostex. Close it there now, or a channel can sell it again.`,
-      href: "/calendar",
-    }).catch(() => {})
+  // The booking goes to Hostex with the guest's details. If that fails, at least its nights are closed there.
+  let hostex: HostexOutcome = "not_listed"
+  let problem: string | null = null
+  if (unit.hostexPropertyId !== null) {
+    const sent = await sendBookingToHostex(booking.id, { channelId: input.channelId, methodId: input.methodId, guests: input.guests })
+    const closed = sent.ok ? await ensureNightsClosed(unit, nights, actor) : await closeNightsForBooking(unit, nights, actor)
+    hostex = !closed ? "open" : sent.ok ? "booked" : "closed_only"
+    if (!sent.ok) problem = sent.error
+    if (!closed) {
+      await notifyAdmin({
+        type: "SYNC_FAILED", severity: "ACTION", title: "Close these nights on Hostex",
+        body: `${unit.name}, ${input.checkIn} to ${input.checkOut}, was booked in the OS but its nights could not be closed on Hostex. Close them there now, or a channel can sell them again.`,
+        href: "/calendar",
+      }).catch(() => {})
+    }
   }
 
   const facts = { reservationId: booking.id, guestId: booking.guestId, propertyId: booking.propertyId, externalBookingId: "direct", status: booking.status, checkIn, checkOut }
   await eventBus.emit("BOOKING_CREATED", facts)
   if (input.checkIn === today) await eventBus.emit("TODAY_CHECK_IN", facts)
   else if (input.checkIn === addDays(today, 1)) await eventBus.emit("UPCOMING_CHECK_IN", facts)
-  return { id: booking.id, closedOnHostex }
+  return { id: booking.id, hostex, problem }
 }
