@@ -1456,3 +1456,32 @@ model SafetyAlertAttempt {
   @@index([incidentId, createdAt])
   @@index([status, createdAt])
 }
+
+// Facts Hostex reports about a booking that only Analytics uses (lib/analytics/facts.ts). Deliberately not a relation:
+// nothing that reads bookings may depend on this table existing.
+model ReservationFact {
+  reservationId String    @id
+  bookedAt      DateTime?
+  cancelledAt   DateTime?
+  guests        Int?
+  rateAmount    Float? // this stay's rate, commission included
+  commission    Float? // null = the channel did not report one
+  cleaningFee   Float?
+  updatedAt     DateTime  @default(now()) @updatedAt
+}
+
+// A running cost, entered by the team or taken from the monthly accounts (lib/analytics/expenses.ts). Shared equally
+// between unitIds. Not a relation, for the same reason as above.
+model UnitExpense {
+  id        String   @id @default(cuid())
+  month     String // YYYY-MM
+  category  String
+  amount    Float
+  unitIds   String[]
+  note      String?
+  source    String   @default("manual") // manual | accounts | copied
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([month])
+}

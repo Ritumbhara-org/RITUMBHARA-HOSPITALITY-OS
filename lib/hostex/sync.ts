@@ -22,6 +22,7 @@ import {
   sendConversationMessage,
   type HostexReservation,
 } from "./client"
+import { saveFacts } from "@/lib/analytics/facts"
 import { sameName } from "./guest-audit"
 import { hostexAmounts, hostexNotes, hostexSourceName, istDateTime, istDay, mapHostexChannel, mapHostexStatus } from "./map"
 
@@ -83,6 +84,7 @@ export async function upsertHostexReservation(r: HostexReservation): Promise<Ups
     const osOwned = existing.status === "CHECKED_IN" || existing.status === "CHECKED_OUT"
     const nextStatus = mapped === "CANCELLED" ? "CANCELLED" : osOwned ? existing.status : calculateEffectiveStatus(mapped ?? existing.status, checkIn, checkOut)
     const updated = await prisma.reservation.update({ where: { id: existing.id }, data: { ...common, status: nextStatus } })
+    await saveFacts(updated.id, r)
     if (existing.status !== nextStatus) {
       if (nextStatus === "CANCELLED") {
         await prisma.unit.update({ where: { id: unit.id }, data: { status: "AVAILABLE" } }).catch(() => {})
@@ -110,6 +112,7 @@ export async function upsertHostexReservation(r: HostexReservation): Promise<Ups
       where: { id: twin.id },
       data: { hostexReservationCode: code, sourceDetail: twin.sourceDetail ?? sourceDetail, bookingNotes: [twin.bookingNotes, `Hostex: ${code}`].filter(Boolean).join("\n") },
     })
+    await saveFacts(twin.id, r)
     return "linked"
   }
 
@@ -117,6 +120,7 @@ export async function upsertHostexReservation(r: HostexReservation): Promise<Ups
   const created = await prisma.reservation.create({
     data: { ...common, hostexReservationCode: code, guestId: guest.id, status, source: sourceDetail === "Hostex Direct" ? "DIRECT" : "OTA" },
   })
+  await saveFacts(created.id, r)
 
   // Old stays pulled in by a backfill are stored quietly, without guest messages.
   if (status !== "CHECKED_OUT") {
