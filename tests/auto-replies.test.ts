@@ -1,0 +1,121 @@
+// Automatic replies: which messages may be answered, and that nothing is sent twice, over the team, or in Watch. Invented chats.
+import { test, mock, before, beforeEach } from "node:test"
+import assert from "node:assert/strict"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { SIGN_OFF, holdsContact, leftFor } from "../lib/brain/auto-rules"
+
+test("plain questions about the place may be answered", () => {
+  for (const q of ["Is parking available?", "Can I bring my dog?", "Do you provide towels?", "Is there wifi?", "kya geyser hai", "How far is the airport?", "What time is housekeeping?", "Is breakfast included?", "Will the AC run on power backup?", "Is there a swimming pool", "Should I share our IDs here?", "Which floor is it on?", "Are unmarried couples on local ids allowed?", "Is there an option for cooking?"]) assert.equal(leftFor(q), null, q)
+})
+
+test("everything that needs a person is left, with the reason", () => {
+  const cases: Record<string, string[]> = {
+    money_or_booking: ["Can I get a discount?", "Is it available for today?", "I want to shift the date", "What about payment??", "kitna lagega", "Can we extend one more night?", "How much for one night?"],
+    access: ["What is the wifi password?", "How to get the keys of the apartment?", "Can you share the exact location?", "How far is it and what is the gate code?"],
+    timing: ["Is early arrival ok?", "Can I checkout around 12?", "Can I leave my bags?", "Is 11 possible?", "What's the earliest for the room?", "Can I get the flat around 8-9 am?"],
+    problem: ["The guard says he does not have it, what to do? it isn't working", "Any update?", "Geyser nahi chal raha?", "Where is our ID?", "Can I get it back?", "There was no geyser in the bathroom?"],
+    wants_person: ["Can I get your no.?", "Please share your contact number?", "Can someone call me?", "Can we talk"],
+    request: ["Can you arrange 4 towels for us?", "Can you send more photos?", "Can you please clean the kitchen?"],
+    unclear: ["Is it possible?", "What do you think?", "204, right?", "??"],
+    not_question: ["OK", "Thank you", "Hi", "Got it", "I saw", ""],
+    attachment: ["(attachment — open in Hostex)"],
+  }
+  for (const [why, list] of Object.entries(cases)) for (const q of list) assert.equal(leftFor(q), why, q)
+})
+
+test("links, emails and phone numbers are caught in a reply; times and distances are not", () => {
+  for (const r of ["See https://x.in", "mail a@b.co", "Call 98765 43210"]) assert.ok(holdsContact(r), r)
+  for (const r of ["Housekeeping is 1 PM to 6 PM.", "About 14 km away.", "On 200 ft Road, 15 to 20 minutes away."]) assert.ok(!holdsContact(r), r)
+})
+
+const NOW = new Date("2027-01-05T08:00:00Z")
+const ago = (min: number) => new Date(NOW.getTime() - min * 60_000)
+interface M { id: string; direction: string; body: string; createdAt: Date; senderName?: string | null }
+const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object }
+let auto: typeof import("../lib/brain/auto")
+const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, ".."), p)).href
+before(async () => {
+  const prisma = {
+    autoReplySetting: { findUnique: async () => (s.mode ? { mode: s.mode } : null) },
+    inboxConversation: { findFirst: async () => ({ id: "c1", guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
+    inboxMessage: { updateMany: async () => ({ count: 1 }) },
+    unit: { findUnique: async () => ({ id: "u9" }) },
+    autoReply: {
+      create: async ({ data }: { data: Record<string, unknown> }) => { if (s.rows.some((r) => r.messageId === data.messageId)) throw { code: "P2002" }; const r = { id: `r${s.rows.length}`, createdAt: NOW, ...data }; s.rows.push(r); return r },
+      update: async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(s.rows.find((r) => r.id === where.id)!, data),
+      findMany: async () => s.rows.filter((r) => r.outcome === "SENT"),
+    },
+  }
+  mock.module(mod("lib/prisma.ts"), { namedExports: { prisma } })
+  mock.module(mod("lib/hostex/client.ts"), { namedExports: { getConversation: async () => ({ id: "h", activities: [{ property: { id: 7 } }] }) } })
+  mock.module(mod("lib/hostex/sync.ts"), { namedExports: { HOSTEX_THREAD_PREFIX: "hostex:", syncHostexConversation: async () => { s.syncs++; if (s.syncs === 2) s.during() } } })
+  mock.module(mod("lib/brain/answer.ts"), { namedExports: { askBrain: async () => { throw new Error("not in tests") } } })
+  auto = await import("../lib/brain/auto")
+})
+beforeEach(() => Object.assign(s, {
+  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {},
+  messages: [{ id: "m1", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }],
+  booking: { id: "b", unitId: "u1", status: "CONFIRMED", checkIn: new Date("2027-01-06T08:30:00Z"), checkOut: new Date("2027-01-08T05:30:00Z") },
+  answer: { outcome: "ANSWERED", reply: "Yes, pets are allowed.", used: [], topic: "Pets", id: "q1" },
+}))
+const go = (wait: () => void = () => {}) => auto.autoReply("h", {
+  wait: async () => wait(), now: () => NOW,
+  ask: (async (i: Record<string, unknown>) => { s.asked.push(i); return s.answer }) as never,
+  send: async (_k, text) => { s.sent.push(text); return { success: true } },
+})
+
+test("on: a known answer is sent once, marked as automated, even when the event repeats", async () => {
+  assert.equal(await go(), "sent")
+  assert.equal(await go(), "duplicate")
+  assert.deepEqual(s.sent, ["Yes, pets are allowed." + SIGN_OFF])
+  assert.deepEqual([s.asked[0].unitId, s.asked[0].strict, s.asked[0].enquiry], ["u1", true, false])
+})
+
+test("watch writes the reply and sends nothing; off and missing do nothing at all", async () => {
+  s.mode = "WATCH"
+  assert.equal(await go(), "would_send")
+  assert.deepEqual([s.sent.length, s.rows[0].reply], [0, "Yes, pets are allowed."])
+  for (const m of ["OFF", null, "on"]) { s.mode = m; s.rows = []; assert.equal(await go(), "off"); assert.equal(s.rows.length, 0) }
+})
+
+test("the team or the guest writing first stops it, during the wait and at the last look", async () => {
+  assert.equal(await go(() => s.messages.push({ id: "h1", direction: "OUTBOUND", body: "Yes!", createdAt: ago(0) })), "moved_on")
+  s.messages = [{ id: "m2", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }]; s.syncs = 0
+  s.during = () => { s.messages.push({ id: "h2", direction: "OUTBOUND", body: "Sure", createdAt: ago(0) }) }
+  assert.equal(await go(), "left_answered_already")
+  s.messages = [{ id: "m3", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }]; s.syncs = 0; s.during = () => { s.mode = "OFF" }
+  assert.equal(await go(), "left_answered_already")
+  assert.equal(s.sent.length, 0)
+})
+
+test("left for the team: unknown, safety, over limit, team in the chat, past stay, a link in the reply", async () => {
+  const run = async (id: string, set: () => void) => { s.syncs = 0; s.messages = [{ id, direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }]; set(); return go() }
+  const ok = s.answer
+  assert.equal(await run("a", () => { s.answer = { outcome: "NOT_KNOWN", reply: "Let me check", used: [], topic: "", id: "q" } }), "left_not_known")
+  assert.equal(await run("b", () => { s.answer = { outcome: "HELD", reply: "", used: [], topic: "", id: "q" } }), "left_safety")
+  assert.equal(await run("c", () => { s.answer = { ...ok, reply: "See https://maps.x" } }), "left_contact")
+  assert.equal(await run("d", () => { s.answer = ok; s.messages.push({ id: "h", direction: "OUTBOUND", body: "Hello", createdAt: ago(5) }) }), "left_team_talking")
+  assert.equal(await run("e", () => { s.messages.push({ id: "h", direction: "OUTBOUND", body: "Hi" + SIGN_OFF, createdAt: ago(5) }) }), "sent", "its own reply is not the team")
+  assert.equal(await run("f", () => { s.booking = { ...s.booking, status: "CANCELLED" } }), "left_past_stay")
+  assert.equal(await run("g", () => { s.booking = { ...s.booking, status: "CHECKED_IN", checkOut: new Date("2027-01-03T05:30:00Z") } }), "left_past_stay")
+  s.rows = Array.from({ length: 5 }, (_, i) => ({ id: `x${i}`, messageId: `x${i}`, outcome: "SENT" }))
+  assert.equal(await run("i", () => { s.booking = { ...s.booking, checkOut: new Date("2027-01-08T05:30:00Z") } }), "left_enough_today")
+  assert.equal(s.sent.length, 1)
+})
+
+test("several messages in a row are one question; one risky line leaves them all", async () => {
+  s.messages.push({ id: "m0", direction: "INBOUND", body: "Hi, one question", createdAt: ago(2) })
+  await go()
+  assert.equal(s.asked[0].question, "Hi, one question\nCan I bring my dog?")
+  s.messages = [{ id: "n0", direction: "INBOUND", body: "Also can I get a discount?", createdAt: ago(2) }, { id: "n1", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }]
+  assert.equal(await go(), "left_money_or_booking")
+})
+
+test("someone who has not booked is answered as an enquiry, about the listing they asked on; old messages are ignored", async () => {
+  s.booking = null
+  assert.equal(await go(), "sent")
+  assert.deepEqual([s.asked[0].unitId, s.asked[0].enquiry], ["u9", true])
+  s.messages = [{ id: "old", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(60) }]
+  assert.equal(await go(), "nothing_new")
+})

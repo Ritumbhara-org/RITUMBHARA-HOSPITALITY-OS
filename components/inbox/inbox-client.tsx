@@ -179,6 +179,14 @@ export function InboxClient({
     [conversations, loadThread]
   )
 
+  // A link from another page can name the chat to open (/inbox?c=...). Once only.
+  const linked = useRef(searchParams.get("c"))
+  useEffect(() => {
+    const key = linked.current
+    linked.current = null
+    if (key && initialConversations.some((c) => c.key === key)) void openConversation(key)
+  }, [openConversation, initialConversations])
+
   // Poll for new messages.
   useEffect(() => {
     if (setupError) return

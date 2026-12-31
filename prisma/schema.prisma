@@ -1487,6 +1487,31 @@ model UnitExpense {
   @@index([month])
 }
 
+// Automatic replies to guests on the booking sites (lib/brain/auto.ts). No row in the setting means off.
+model AutoReplySetting {
+  id        String   @id
+  mode      String   @default("OFF") // OFF | WATCH | ON
+  updatedBy String?
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model AutoReply {
+  id              String   @id @default(cuid())
+  messageId       String   @unique // the guest message it is about: one reply at most
+  conversationId  String
+  unitId          String?
+  mode            String
+  outcome         String // WORKING | SENT | WOULD_SEND | LEFT
+  left            String? // why it was left for the team
+  question        String   @db.Text // contact details and codes removed
+  reply           String?  @db.Text
+  brainQuestionId String?
+  createdAt       DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([conversationId, createdAt])
+}
+
 // Costs that repeat every month (lib/analytics/fixed.ts).
 model FixedCost {
   id        String   @id @default(cuid())
@@ -1556,7 +1581,7 @@ model BrainQuestion {
   id         String    @id @default(cuid())
   unitId     String?
   propertyId String?
-  channel    String // ASK | INBOX | WHATSAPP
+  channel    String // ASK | INBOX | AUTO | WHATSAPP
   audience   String
   topic      String
   question   String    @db.Text // contact details and codes removed

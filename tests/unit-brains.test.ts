@@ -127,3 +127,12 @@ test("ideas need enough guests and a real difference between units", () => {
   assert.deepEqual(got.map((i) => [i.kind, i.vars.unit ?? i.vars.n]), [["earn", 17], ["fix", "A"]])
   assert.deepEqual(ideasFrom([], 60), [])
 })
+
+test("with nobody reading, a number from the guest's own message is not repeated; an enquiry gets no way in", async () => {
+  const q = { unitId: "u1", question: "Is parking 500 a day?", audience: "GUEST" as const, channel: "AUTO" as const }
+  assert.equal((await answer.askBrain(q, says(true, ["f1"], "Parking is 500 a day.").ask)).outcome, "ANSWERED")
+  assert.equal((await answer.askBrain({ ...q, strict: true }, says(true, ["f1"], "Parking is 500 a day.").ask)).outcome, "NOT_KNOWN")
+  const m = says(true, ["f1"], "Parking is free.")
+  await answer.askBrain({ ...q, enquiry: true }, m.ask)
+  assert.ok(!m.seen[0].system.includes("os-address |") && !m.seen[0].system.includes("| Keys and entry |"))
+})
