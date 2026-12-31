@@ -4,6 +4,8 @@ import { requireAdminPage } from "@/lib/auth/guard"
 import { bookingCode } from "@/lib/guests/booking-code"
 
 export const revalidate = 15
+// Making a booking checks Hostex and closes its nights there.
+export const maxDuration = 60
 
 export default async function ReservationsPage(props: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
@@ -19,7 +21,7 @@ export default async function ReservationsPage(props: {
   const skip = (page - 1) * limit
 
   // Run all independent queries simultaneously
-  const [reservations, totalCount, guests, units, activeCount, upcomingCount, cancelledCount] = await Promise.all([
+  const [reservations, totalCount, activeCount, upcomingCount, cancelledCount] = await Promise.all([
     prisma.reservation.findMany({
       include: {
         guest: true,
@@ -31,14 +33,6 @@ export default async function ReservationsPage(props: {
       skip: skip
     }),
     prisma.reservation.count(),
-    prisma.guest.findMany({ 
-      orderBy: { name: 'asc' }, 
-      select: { id: true, name: true, phone: true } 
-    }),
-    prisma.unit.findMany({ 
-      orderBy: { name: 'asc' }, 
-      select: { id: true, name: true, type: true } 
-    }),
     // Summary stats across ALL reservations, counted by the database (not by loading every row).
     prisma.reservation.count({ where: { status: 'CHECKED_IN' } }),
     prisma.reservation.count({ where: { status: 'CONFIRMED', checkIn: { gte: today } } }),
@@ -57,8 +51,6 @@ export default async function ReservationsPage(props: {
   return <ReservationsClient 
     initialData={reservations.map((r) => ({ ...r, bookingCode: bookingCode(r.id) }))} 
     stats={stats} 
-    guests={guests} 
-    units={units} 
     currentPage={page}
     totalPages={totalPages}
   />

@@ -1,14 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import Link from "next/link"
-import { ChevronLeft, ChevronRight, Loader2, Lock, Pencil, RefreshCw, TriangleAlert } from "lucide-react"
+import { ChevronLeft, ChevronRight, Loader2, Lock, Pencil, Plus, RefreshCw, TriangleAlert } from "lucide-react"
 import { getCalendarAction } from "@/app/actions/calendar"
 import { useTr } from "@/components/i18n/language-provider"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { NewBookingDialog } from "@/components/reservations/new-booking-dialog"
 import type { CalendarView } from "@/lib/hostex/calendar-live"
 import { addDays, nightsBetween, weekday, type GridBooking, type GridUnit } from "@/lib/hostex/calendar-plan"
+import { BookingSheet } from "./booking-sheet"
 import { EditPanel, type EditTarget } from "./edit-panel"
 
 const POLL_MS = 30_000
@@ -27,6 +27,7 @@ export function CalendarClient({ initial, canEdit }: { initial: CalendarView; ca
   const [error, setError] = useState<string | null>(null)
   const [edit, setEdit] = useState<EditTarget | null>(null)
   const [booking, setBooking] = useState<{ unit: GridUnit; b: GridBooking } | null>(null)
+  const [creating, setCreating] = useState(false)
   const request = useRef(0)
   const end = addDays(start, span - 1)
 
@@ -72,11 +73,14 @@ export function CalendarClient({ initial, canEdit }: { initial: CalendarView; ca
               : tr("Some nights have not been copied from Hostex yet.")}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => setCreating(true)}><Plus aria-hidden />{tr("New Booking")}</Button>
         {canEdit ? (
-          <Button onClick={() => setEdit({ unitIds: [], start: view.start, end: view.end })}><Pencil aria-hidden />{tr("Bulk update")}</Button>
+          <Button variant="outline" onClick={() => setEdit({ unitIds: [], start: view.start, end: view.end })}><Pencil aria-hidden />{tr("Bulk update")}</Button>
         ) : (
           <span className="flex items-center gap-1.5 text-sm text-muted-foreground"><Lock className="h-4 w-4" aria-hidden />{tr("View only")}</span>
         )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -169,22 +173,8 @@ export function CalendarClient({ initial, canEdit }: { initial: CalendarView; ca
         {view.notOnHostex.length > 0 && <> {tr("Not on Hostex, so not shown:")} {view.notOnHostex.join(", ")}.</>}
       </p>
 
-      <Sheet open={booking !== null} onOpenChange={(o) => { if (!o) setBooking(null) }}>
-        <SheetContent side="bottom" className="mx-auto max-w-lg rounded-t-xl pb-[env(safe-area-inset-bottom)]">
-          {booking && (
-            <>
-              <SheetHeader>
-                <SheetTitle>{booking.b.guest}</SheetTitle>
-                <SheetDescription>{booking.unit.name} · {booking.b.source}</SheetDescription>
-              </SheetHeader>
-              <div className="px-4 pb-6 text-sm">
-                <p>{dayMonth(booking.b.first)} → {dayMonth(addDays(booking.b.last, 1))} · {tr(booking.b.first === booking.b.last ? "1 night" : "{n} nights", { n: nightsBetween(booking.b.first, booking.b.last).length })}</p>
-                <Link className="mt-3 inline-block text-primary underline underline-offset-4" href={booking.b.source === "Long stay" ? `/long-stay/${booking.b.id}` : "/reservations"}>{tr("Open bookings")}</Link>
-              </div>
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
+      {booking && <BookingSheet key={booking.b.id} booking={booking.b} unitName={booking.unit.name} onClose={() => setBooking(null)} />}
+      {creating && <NewBookingDialog checkIn={view.start} onClose={() => setCreating(false)} onCreated={() => void load(start, end, true)} />}
 
       {edit && (
         <EditPanel

@@ -5,12 +5,9 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation"
 import { motion } from "framer-motion"
 import { Search, Filter, CalendarCheck, MoreHorizontal, CheckCircle2, Calendar, Clock, XCircle, Loader2, Plus } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
-import { updateReservationStatus, createReservation } from "@/app/actions/reservations"
+import { NewBookingDialog } from "@/components/reservations/new-booking-dialog"
+import { updateReservationStatus } from "@/app/actions/reservations"
 import Link from "next/link"
 import { format } from "date-fns"
 import { toast } from "sonner"
@@ -26,15 +23,11 @@ type ReservationStats = {
 export function ReservationsClient({ 
   initialData, 
   stats,
-  guests,
-  units,
   currentPage = 1,
   totalPages = 1
 }: { 
   initialData: any[],
   stats: ReservationStats,
-  guests: { id: string, name: string, phone: string }[],
-  units: { id: string, name: string, type: string }[],
   currentPage?: number,
   totalPages?: number
 }) {
@@ -44,8 +37,6 @@ export function ReservationsClient({
       <ReservationsClientContent 
         initialData={initialData} 
         stats={stats} 
-        guests={guests} 
-        units={units}
         currentPage={currentPage}
         totalPages={totalPages}
       />
@@ -56,15 +47,11 @@ export function ReservationsClient({
 function ReservationsClientContent({ 
   initialData, 
   stats,
-  guests,
-  units,
   currentPage,
   totalPages
 }: { 
   initialData: any[],
   stats: ReservationStats,
-  guests: { id: string, name: string, phone: string }[],
-  units: { id: string, name: string, type: string }[],
   currentPage: number,
   totalPages: number
 }) {
@@ -73,7 +60,6 @@ function ReservationsClientContent({
   const [filterStatus, setFilterStatus] = useState("ALL")
   const [loadingId, setLoadingId] = useState<string | null>(null)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
-  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -114,22 +100,7 @@ function ReservationsClientContent({
       }
       
       toast.success(title, { description: desc })
-    }
-  }
-
-  const handleNewBooking = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    setIsSubmitting(true)
-    const formData = new FormData(e.currentTarget)
-    const result = await createReservation(formData)
-    setIsSubmitting(false)
-    if (result.success) {
-      setIsDialogOpen(false)
-      toast.success(tr("Booking Created 🗓️"), { 
-        description: tr("The reservation has been added and the guest will be notified.") 
-      })
-    } else {
-      toast.error(tr("Failed to create booking"), { description: result.error })
+      if ("nightsStayClosed" in result && result.nightsStayClosed) toast.warning(tr("These nights are still closed on Hostex"), { description: tr("Open them on the Calendar to sell them again."), duration: 20_000 })
     }
   }
 
@@ -208,91 +179,11 @@ function ReservationsClientContent({
           <p className="text-sm text-muted-foreground mt-1">{tr("Manage all property bookings and stays.")}</p>
         </div>
 
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-          <DialogTrigger className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm shadow-primary/20 transition-all duration-200 hover:bg-primary/90 hover:shadow-md hover:shadow-primary/25 active:scale-[0.98]">
-            <Plus className="h-4 w-4" />
-            {tr("New Booking")}
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-[480px] sm:rounded-2xl">
-            <form onSubmit={handleNewBooking}>
-              <DialogHeader>
-                <DialogTitle className="text-lg">{tr("New Booking")}</DialogTitle>
-                <DialogDescription>{tr("Create a new reservation for a guest.")}</DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-4 py-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="guestId">{tr("Guest *")}</Label>
-                  <Select name="guestId" defaultValue={defaultGuestId} required>
-                    <SelectTrigger className="w-full rounded-xl">
-                      <SelectValue placeholder={tr("Select guest...")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {guests.map(g => (
-                        <SelectItem key={g.id} value={g.id}>{g.name} — {g.phone}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="unitId">{tr("Unit / Room *")}</Label>
-                  <Select name="unitId" required>
-                    <SelectTrigger className="w-full rounded-xl">
-                      <SelectValue placeholder={tr("Select unit...")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {units.map(u => (
-                        <SelectItem key={u.id} value={u.id}>{u.name} — {u.type}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="grid gap-2">
-                    <Label htmlFor="checkIn">{tr("Check-In *")}</Label>
-                    <Input id="checkIn" name="checkIn" type="date" required className="rounded-xl" />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="checkOut">{tr("Check-Out *")}</Label>
-                    <Input id="checkOut" name="checkOut" type="date" required className="rounded-xl" />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="grid gap-2">
-                    <Label htmlFor="source">{tr("Booking Source")}</Label>
-                    <Select name="source" defaultValue="DIRECT">
-                      <SelectTrigger className="w-full rounded-xl">
-                        <SelectValue placeholder={tr("Source")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="DIRECT">{tr("Direct")}</SelectItem>
-                        <SelectItem value="OTA">{tr("OTA (Booking.com etc)")}</SelectItem>
-                        <SelectItem value="PHONE">{tr("Phone")}</SelectItem>
-                        <SelectItem value="WALK_IN">{tr("Walk-in")}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="totalAmount">{tr("Total Amount (₹)")}</Label>
-                    <Input id="totalAmount" name="totalAmount" type="number" min="0" step="0.01" placeholder="0.00" className="rounded-xl" />
-                  </div>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="bookingNotes">{tr("Notes")}</Label>
-                  <Textarea id="bookingNotes" name="bookingNotes" placeholder={tr("Any special requests or notes...")} className="min-h-[80px] rounded-xl" />
-                </div>
-              </div>
-              <DialogFooter>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm shadow-primary/20 transition-all duration-200 hover:bg-primary/90 hover:shadow-md disabled:opacity-50"
-                >
-                  {isSubmitting ? tr("Saving...") : tr("Create Booking")}
-                </button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <button type="button" onClick={() => { setDefaultGuestId(undefined); setIsDialogOpen(true) }} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm shadow-primary/20 transition-all duration-200 hover:bg-primary/90 hover:shadow-md hover:shadow-primary/25 active:scale-[0.98]">
+          <Plus className="h-4 w-4" />
+          {tr("New Booking")}
+        </button>
+        {isDialogOpen && <NewBookingDialog guestId={defaultGuestId} onClose={() => setIsDialogOpen(false)} />}
       </div>
 
       <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -13,7 +13,7 @@ Hostex is the channel manager for the Airbnb / Booking.com / Agoda listings. The
 | OS → Hostex | Inbox replies, delivered by Hostex on the guest's OTA | `sendReply` in `lib/inbox/service.ts` |
 | Hostex → OS | Single nights opened/closed and price pushes, for the OS calendar | Webhook (`property_availability_updated`, `listing_calendar_updated`) |
 | OS → Hostex | Prices and open/closed nights changed on `/calendar` | Only when `HOSTEX_CALENDAR_EDIT=true` |
-| OS → Hostex | Date blocks for bookings made in the OS | Only when `HOSTEX_PUSH_BLOCKS=true` |
+| OS → Hostex | Nights closed for bookings made in the OS | Only when `HOSTEX_CALENDAR_EDIT=true` |
 
 Bookings only sync for Hostex properties linked to an OS unit (`Unit.hostexPropertyId`). If the same stay already exists
 (entered by hand, or from the old Intellistay sync: same unit, same check-in day) it is linked, not duplicated.
@@ -27,7 +27,7 @@ Once a guest is checked in/out in the OS, Hostex no longer changes that booking'
 2. **Token**: Hostex → Settings → OpenAPI (hostex.io/app/api/open-api) → API tab → "+ Add new". Copy the token.
 3. **Vercel env** (project `ritumbhara-hospitality-os-q6er`, Production):
    - `HOSTEX_ACCESS_TOKEN` = the token
-   - optional: `HOSTEX_CHECKIN_TIME` (default `14:00`), `HOSTEX_CHECKOUT_TIME` (default `11:00`), `HOSTEX_PUSH_BLOCKS=true`
+   - optional: `HOSTEX_CHECKIN_TIME` (default `14:00`), `HOSTEX_CHECKOUT_TIME` (default `11:00`)
 4. **Deploy**, then link units: `vercel env pull .env.local && npx tsx scripts/hostex-map.ts`
    (check the suggestions, then `--apply`, or `--set <hostexPropertyId>=<unitId>`).
 5. **Webhook**: nothing to do by hand. The first cron run (step 6) registers `https://<os-domain>/api/hostex/webhook`
@@ -70,6 +70,14 @@ All units on Hostex in one grid: bookings, open/closed nights, price, minimum st
 - Hostex queues changes, so the OS reads them back. "Confirmed" means Hostex shows the new value, not that the OTA does.
 - Hostex's API can't change prices for MakeMyTrip/Goibibo, Hostex Direct and other channels not in `PRICE_WRITABLE`.
 - Every change is stored in `HostexCalendarChange` (who, old value, new value, result) before it is sent.
+
+- Tapping a booking shows contact, stay, channel and payout. Commission is read live from Hostex and not stored. Net
+  payout is the stay's rate minus commission; tax or fees a channel withholds are not in Hostex.
+
+**New Booking** (calendar and reservations, `lib/reservations/new-booking.ts`) offers only units with no booking or long
+stay in the OS and open on Hostex for every night. Saving checks again, then closes the nights on Hostex (needs
+`HOSTEX_CALENDAR_EDIT=true`). If that fails, the booking stays and
+the admin gets an urgent bell. Cancelling such a booking does not reopen the nights: open them on the calendar.
 
 To turn editing on: run `prisma/sql/2026-12-31_hostex_calendar_changes.sql` in the Supabase SQL editor, then set
 `HOSTEX_CALENDAR_EDIT=true` in Vercel (Production) and redeploy. Remove the variable and redeploy to go back to view-only.

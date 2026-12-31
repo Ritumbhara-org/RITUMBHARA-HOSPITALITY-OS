@@ -90,24 +90,24 @@ export async function refreshListingPrices(channelType: string, listingId: strin
 // ---------------------------------------------------------------- what the page shows
 
 /** Bookings and long stays that hold any night from start to end. */
-export async function loadStays(start: string, end: string, unitIds?: string[]): Promise<StayRow[]> {
+export async function loadStays(start: string, end: string, unitIds?: string[], db: Prisma.TransactionClient = prisma): Promise<StayRow[]> {
   // A day wider on both sides; exact nights are worked out in India dates by stayNights().
   const from = new Date(new Date(start + "T00:00:00Z").getTime() - DAY_MS)
   const to = new Date(new Date(end + "T00:00:00Z").getTime() + 2 * DAY_MS)
   const when = { checkIn: { lt: to }, checkOut: { gt: from } }
   const [bookings, longStays] = await Promise.all([
-    prisma.reservation.findMany({
+    db.reservation.findMany({
       where: { ...when, status: { notIn: NOT_HOLDING }, ...(unitIds ? { unitId: { in: unitIds } } : {}) },
       select: { id: true, unitId: true, checkIn: true, checkOut: true, source: true, sourceDetail: true, guest: { select: { name: true } } },
     }),
-    prisma.longStayBooking.findMany({
+    db.longStayBooking.findMany({
       where: { ...when, status: { not: "CANCELLED" }, unitId: unitIds ? { in: unitIds } : { not: null } },
       select: { id: true, unitId: true, checkIn: true, checkOut: true, guestName: true },
     }),
   ])
   return [
-    ...bookings.map((b) => ({ id: b.id, unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut, guest: b.guest.name, source: b.sourceDetail || b.source })),
-    ...longStays.map((b) => ({ id: b.id, unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut, guest: b.guestName, source: "Long stay" })),
+    ...bookings.map((b) => ({ id: b.id, unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut, guest: b.guest.name, source: b.sourceDetail || b.source, kind: "booking" as const })),
+    ...longStays.map((b) => ({ id: b.id, unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut, guest: b.guestName, source: "Long stay", kind: "long-stay" as const })),
   ].filter((s) => {
     const n = stayNights(s)
     return n !== null && n.first <= end && n.last >= start
