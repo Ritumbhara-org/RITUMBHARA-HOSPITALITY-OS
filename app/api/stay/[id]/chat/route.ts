@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ai } from "@/lib/ai/groq";
+import { guestFactLines } from "@/lib/brain/facts";
+import { liveModel } from "@/lib/brain/model";
 import { eventBus } from "@/lib/events/bus";
 import { createGuestRequest } from "@/lib/guests/requests";
 import { CALL_NOW } from "@/lib/guests/emergency-types";
@@ -44,6 +46,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const fixed = last ? await screenPortalMessage(reservation, last.content.slice(0, 2000), viewer) : null;
     if (fixed) return NextResponse.json({ reply: fixed, ticketCreated: false });
 
+    // Only for someone who proved the booking is theirs.
+    const known = viewer ? await guestFactLines(reservation.unit) : "";
+
     const systemPrompt = `You are an AI Guest Assistant for Ritumbhara Hospitality. 
 ${viewer
   ? `You are speaking with ${reservation.guest.name.trim().split(/\s+/)[0]}, who is staying at ${reservation.unit.name} in ${property.name}.
@@ -51,10 +56,10 @@ Check-in: ${new Date(reservation.checkIn).toLocaleString()}
 Check-out: ${new Date(reservation.checkOut).toLocaleString()}
 Address: ${withoutSecrets(property.address, roomSecrets(reservation.unit)) || 'N/A'}`
   : `You are speaking with a visitor to a booking page at ${property.name} whose identity is not verified. You do not know their name, room or dates, and must not guess them. For those, ask them to verify their number on the page.`}
-House Rules: Quiet hours 10PM-8AM, No smoking, No outside visitors overnight.
+House Rules: Quiet hours 10PM-8AM, No smoking, No outside visitors overnight.${known}
 You do not have the Wi-Fi password or any access code. Never guess one. If the guest asks for Wi-Fi details, use the share_wifi tool.
 
-Your job is to answer questions politely and concisely. 
+Your job is to answer questions politely and concisely. If the answer is not written above, say you will check with the team. Never guess a time, price, rule or amenity.
 ${viewer
   ? `If the guest requests housekeeping (cleaning, new towels, restocking), or reports a maintenance issue (AC broken, plumbing, wifi down), you MUST use the provided tool to create a ticket.
 Do NOT just say you will do it—you must actually call the tool.`
@@ -128,7 +133,7 @@ For any danger to safety, security or health: ${CALL_NOW} They can also use "Rep
     const tools = viewer ? allTools : allTools.filter((t) => t.function.name === "share_wifi");
 
     const response = await ai.chat.completions.create({
-      model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
+      model: liveModel(process.env.GROQ_MODEL),
       messages: groqMessages as any,
       tools: tools as any,
       tool_choice: "auto",
@@ -184,7 +189,7 @@ For any danger to safety, security or health: ${CALL_NOW} They can also use "Rep
           });
 
           const secondResponse = await ai.chat.completions.create({
-            model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
+            model: liveModel(process.env.GROQ_MODEL),
             messages: groqMessages as any,
           });
 
@@ -264,7 +269,7 @@ For any danger to safety, security or health: ${CALL_NOW} They can also use "Rep
           }
 
           const secondResponse = await ai.chat.completions.create({
-            model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
+            model: liveModel(process.env.GROQ_MODEL),
             messages: groqMessages as any,
           });
 

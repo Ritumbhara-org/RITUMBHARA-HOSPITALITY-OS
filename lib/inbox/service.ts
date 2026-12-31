@@ -511,10 +511,14 @@ export async function searchReservations(query: string) {
   }));
 }
 
-export async function draftReply(key: string): Promise<ActionResult<{ draft: string }>> {
+export async function draftReply(key: string): Promise<ActionResult<{ draft: string; note?: string }>> {
   const thread = await getThread(key);
   if (!thread || thread.messages.length === 0) return { success: false, error: "Nothing to reply to yet." };
   if (!process.env.GROQ_API_KEY) return { success: false, error: "AI drafts need GROQ_API_KEY." };
+
+  // A linked unit answers from its own approved facts (lib/brain). Anything else keeps the general draft below.
+  const fromBrain = await draftFromBrain(thread);
+  if (fromBrain) return { success: true, data: fromBrain };
 
   const history = thread.messages
     .slice(-12)
@@ -547,4 +551,33 @@ export async function draftReply(key: string): Promise<ActionResult<{ draft: str
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "Draft failed" };
   }
+}
+
+const OTA_NOTE = " Do not share phone numbers, emails or links: OTA rules forbid it before check-in.";
+
+/** Null when no unit is linked, or the unit has no approved facts yet. */
+async function draftFromBrain(thread: InboxThread): Promise<{ draft: string; note?: string } | null> {
+  const booking = thread.conversation.reservation;
+  if (!booking) return null;
+  const row = await prisma.reservation.findUnique({ where: { id: booking.id }, select: { unit: { include: { property: true } } } });
+  const { approvedFacts } = await import("@/lib/brain/facts");
+  if (!row?.unit || !(await approvedFacts(row.unit, "GUEST")).length) return null;
+  // The guest's newest messages in a row are one question.
+  const after = thread.messages.map((m) => m.direction).lastIndexOf("OUTBOUND");
+  const open = thread.messages.slice(after + 1);
+  if (!open.length) return null;
+  const { askBrain } = await import("@/lib/brain/answer");
+  const channel = thread.conversation.channel;
+  const answer = await askBrain({
+    unitId: row.unit.id, audience: "GUEST", channel: "INBOX",
+    question: open.map((m) => m.body).join("\n"),
+    earlier: thread.messages.slice(Math.max(0, after - 7), after + 1).map((m) => `${m.direction === "INBOUND" ? "Guest" : "Host"}: ${m.body.slice(0, 600)}`).join("\n"),
+    booking: `check-in ${booking.checkIn.slice(0, 10)}, check-out ${booking.checkOut.slice(0, 10)}, status ${booking.status}`,
+    names: [thread.conversation.guestName],
+    channelNote: channel !== "WHATSAPP" && channel !== "INSTAGRAM" ? OTA_NOTE : "",
+  });
+  if (answer.outcome === "ANSWERED") return { draft: answer.reply, note: `From ${row.unit.name}'s facts: ${[...new Set(answer.used.map((f) => f.topic))].join(", ")}. Read it before sending.` };
+  if (answer.outcome === "NOT_KNOWN") return { draft: answer.reply, note: `${row.unit.name}'s brain doesn't know this. Answer it yourself, or teach it on the Unit Brains page.` };
+  if (answer.outcome === "HELD") return { draft: "", note: "This may be a safety matter. Call the guest instead of sending an AI reply." };
+  return null;
 }

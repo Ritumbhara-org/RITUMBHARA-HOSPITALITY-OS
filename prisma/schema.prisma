@@ -1485,3 +1485,44 @@ model UnitExpense {
 
   @@index([month])
 }
+
+// ---------- Unit brains (lib/brain, docs/unit-brains.md) ----------
+
+// One thing the assistant may say about a unit. Only APPROVED facts are ever used. Never a password or code.
+model BrainFact {
+  id         String   @id @default(cuid())
+  propertyId String? // both null = true for every unit
+  unitId     String? // set = this unit only
+  topic      String
+  text       String   @db.Text
+  audience   String   @default("GUEST") // GUEST | STAFF (staff also see guest facts)
+  status     String   @default("PROPOSED") // PROPOSED | APPROVED | REJECTED
+  source     String   @default("team") // team | messages
+  evidence   String?  @db.Text // why it was proposed
+  decidedBy  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([status, unitId])
+  @@index([propertyId])
+}
+
+// Every question a brain was asked, so gaps can be filled and answers rated.
+model BrainQuestion {
+  id         String    @id @default(cuid())
+  unitId     String?
+  propertyId String?
+  channel    String // ASK | INBOX | WHATSAPP
+  audience   String
+  topic      String
+  question   String    @db.Text // contact details and codes removed
+  reply      String?   @db.Text
+  outcome    String // ANSWERED | NOT_KNOWN | HELD | FAILED
+  factIds    String[]  @default([])
+  rating     String? // GOOD | BAD
+  handledAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([unitId, createdAt])
+  @@index([outcome, handledAt])
+}

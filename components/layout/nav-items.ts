@@ -19,6 +19,7 @@ import {
   Crown,
   SprayCan,
   Star,
+  Brain,
   type LucideIcon,
 } from "lucide-react"
 
@@ -40,6 +41,7 @@ export const navigation: NavItem[] = [
   { name: "Guests", href: "/guests", icon: Users },
   { name: "Loyalty", href: "/loyalty", icon: Crown },
   { name: "Units", href: "/units", icon: BedDouble },
+  { name: "Unit Brains", href: "/brains", icon: Brain },
   { name: "Operations", href: "/operations", icon: Wrench },
   { name: "Feedback", href: "/feedback", icon: Star },
   { name: "Inventory", href: "/inventory", icon: Package },

@@ -223,7 +223,10 @@ export function InboxClient({
     setDrafting(true)
     const result = await draftInboxReply(selected.key)
     setDrafting(false)
-    if (result.success && result.data) setReply(result.data.draft)
+    if (result.success && result.data) {
+      setReply(result.data.draft)
+      if (result.data.note) toast.info(result.data.note, { duration: 12_000 })
+    }
     else if (!result.success) toast.error(result.error)
   }
 
