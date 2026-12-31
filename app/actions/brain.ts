@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { requireAdmin } from "@/lib/auth/guard"
 import { askBrain, type Answer } from "@/lib/brain/answer"
+import { setAutoMode } from "@/lib/brain/auto"
 import { learnFromMessages } from "@/lib/brain/learn"
 import { decideFacts, dismissGap, loadIdeas, rateAnswer, retireFact, saveFact, type FactInput } from "@/lib/brain/service"
 
@@ -44,6 +45,12 @@ export async function dismissGapAction(id: string): Promise<Result> {
 export async function rateAnswerAction(id: string, good: boolean): Promise<Result> {
   await requireAdmin()
   return run(async () => { await rateAnswer(id, good === true); return { ok: true } })
+}
+/** Off, Watch or On. On sends replies to real guests, so the page asks twice. */
+export async function setAutoModeAction(mode: string): Promise<Result> {
+  const s = await requireAdmin()
+  if (mode !== "OFF" && !process.env.GROQ_API_KEY) return { ok: false, error: "The AI key is not set up." }
+  return run(async () => { const error = await setAutoMode(String(mode), s.u); return error ? { ok: false, error } : { ok: true } })
 }
 export async function learnAction(unitId: string): Promise<Result<{ proposed: number; read: number }>> {
   await requireAdmin()

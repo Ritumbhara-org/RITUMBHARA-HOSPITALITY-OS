@@ -44,14 +44,20 @@ export interface AskInput {
   unitId: string
   question: string
   audience: Audience
-  channel: "ASK" | "INBOX"
+  channel: "ASK" | "INBOX" | "AUTO"
   /** Earlier messages, oldest first. */
   earlier?: string
   booking?: string
   /** Names to keep out of the log. */
   names?: string[]
   channelNote?: string
+  /** Nobody reads the reply before it goes out: a number may only come from a fact or the booking, not from the guest. */
+  strict?: boolean
+  /** The guest has not booked: how to get in and the exact address are left out. */
+  enquiry?: boolean
 }
+
+const AFTER_BOOKING = (f: Fact) => f.topic === "Keys and entry" || f.id === "os-address" || f.id === "os-map"
 
 export async function askBrain(input: AskInput, ask: Ask = askModel): Promise<Answer> {
   const question = input.question.trim().slice(0, 1500)
@@ -71,8 +77,8 @@ export async function askBrain(input: AskInput, ask: Ask = askModel): Promise<An
   // Danger is for people, never for a model.
   if (input.audience === "GUEST" && assessByRules(question).level !== "none") return finish("HELD", "")
 
-  const facts = [...(await approvedFacts(unit, input.audience, secrets)), ...recordFacts(unit, input.audience), ...(input.audience === "STAFF" ? await liveFacts(unit.id) : [])]
-  const given = [input.booking, question].filter(Boolean).join("\n")
+  const facts = [...(await approvedFacts(unit, input.audience, secrets)), ...recordFacts(unit, input.audience), ...(input.audience === "STAFF" ? await liveFacts(unit.id) : [])].filter((f) => !input.enquiry || !AFTER_BOOKING(f))
+  const given = [input.booking, input.strict ? "" : question].filter(Boolean).join("\n")
   let draft: Draft
   try {
     draft = (await ask({

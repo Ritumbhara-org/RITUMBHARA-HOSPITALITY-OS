@@ -1,5 +1,6 @@
 import { BrainsClient } from "@/components/brains/brains-client"
 import { requireAdminPage } from "@/lib/auth/guard"
+import { loadAuto } from "@/lib/brain/auto"
 import { loadBrains } from "@/lib/brain/service"
 import { translate } from "@/lib/i18n/core"
 import { getLang } from "@/lib/i18n/server"
@@ -10,7 +11,7 @@ export const maxDuration = 60
 
 export default async function BrainsPage() {
   await requireAdminPage("/brains")
-  const [data, lang] = await Promise.all([loadBrains().catch((e) => { console.error("[brain] page:", (e as Error)?.name); return null }), getLang()])
+  const [data, auto, lang] = await Promise.all([loadBrains().catch((e) => { console.error("[brain] page:", (e as Error)?.name); return null }), loadAuto(), getLang()])
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-5 pb-6">
       <div>
@@ -19,7 +20,7 @@ export default async function BrainsPage() {
       </div>
       {!data ? <p role="alert" className="text-sm text-destructive">{translate(lang, "Couldn't load this page. Reload to try again.")}</p>
         : !data.ready ? <p className="rounded-xl border border-border p-4 text-sm">{translate(lang, "Unit Brains is not set up yet: its database tables are missing.")}</p>
-        : <BrainsClient data={data} />}
+        : <BrainsClient data={data} auto={auto} />}
     </div>
   )
 }

@@ -9,17 +9,19 @@ import { useTr } from "@/components/i18n/language-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
+import { AutoReplies } from "./auto-replies"
 import { Textarea } from "@/components/ui/textarea"
+import type { Auto } from "@/lib/brain/auto"
 import type { Answer } from "@/lib/brain/answer"
 import type { Brains, FactRow, GapRow } from "@/lib/brain/service"
 
-const TABS = ["Ask", "To approve", "Knows", "Doesn't know", "Ideas"] as const
+const TABS = ["Ask", "To approve", "Knows", "Doesn't know", "Auto replies", "Ideas"] as const
 type Tab = (typeof TABS)[number]
 const select = "h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-9 sm:text-sm"
 const OFFLINE = { ok: false as const, error: "Couldn't reach the OS. Check your connection." }
 type Editing = { fact?: FactRow; gap?: GapRow; unitId: string | null; propertyId: string | null }
 
-export function BrainsClient({ data }: { data: Brains }) {
+export function BrainsClient({ data, auto }: { data: Brains; auto: Auto | null }) {
   const tr = useTr()
   const router = useRouter()
   const [unitId, setUnitId] = useState(data.units[0]?.id ?? "")
@@ -137,6 +139,7 @@ export function BrainsClient({ data }: { data: Brains }) {
           </>
         )}
 
+        {tab === "Auto replies" && <AutoReplies auto={auto} units={data.units} />}
         {tab === "Ideas" && <Ideas />}
       </div>
 

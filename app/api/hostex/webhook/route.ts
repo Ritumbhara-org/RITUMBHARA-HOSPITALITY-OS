@@ -1,4 +1,5 @@
 import { NextResponse, after } from "next/server"
+import { autoReply } from "@/lib/brain/auto"
 import { handleHostexEvent, parseHostexEvent, resolveWebhookSecret, verifyHostexSecret } from "@/lib/hostex/webhook"
 
 // Hostex -> OS real-time webhook (bookings, cancellations, guest messages).
@@ -7,7 +8,8 @@ import { handleHostexEvent, parseHostexEvent, resolveWebhookSecret, verifyHostex
 // Note: 404/410 count as failures at Hostex (410 deletes the webhook), so never return those here.
 
 export const dynamic = "force-dynamic"
-export const maxDuration = 30
+// An automatic reply waits 45 seconds first, so the team or the guest can write.
+export const maxDuration = 120
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -31,6 +33,7 @@ export async function POST(req: Request) {
   after(async () => {
     const result = await handleHostexEvent(event)
     console.log("[hostex-webhook]", event.event, event.event_id ?? "", result)
+    if (result === "message_synced") console.log("[auto-reply]", await autoReply(String(event.conversation_id)))
   })
   return new Response("OK", { status: 200, headers: { "Cache-Control": "no-store" } })
 }
