@@ -11,7 +11,7 @@ let sent: object[] = []
 let down = false
 const calls: string[] = []
 const prisma = {
-  unit: { findMany: async () => [{ id: "a", hostexPropertyId: 1 }, { id: "b", hostexPropertyId: 2 }, { id: "old", hostexPropertyId: 3 }] },
+  unit: { findMany: async () => [["a", 1, "p"], ["b", 2, "q"], ["old", 3, "q"]].map(([id, hostexPropertyId, propertyId]) => ({ id, hostexPropertyId, propertyId, property: { name: propertyId === "p" ? "Lakeside Homes" : "Hilltop Suites" } })) },
   hostexCalendarDay: { groupBy: async () => [{ hostexPropertyId: 1 }, { hostexPropertyId: 2 }] },
   unitExpense: {
     count: async ({ where }: { where: { month: string; source: string } }) => rows.filter((r) => r.month === where.month && r.source === where.source).length,
@@ -38,6 +38,14 @@ test("an expense goes to its unit, one without a property to every live unit; co
   sent = [t(1, "Laundry", 150, 2)]
   await copyFromHostex("2026-12")
   assert.deepEqual(rows.map((r) => [r.id, r.amount]), [["m1", 5], ["hostex-1", 150]])
+})
+
+test("a shared expense naming one property is split between its live units only", async () => {
+  rows = []
+  sent = [t(1, "Hilltop Common Expense", 90, null), t(2, "Common Expense", 80, null), t(3, "Hilltop Common Expense", 70, 1), t(4, "Lakeside and Hilltop", 60, null)]
+  await copyFromHostex("2026-12")
+  assert.deepEqual(rows.map((r) => r.unitIds.join()), ["b", "a,b", "a", "a,b"])
+  rows = [{ id: "m1", month: "2026-12", category: "Rent", amount: 5, unitIds: ["a"], source: "manual" }, { id: "hostex-1", month: "2026-12", category: "Laundry", amount: 1, unitIds: ["a"], source: "hostex" }]
 })
 
 test("Hostex being down keeps the last copy; months from the accounts are never mixed", async () => {

@@ -28,5 +28,6 @@ Profit = net revenue - costs, one calendar month at a time, per unit. Costs are 
 (`prisma/sql/2026-12-31_unit_expenses.sql`, run once), from the monthly accounts up to November 2026
 and from the expenses entered in Hostex from December 2026 (`copyFromHostex`: daily and whenever the Profit tab is opened;
 read-only, replaces its own copy). More can be typed in on the Profit tab. A cost naming several units is split
-equally. Never enter channel commission or GST as a cost: both are already out of revenue. A unit with no costs entered
+equally. A Hostex expense with no unit is shared by the property its item names (first word of the property name), or by
+all live units when it names none. Never enter channel commission or GST as a cost: both are already out of revenue. A unit with no costs entered
 shows no profit. Loan EMIs, income tax and owner payouts are not included.

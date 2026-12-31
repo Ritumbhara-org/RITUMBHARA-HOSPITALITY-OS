@@ -122,7 +122,7 @@ export function ProfitTab({ profit }: { profit: Report["profit"] }) {
       )}
 
       {p.key !== "all" && list.length > 0 && (
-        <Section title={tr("Costs entered")} note={fromHostex ? tr("From Hostex: change or delete them there. An entry with no property is split between all units. \"Not counted\" is left out of the totals.") : tr("The amount is for all the units named, split equally. A bill counts in the month it was entered for.")}>
+        <Section title={tr("Costs entered")} note={fromHostex ? tr("From Hostex: change or delete them there. An entry naming only a property is split between its units, and one naming neither between all units. \"Not counted\" is left out of the totals.") : tr("The amount is for all the units named, split equally. A bill counts in the month it was entered for.")}>
           <CostList costs={list} units={units} busy={busy} onRemove={(id) => act(() => removeCostAction(id), "Cost removed.")} />
         </Section>
       )}

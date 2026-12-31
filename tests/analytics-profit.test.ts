@@ -1,7 +1,7 @@
 // Gross, commission, net and profit per unit, checked against answers worked out by hand and real invoices' arithmetic.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { headFor, headsMissing, joinMonths, moneyOf, monthsOf, profitMonth, type Cost } from "../lib/analytics/money"
+import { headFor, headsMissing, joinMonths, moneyOf, monthsOf, profitMonth, propertyNamed, type Cost } from "../lib/analytics/money"
 import { toStays, type BookingRow, type UnitInfo } from "../lib/analytics/metrics"
 
 const near = (a: number | null, b: number, by = 0.01) => assert.ok(a !== null && Math.abs(a - b) <= by, `${a} != ${b}`)
@@ -79,4 +79,15 @@ test("Hostex expenses find their head; commission, GST and owner money are never
   const p = profitMonth("2026-12", units, toStays([stay("a", "2026-12-10", "2026-12-12", 2000, 0)]), [
     { ...cost("2026-12", "Laundry", 100, ["a"]), source: "hostex" }, { ...cost("2026-12", "Not counted", 900, ["a"]), source: "hostex" }], "2027-01-05")
   assert.deepEqual([p.total.expenses, p.total.profit, p.lines.find((l) => l.id === "b")!.profit], [100, 1900, 0])
+})
+
+test("everyday wording: linen and restocking are supplies, a phone company is internet, a power company is electricity", () => {
+  const h = (note: string) => headFor("Common Expense", note)
+  assert.deepEqual(["7 Towels", "8 bedsheets", "blanket cover", "instamart restock", "nov jvvnl bill", "15 month Jio Subscription", "Promition Expense", "Twillio Expense", "health faucet", "laundry bill", "refund to guest", "remote"].map(h),
+    ["Room supplies", "Room supplies", "Room supplies", "Room supplies", "Electricity and utilities", "Internet", "Marketing", "Software", "Repairs", "Laundry", "Other", "Other"])
+})
+
+test("a property is recognised by its first word, never guessed", () => {
+  const ps = [{ id: "1", name: "Lakeside Homes" }, { id: "2", name: "MS Valley" }, { id: "3", name: "Green Park" }, { id: "4", name: "Green Acres" }]
+  assert.deepEqual(["Lakeside Common Expense", "lakeside", "MS Common", "Green Common Expense", "Lakesides", null].map((x) => propertyNamed(x, ps)), ["1", "1", null, null, null, null])
 })
