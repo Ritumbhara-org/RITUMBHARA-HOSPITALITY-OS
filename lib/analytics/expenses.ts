@@ -31,6 +31,13 @@ export async function addCost(input: CostInput, by: string): Promise<string | nu
   return null
 }
 
+/** Moves a Hostex expense to another head, for entries whose note does not say what they are. The amount stays Hostex's. */
+export async function setHead(id: string, category: string): Promise<string | null> {
+  if (![...CATEGORIES, NOT_COUNTED].includes(category as never)) return "Choose what the cost is for."
+  const { count } = await prisma.unitExpense.updateMany({ where: { id: String(id), source: "hostex", unitIds: { isEmpty: false } }, data: { category, fixedCategory: category } })
+  return count ? null : "Reload the page and try again."
+}
+
 /** Costs from Hostex are changed in Hostex: removing one here would only bring it back. */
 export async function removeCost(id: string): Promise<void> {
   await prisma.unitExpense.deleteMany({ where: { id: String(id), source: { not: "hostex" } } })
@@ -72,12 +79,15 @@ export async function copyFromHostex(month: string): Promise<{ copied: number } 
     const own = everyone.filter((u) => u.propertyId === property)
     return (own.length ? own : everyone).map((u) => u.id)
   }
+  // Heads an admin chose stay, even though the rows are replaced.
+  const fixed = new Map((await prisma.unitExpense.findMany({ where: { id: { in: expenses.map((t) => `hostex-${t.id}`) }, fixedCategory: { not: null } }, select: { id: true, fixedCategory: true } })).map((r) => [r.id, r.fixedCategory]))
   const data = expenses.filter((t) => t.direction === "expense" && Number(t.amount) > 0).map((t) => {
     const unit = t.property_id === null || t.property_id === undefined ? undefined : units.find((u) => u.hostexPropertyId === Number(t.property_id))
     const unlinked = Boolean(t.property_id) && !unit
     const foreign = Boolean(t.currency) && t.currency !== "INR"
     const note = [t.item_name, t.note, unlinked ? "property not linked in the OS" : "", foreign ? t.currency : ""].map((x) => String(x ?? "").trim()).filter(Boolean).join(" · ").slice(0, 200)
-    return { id: `hostex-${t.id}`, month, category: unlinked || foreign ? NOT_COUNTED : headFor(t.item_name, t.note), amount: Number(t.amount), unitIds: unit ? [unit.id] : unlinked ? [] : sharedBy(t.item_name), note: note || null, source: "hostex", createdBy: "Hostex" }
+    const fixedCategory = fixed.get(`hostex-${t.id}`) ?? null
+    return { id: `hostex-${t.id}`, month, category: unlinked || foreign ? NOT_COUNTED : fixedCategory ?? headFor(t.item_name, t.note), fixedCategory, amount: Number(t.amount), unitIds: unit ? [unit.id] : unlinked ? [] : sharedBy(t.item_name), note: note || null, source: "hostex", createdBy: "Hostex" }
   })
   await prisma.$transaction([prisma.unitExpense.deleteMany({ where: { OR: [{ month, source: "hostex" }, { id: { in: data.map((d) => d.id) } }] } }), prisma.unitExpense.createMany({ data })])
   return { copied: data.length }

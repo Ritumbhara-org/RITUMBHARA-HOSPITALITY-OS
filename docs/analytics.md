@@ -31,3 +31,11 @@ read-only, replaces its own copy). More can be typed in on the Profit tab. A cos
 equally. A Hostex expense with no unit is shared by the property its item names (first word of the property name), or by
 all live units when it names none. Never enter channel commission or GST as a cost: both are already out of revenue. A unit with no costs entered
 shows no profit. Loan EMIs, income tax and owner payouts are not included.
+
+## Owner accounts
+Rules in `lib/analytics/owners.ts`, from December 2026 (`OWNERS_FROM`). Tables: `prisma/sql/2026-12-31_owner_accounts.sql`, run once before
+the code. Names and terms are only in the database (`AssetOwner`), never in the repo.
+Revenue without GST - commission - guest refunds - costs = profit. The company's share is a percentage of profit, or of revenue after
+commission; units marked as the company's own pay nobody. A loss is carried into the next month. TDS comes off the balance.
+"Mark as paid" moves no money: it records the payment (`OwnerPayment`) and freezes that month's figures. A part payment carries the rest forward.
+An admin can move a Hostex expense to another head (`UnitExpense.fixedCategory`); the next copy keeps it.

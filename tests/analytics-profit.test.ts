@@ -83,8 +83,8 @@ test("Hostex expenses find their head; commission, GST and owner money are never
 
 test("everyday wording: linen and restocking are supplies, a phone company is internet, a power company is electricity", () => {
   const h = (note: string) => headFor("Common Expense", note)
-  assert.deepEqual(["7 Towels", "8 bedsheets", "blanket cover", "instamart restock", "nov jvvnl bill", "15 month Jio Subscription", "Promition Expense", "Twillio Expense", "health faucet", "laundry bill", "refund to guest", "remote"].map(h),
-    ["Room supplies", "Room supplies", "Room supplies", "Room supplies", "Electricity and utilities", "Internet", "Marketing", "Software", "Repairs", "Laundry", "Other", "Other"])
+  assert.deepEqual(["7 Towels", "8 bedsheets", "blanket cover", "instamart restock", "nov jvvnl bill", "15 month Jio Subscription", "Promition Expense", "Twillio Expense", "health faucet", "laundry bill", "refund to guest", "remote", "new connection charges", "wifi new connection"].map(h),
+    ["Room supplies", "Room supplies", "Room supplies", "Room supplies", "Electricity and utilities", "Internet", "Marketing", "Software", "Repairs", "Laundry", "Guest refunds", "Other", "Electricity and utilities", "Internet"])
 })
 
 test("a property is recognised by its first word, never guessed", () => {

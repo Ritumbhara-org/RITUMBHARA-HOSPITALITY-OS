@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Copy, Download, Loader2, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
-import { addCostAction, copyStandingAction, refreshHostexCostsAction, removeCostAction } from "@/app/actions/analytics"
+import { addCostAction, copyStandingAction, refreshHostexCostsAction, removeCostAction, setHeadAction } from "@/app/actions/analytics"
 import { useTr } from "@/components/i18n/language-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -15,9 +15,9 @@ import type { Report } from "@/lib/analytics/report"
 import { ShareRows } from "./charts"
 import { inr, pct, saveCsv, Section } from "./parts"
 
-const OFFLINE = { ok: false as const, error: "Couldn't reach the OS. Check your connection." }
-const select = "h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-8 sm:text-sm"
-const monthName = (m: string) => new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(m + "-01T00:00:00Z"))
+export const OFFLINE = { ok: false as const, error: "Couldn't reach the OS. Check your connection." }
+export const select = "h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-8 sm:text-sm"
+export const monthName = (m: string) => new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(m + "-01T00:00:00Z"))
 const share = (a: number | null, b: number) => (a === null || !b ? null : a / b)
 
 export function ProfitTab({ profit }: { profit: Report["profit"] }) {
@@ -123,7 +123,7 @@ export function ProfitTab({ profit }: { profit: Report["profit"] }) {
 
       {p.key !== "all" && list.length > 0 && (
         <Section title={tr("Costs entered")} note={fromHostex ? tr("From Hostex: change or delete them there. An entry naming only a property is split between its units, and one naming neither between all units. \"Not counted\" is left out of the totals.") : tr("The amount is for all the units named, split equally. A bill counts in the month it was entered for.")}>
-          <CostList costs={list} units={units} busy={busy} onRemove={(id) => act(() => removeCostAction(id), "Cost removed.")} />
+          <CostList costs={list} units={units} busy={busy} onRemove={(id) => act(() => removeCostAction(id), "Cost removed.")} onHead={(id, head) => act(() => setHeadAction(id, head), "Moved.")} />
         </Section>
       )}
 
@@ -132,15 +132,20 @@ export function ProfitTab({ profit }: { profit: Report["profit"] }) {
   )
 }
 
-function CostList({ costs, units, busy, onRemove }: { costs: Cost[]; units: { id: string; name: string }[]; busy: boolean; onRemove: (id: string) => Promise<void> }) {
+function CostList({ costs, units, busy, onRemove, onHead }: { costs: Cost[]; units: { id: string; name: string }[]; busy: boolean; onRemove: (id: string) => Promise<void>; onHead: (id: string, head: string) => Promise<void> }) {
   const tr = useTr()
   const [asking, setAsking] = useState("")
+  const [moving, setMoving] = useState("")
   const names = (ids: string[]) => ids.length > 12 ? tr("{n} units", { n: ids.length }) : ids.map((id) => units.find((u) => u.id === id)?.name ?? "?").join(", ")
   return (
     <ul className="divide-y divide-border text-sm">
       {costs.map((c) => (
         <li key={c.id} className="flex items-start justify-between gap-3 py-2.5">
-          <div className="min-w-0"><p className="font-medium">{tr(c.category)}{c.note ? <span className="font-normal text-muted-foreground"> · {c.note}</span> : null}</p><p className="text-xs text-muted-foreground">{names(c.unitIds)}</p></div>
+          <div className="min-w-0"><p className="font-medium">{tr(c.category)}{c.note ? <span className="font-normal text-muted-foreground"> · {c.note}</span> : null}</p><p className="text-xs text-muted-foreground">{names(c.unitIds)}</p>
+            {c.source === "hostex" && c.unitIds.length > 0 && (moving === c.id
+              ? <select autoFocus aria-label={`${tr("What for")}: ${c.note ?? c.category}`} className={`${select} mt-1.5`} disabled={busy} value={c.category} onChange={(e) => void onHead(c.id, e.target.value).then(() => setMoving(""))} onBlur={() => { if (!busy) setMoving("") }}>{[...CATEGORIES, NOT_COUNTED].map((h) => <option key={h} value={h}>{tr(h)}</option>)}</select>
+              : <button type="button" className="min-h-8 text-xs underline underline-offset-2" onClick={() => setMoving(c.id)}>{tr("Move to another head")}</button>)}
+          </div>
           <div className="flex shrink-0 items-center gap-1">
             <span className={`tabular-nums ${c.category === NOT_COUNTED ? "text-muted-foreground line-through" : ""}`}>{inr(c.amount)}</span>
             {c.source === "hostex" ? null : asking === c.id

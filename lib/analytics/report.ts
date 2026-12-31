@@ -5,7 +5,9 @@ import { blockedUnitIds } from "@/lib/dashboard/daily-summary"
 import { addDays, stayNights } from "@/lib/hostex/calendar-plan"
 import { istDay } from "@/lib/hostex/map"
 import { loadCosts } from "./expenses"
-import { joinMonths, moneyOf, monthsOf, profitMonth } from "./money"
+import { headsMissing, joinMonths, moneyOf, monthsOf, profitMonth, type Cost } from "./money"
+import { loadOwners } from "./owner-store"
+import { OWNERS_FROM, ownerMonths } from "./owners"
 import {
   NOT_STAYED, UNNAMED_OTA, behaviour, byChannel, byUnit, byWeekday, forward, inRange, insights, measure, netOf, periodRange, toStays, trend,
   type BookingRow, type Period, type Range, type UnitInfo,
@@ -102,6 +104,29 @@ async function loadOperations(range: Range, propertyId: string | null) {
   }
 }
 
+/** Every owner, month by month, whatever property or period is chosen on the page. Null until the owner tables exist. */
+async function ownersFrom(units: UnitInfo[], stays: ReturnType<typeof toStays>, costs: Cost[] | null, today: string) {
+  const saved = await loadOwners()
+  if (!saved || !costs) return null
+  // November is read only to see which costs are still missing in the first month.
+  const months = monthsOf({ start: addDays(OWNERS_FROM + "-01", -1), end: today }).map((m) => profitMonth(m, units, stays, costs, addDays(today, -1)))
+  const owned = new Set(saved.owners.flatMap((o) => o.unitIds))
+  return {
+    owners: saved.owners,
+    months: saved.owners.flatMap((o) => ownerMonths(o, months, saved.payments)),
+    absent: Object.fromEntries(months.filter((m) => m.key >= OWNERS_FROM).map((m) => [m.key, headsMissing(months, m.key)])),
+    noOwner: [...new Set(months.filter((m) => m.key >= OWNERS_FROM).flatMap((m) => m.lines).filter((l) => !owned.has(l.id)).map((l) => l.name))],
+  }
+}
+
+/** The owner accounts alone, for checking a payment against today's figures. */
+export async function ownerReport(now = new Date()) {
+  const today = istDay(now)
+  const { rows } = await loadBookings()
+  const [units, costs] = await Promise.all([loadUnits(rows, today), loadCosts()])
+  return ownersFrom(units, toStays(rows).filter((s) => !NOT_STAYED.includes(s.status)), costs, today)
+}
+
 /** Read once per request; null shows "Unavailable" instead of zeros. */
 export async function buildReport(input: { period: Period; custom?: Range; propertyId: string | null; now?: Date }) {
   const now = input.now ?? new Date()
@@ -155,6 +180,7 @@ export async function buildReport(input: { period: Period; custom?: Range; prope
     months: historyRange.end < historyRange.start ? [] : monthly(units, stays, historyRange),
     units: unitLines, channels, weekdays, behaviour: behave, forward: ahead, operations,
     profit: { ready: costs !== null, periods: closed.length > 1 ? [...profitMonths, joinMonths("all", closed)] : profitMonths, costs: ownCosts, units: allUnits.map((u) => ({ id: u.id, name: u.name, property: u.property })) },
+    owners: await ownersFrom(allUnits, everyStay, costs, today),
     insights: insights({ current, units: unitLines.filter((u) => live.some((l) => l.id === u.id)), channels, weekdays, behaviour: behave, forward: ahead }),
     quality: {
       ...factInfo,

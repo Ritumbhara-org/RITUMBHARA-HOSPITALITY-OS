@@ -39,7 +39,7 @@ export function moneyOf(b: { total: number; tax: number; source: string; sourceD
 /** The accounts' own heads, joined where they mean the same thing. */
 export const CATEGORIES = [
   "Rent", "Housekeeping", "Electricity and utilities", "Maintenance", "Internet", "Laundry", "Room supplies", "Diesel and petrol", "Software",
-  "Staff salaries", "Sales team", "Marketing", "Legal and accounts", "Licences", "Repairs", "Setup (one-time)", "Other",
+  "Staff salaries", "Sales team", "Marketing", "Legal and accounts", "Licences", "Repairs", "Guest refunds", "Setup (one-time)", "Other",
 ] as const
 /** Entered as an expense but not a running cost. Kept visible, never added up. */
 export const NOT_COUNTED = "Not counted"
@@ -59,6 +59,8 @@ export function headFor(item: string | null, note: string | null): string {
     if (/diesel|petrol|fuel|transport|travel|logistic|cab\b/.test(t)) return "Diesel and petrol"
     if (/electric|utilit|water|power|\bgas\b|\bjvvnl\b|\bavvnl\b|\bdiscom\b|bijli/.test(t)) return "Electricity and utilities"
     if (/internet|wi-?fi|broadband|\bjio\b|\bairtel\b/.test(t)) return "Internet"
+    if (/refund/.test(t)) return "Guest refunds"
+    if (/\bconnection\b|\bnew conn\b/.test(t)) return "Electricity and utilities"
     if (/software|subscription|hostex|\btwill?io\b/.test(t)) return "Software"
     if (/marketing|advert|\bads?\b|prom[oi]tion/.test(t)) return "Marketing"
     if (/legal|account|audit/.test(t)) return "Legal and accounts"
@@ -146,5 +148,5 @@ export function headsMissing(months: ProfitPeriod[], key: string): string[] {
   const now = months.find((m) => m.key === key)
   const before = months.filter((m) => m.key < key && m.total.expenses > 0).pop()
   if (!now || !before || !(now.total.expenses > 0)) return []
-  return Object.keys(before.total.costs).filter((h) => !["Setup (one-time)", "Licences", "Repairs", "Other"].includes(h) && !now.total.costs[h])
+  return Object.keys(before.total.costs).filter((h) => !["Setup (one-time)", "Licences", "Repairs", "Guest refunds", "Other"].includes(h) && !now.total.costs[h])
 }
