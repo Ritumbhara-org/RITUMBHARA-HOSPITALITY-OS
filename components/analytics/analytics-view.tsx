@@ -115,7 +115,7 @@ export function AnalyticsView({ report: r }: { report: Report }) {
           </>
         )}
 
-        {tab === "Profit" && <ProfitTab profit={r.profit} />}
+        {tab === "Profit" && <ProfitTab profit={r.profit} today={r.today} />}
         {tab === "Owner accounts" && <OwnersTab data={r.owners} units={r.profit.units} />}
 
         {tab === "Units" && (

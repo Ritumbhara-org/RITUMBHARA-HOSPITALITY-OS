@@ -5,6 +5,8 @@ import { blockedUnitIds } from "@/lib/dashboard/daily-summary"
 import { addDays, stayNights } from "@/lib/hostex/calendar-plan"
 import { istDay } from "@/lib/hostex/map"
 import { loadCosts } from "./expenses"
+import { expandFixed } from "./fixed"
+import { loadFixed } from "./fixed-store"
 import { headsMissing, joinMonths, moneyOf, monthsOf, profitMonth, type Cost } from "./money"
 import { loadOwners } from "./owner-store"
 import { OWNERS_FROM, ownerMonths } from "./owners"
@@ -104,6 +106,12 @@ async function loadOperations(range: Range, propertyId: string | null) {
   }
 }
 
+/** Everything entered plus the fixed costs of each month so far. Null until the cost table exists. */
+async function loadAllCosts(today: string): Promise<{ costs: Cost[] | null; fixed: Awaited<ReturnType<typeof loadFixed>> }> {
+  const [entered, fixed] = await Promise.all([loadCosts(), loadFixed()])
+  return { costs: entered && [...entered, ...expandFixed(fixed ?? [], today.slice(0, 7))], fixed }
+}
+
 /** Every owner, month by month, whatever property or period is chosen on the page. Null until the owner tables exist. */
 async function ownersFrom(units: UnitInfo[], stays: ReturnType<typeof toStays>, costs: Cost[] | null, today: string) {
   const saved = await loadOwners()
@@ -123,7 +131,7 @@ async function ownersFrom(units: UnitInfo[], stays: ReturnType<typeof toStays>, 
 export async function ownerReport(now = new Date()) {
   const today = istDay(now)
   const { rows } = await loadBookings()
-  const [units, costs] = await Promise.all([loadUnits(rows, today), loadCosts()])
+  const [units, { costs }] = await Promise.all([loadUnits(rows, today), loadAllCosts(today)])
   return ownersFrom(units, toStays(rows).filter((s) => !NOT_STAYED.includes(s.status)), costs, today)
 }
 
@@ -141,12 +149,12 @@ export async function buildReport(input: { period: Period; custom?: Range; prope
   const cancelled = every.filter((s) => s.status === "CANCELLED" && ids.has(s.unitId))
   const { current: range, previous } = periodRange(input.period, today, input.custom)
 
-  const [calendar, costs, operations] = await Promise.all([
+  const [calendar, { costs, fixed }, operations] = await Promise.all([
     prisma.hostexCalendarDay.findMany({
       where: { unitId: { in: [...ids] }, date: { gte: new Date(today + "T00:00:00Z"), lte: new Date(addDays(today, 30) + "T00:00:00Z") } },
       select: { unitId: true, date: true, available: true, price: true },
     }),
-    loadCosts(),
+    loadAllCosts(today),
     range.end < range.start ? null : loadOperations(range, input.propertyId).catch(() => null),
   ])
 
@@ -179,7 +187,7 @@ export async function buildReport(input: { period: Period; custom?: Range; prope
     trend: trend(units, stays, range),
     months: historyRange.end < historyRange.start ? [] : monthly(units, stays, historyRange),
     units: unitLines, channels, weekdays, behaviour: behave, forward: ahead, operations,
-    profit: { ready: costs !== null, periods: closed.length > 1 ? [...profitMonths, joinMonths("all", closed)] : profitMonths, costs: ownCosts, units: allUnits.map((u) => ({ id: u.id, name: u.name, property: u.property })) },
+    profit: { ready: costs !== null, fixed, periods: closed.length > 1 ? [...profitMonths, joinMonths("all", closed)] : profitMonths, costs: ownCosts, units: allUnits.map((u) => ({ id: u.id, name: u.name, property: u.property })) },
     owners: await ownersFrom(allUnits, everyStay, costs, today),
     insights: insights({ current, units: unitLines.filter((u) => live.some((l) => l.id === u.id)), channels, weekdays, behaviour: behave, forward: ahead }),
     quality: {

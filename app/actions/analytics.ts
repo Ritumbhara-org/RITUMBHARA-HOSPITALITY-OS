@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache"
 import { requireAdmin } from "@/lib/auth/guard"
 import { backfillPage, type BackfillStep } from "@/lib/analytics/facts"
 import { addCost, copyRecentFromHostex, copyStanding, removeCost, setHead, type CostInput } from "@/lib/analytics/expenses"
+import { saveFixed, stopFixed, type FixedInput } from "@/lib/analytics/fixed-store"
 import { recordPayment, saveOwner, undoPayment, type OwnerInput, type PaymentInput } from "@/lib/analytics/owner-store"
 import { ownerReport } from "@/lib/analytics/report"
 import { hostexConfigured } from "@/lib/hostex/client"
@@ -66,6 +67,16 @@ async function attempt(work: () => Promise<string | null>): Promise<Done> {
 export async function setHeadAction(id: string, category: string): Promise<Done> {
   await requireAdmin()
   return attempt(() => setHead(id, category))
+}
+
+export async function saveFixedAction(input: FixedInput): Promise<Done> {
+  const session = await requireAdmin()
+  return attempt(() => saveFixed(input, session.u))
+}
+
+export async function stopFixedAction(id: string): Promise<Done> {
+  await requireAdmin()
+  return attempt(() => stopFixed(id))
 }
 
 export async function saveOwnerAction(input: OwnerInput): Promise<Done> {

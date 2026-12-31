@@ -11,8 +11,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { CATEGORIES, HOSTEX_COSTS_FROM, NOT_COUNTED, STANDING, headsMissing, type Cost, type ProfitPeriod } from "@/lib/analytics/money"
+import { enteredTwice } from "@/lib/analytics/fixed"
 import type { Report } from "@/lib/analytics/report"
 import { ShareRows } from "./charts"
+import { FixedCosts } from "./fixed"
 import { inr, pct, saveCsv, Section } from "./parts"
 
 export const OFFLINE = { ok: false as const, error: "Couldn't reach the OS. Check your connection." }
@@ -20,7 +22,7 @@ export const select = "h-10 w-full min-w-0 rounded-lg border border-input bg-bac
 export const monthName = (m: string) => new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(m + "-01T00:00:00Z"))
 const share = (a: number | null, b: number) => (a === null || !b ? null : a / b)
 
-export function ProfitTab({ profit }: { profit: Report["profit"] }) {
+export function ProfitTab({ profit, today }: { profit: Report["profit"]; today: string }) {
   const tr = useTr()
   const router = useRouter()
   const { periods, costs, units } = profit
@@ -52,6 +54,7 @@ export function ProfitTab({ profit }: { profit: Report["profit"] }) {
   const fromHostex = p.key !== "all" && p.key >= HOSTEX_COSTS_FROM
   // Heads the last month with costs had and this one lacks: until they are in, profit looks better than it is.
   const absent = p.key === "all" ? [] : headsMissing(months, p.key)
+  const twice = p.key === "all" ? [] : enteredTwice(costs, p.key)
   const canCopy = profit.ready && p.key !== "all" && !fromHostex && months.some((m) => m.key < p.key && m.total.expenses > 0) && !STANDING.some((c) => t.costs[c])
   const list = costs.filter((c) => c.month === p.key && (!line || c.unitIds.includes(line.id)))
   const cards = [
@@ -84,11 +87,12 @@ export function ProfitTab({ profit }: { profit: Report["profit"] }) {
         {cards.map(([l, v, s]) => <div key={l} className="min-w-0 rounded-xl border border-border bg-card p-3.5"><dt className="text-sm text-muted-foreground">{tr(l)}</dt><dd className={`mt-1 truncate text-2xl font-semibold ${l === "Profit" && (t.profit ?? 0) < 0 ? "text-destructive" : ""}`}>{v}</dd><dd className="mt-1 text-xs text-muted-foreground">{s}</dd></div>)}
       </dl>
 
-      {!profit.ready ? <p className="text-sm text-muted-foreground">{tr("Costs are not set up yet.")}</p> : (noCosts || absent.length > 0 || missing.length > 0) && (
+      {!profit.ready ? <p className="text-sm text-muted-foreground">{tr("Costs are not set up yet.")}</p> : (noCosts || absent.length > 0 || missing.length > 0 || twice.length > 0) && (
         <div className="flex flex-col items-start gap-2 rounded-xl border border-border p-4 text-sm">
           {noCosts ? <p>{tr("No costs entered for this month yet, so there is no profit figure.")}</p> : (
             <>
               {absent.length > 0 && <p><strong className="font-medium">{tr("Profit looks higher than it is.")}</strong> {tr("The month before had these costs and this one does not:")} {absent.map((h) => tr(h)).join(", ")}</p>}
+              {twice.map((x) => <p key={x.category}><strong className="font-medium">{tr("Counted twice?")}</strong> {tr("{c} is a fixed cost and was also entered for:", { c: tr(x.category) })} {x.unitIds.map((id) => units.find((u) => u.id === id)?.name ?? "?").join(", ")}</p>)}
               {missing.length > 0 && <p>{tr("No costs entered for:")} {missing.join(", ")}</p>}
             </>
           )}
@@ -127,6 +131,8 @@ export function ProfitTab({ profit }: { profit: Report["profit"] }) {
         </Section>
       )}
 
+      {profit.fixed && <FixedCosts fixed={profit.fixed} units={units} today={today} />}
+
       {adding && <AddCost month={p.key === "all" ? months[months.length - 1].key : p.key} months={months.map((m) => m.key)} units={units} onClose={() => setAdding(false)} onSaved={(m) => { setAdding(false); setKey(m); setUnit(""); router.refresh() }} />}
     </>
   )
@@ -148,13 +154,30 @@ function CostList({ costs, units, busy, onRemove, onHead }: { costs: Cost[]; uni
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <span className={`tabular-nums ${c.category === NOT_COUNTED ? "text-muted-foreground line-through" : ""}`}>{inr(c.amount)}</span>
-            {c.source === "hostex" ? null : asking === c.id
+            {c.source === "hostex" ? null : c.source === "fixed" ? <span className="text-xs text-muted-foreground">{tr("fixed")}</span> : asking === c.id
               ? <><Button size="sm" variant="destructive" disabled={busy} onClick={() => void onRemove(c.id).then(() => setAsking(""))}>{tr("Remove")}</Button><Button size="sm" variant="ghost" onClick={() => setAsking("")}>{tr("Keep")}</Button></>
               : <Button size="icon" variant="ghost" aria-label={`${tr("Remove")}: ${c.category}`} onClick={() => setAsking(c.id)}><Trash2 aria-hidden /></Button>}
           </div>
         </li>
       ))}
     </ul>
+  )
+}
+
+export function UnitPicker({ units, picked, setPicked }: { units: { id: string; name: string; property: string }[]; picked: string[]; setPicked: (ids: string[]) => void }) {
+  const tr = useTr()
+  const groups = [...new Set(units.map((u) => u.property))].sort().map((g) => ({ name: g, ids: units.filter((u) => u.property === g).map((u) => u.id) }))
+  const toggle = (ids: string[]) => setPicked(ids.every((i) => picked.includes(i)) ? picked.filter((i) => !ids.includes(i)) : [...new Set([...picked, ...ids])])
+  return (
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-sm font-medium">{tr("Which units")}</legend>
+        {groups.map((g) => (
+          <div key={g.name}>
+            <button type="button" className="mb-1 min-h-8 text-left text-xs text-muted-foreground underline underline-offset-2" onClick={() => toggle(g.ids)}>{g.name}: {tr(g.ids.every((i) => picked.includes(i)) ? "clear" : "choose all")}</button>
+            <div className="flex flex-wrap gap-1.5">{units.filter((u) => u.property === g.name).map((u) => <Button key={u.id} type="button" size="sm" className="max-w-full" variant={picked.includes(u.id) ? "default" : "outline"} aria-pressed={picked.includes(u.id)} onClick={() => toggle([u.id])}><span className="truncate">{u.name}</span></Button>)}</div>
+          </div>
+        ))}
+      </fieldset>
   )
 }
 
@@ -167,8 +190,6 @@ function AddCost({ month: first, months, units, onClose, onSaved }: { month: str
   const [picked, setPicked] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const groups = [...new Set(units.map((u) => u.property))].sort().map((g) => ({ name: g, ids: units.filter((u) => u.property === g).map((u) => u.id) }))
-  const toggle = (ids: string[]) => setPicked((now) => (ids.every((i) => now.includes(i)) ? now.filter((i) => !ids.includes(i)) : [...new Set([...now, ...ids])]))
   async function save(e: React.FormEvent) {
     e.preventDefault()
     setSaving(true)
@@ -189,15 +210,7 @@ function AddCost({ month: first, months, units, onClose, onSaved }: { month: str
             <div className="flex min-w-0 flex-col gap-1.5"><Label htmlFor="cost-amount">{tr("Amount (₹)")}</Label><Input id="cost-amount" type="number" inputMode="decimal" min="0.01" step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
           </div>
           <div className="flex flex-col gap-1.5"><Label htmlFor="cost-category">{tr("What for")}</Label><select id="cost-category" className={select} required value={category} onChange={(e) => setCategory(e.target.value)}><option value="">{tr("Choose")}</option>{CATEGORIES.map((c) => <option key={c} value={c}>{tr(c)}</option>)}</select></div>
-          <fieldset className="flex flex-col gap-3">
-            <legend className="mb-2 text-sm font-medium">{tr("Which units")}</legend>
-            {groups.map((g) => (
-              <div key={g.name}>
-                <button type="button" className="mb-1 min-h-8 text-left text-xs text-muted-foreground underline underline-offset-2" onClick={() => toggle(g.ids)}>{g.name}: {tr(g.ids.every((i) => picked.includes(i)) ? "clear" : "choose all")}</button>
-                <div className="flex flex-wrap gap-1.5">{units.filter((u) => u.property === g.name).map((u) => <Button key={u.id} type="button" size="sm" className="max-w-full" variant={picked.includes(u.id) ? "default" : "outline"} aria-pressed={picked.includes(u.id)} onClick={() => toggle([u.id])}><span className="truncate">{u.name}</span></Button>)}</div>
-              </div>
-            ))}
-          </fieldset>
+          <UnitPicker units={units} picked={picked} setPicked={setPicked} />
           <div className="flex flex-col gap-1.5"><Label htmlFor="cost-note">{tr("Note (optional)")}</Label><Input id="cost-note" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></div>
           {error && <p role="alert" className="text-sm text-destructive">{tr(error)}</p>}
           <Button type="submit" disabled={saving}>{saving && <Loader2 className="animate-spin" aria-hidden />}{tr("Save cost")}</Button>

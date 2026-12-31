@@ -1487,6 +1487,19 @@ model UnitExpense {
   @@index([month])
 }
 
+// Costs that repeat every month (lib/analytics/fixed.ts).
+model FixedCost {
+  id        String   @id @default(cuid())
+  category  String
+  amount    Float // for all its units together
+  unitIds   String[]
+  from      String // YYYY-MM
+  until     String? // last month, null while it goes on
+  note      String?
+  createdBy String?
+  createdAt DateTime @default(now())
+}
+
 // Asset owners and what was paid to them (lib/analytics/owners.ts).
 model AssetOwner {
   id         String   @id @default(cuid())
