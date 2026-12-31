@@ -13,7 +13,7 @@ Hostex is the channel manager for the Airbnb / Booking.com / Agoda listings. The
 | OS → Hostex | Inbox replies, delivered by Hostex on the guest's OTA | `sendReply` in `lib/inbox/service.ts` |
 | Hostex → OS | Single nights opened/closed and price pushes, for the OS calendar | Webhook (`property_availability_updated`, `listing_calendar_updated`) |
 | OS → Hostex | Prices and open/closed nights changed on `/calendar` | Only when `HOSTEX_CALENDAR_EDIT=true` |
-| OS → Hostex | Nights closed for bookings made in the OS | Only when `HOSTEX_CALENDAR_EDIT=true` |
+| OS → Hostex | Direct bookings made in the OS, and their cancellation | Only when `HOSTEX_CALENDAR_EDIT=true` |
 
 Bookings only sync for Hostex properties linked to an OS unit (`Unit.hostexPropertyId`). If the same stay already exists
 (entered by hand, or from the old Intellistay sync: same unit, same check-in day) it is linked, not duplicated.
@@ -75,9 +75,12 @@ All units on Hostex in one grid: bookings, open/closed nights, price, minimum st
   payout is the stay's rate minus commission; tax or fees a channel withholds are not in Hostex.
 
 **New Booking** (calendar and reservations, `lib/reservations/new-booking.ts`) offers only units with no booking or long
-stay in the OS and open on Hostex for every night. Saving checks again, then closes the nights on Hostex (needs
-`HOSTEX_CALENDAR_EDIT=true`). If that fails, the booking stays and
-the admin gets an urgent bell. Cancelling such a booking does not reopen the nights: open them on the calendar.
+stay in the OS and open on Hostex for every night. Saving checks again, then creates the booking in Hostex
+(`lib/hostex/direct-booking.ts`) with guest, contact, dates, guests, amount, amount received and notes. Needs
+`HOSTEX_CALENDAR_EDIT=true`. The OS booking id is Hostex's `channel_id`, so trying again never adds a second one.
+If Hostex refuses it, the nights are closed instead and the booking on the calendar offers "Send details to Hostex".
+Cancelling a booking the OS made also cancels it in Hostex. Channel bookings are never cancelled from the OS. Nights
+the OS closed separately are not reopened: open them on the calendar.
 
 To turn editing on: run `prisma/sql/2026-12-31_hostex_calendar_changes.sql` in the Supabase SQL editor, then set
 `HOSTEX_CALENDAR_EDIT=true` in Vercel (Production) and redeploy. Remove the variable and redeploy to go back to view-only.

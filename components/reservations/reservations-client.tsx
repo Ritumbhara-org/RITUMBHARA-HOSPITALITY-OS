@@ -78,6 +78,7 @@ function ReservationsClientContent({
 
   const handleStatusChange = async (reservationId: string, status: string, label: string) => {
     // We will use standard confirmed dialog for now, or just let it update smoothly
+    if (status === 'CANCELLED' && !window.confirm(tr("Cancel this booking? If it was made in the OS, it is cancelled in Hostex too. This can't be undone."))) return
     setLoadingId(reservationId)
     const result = await updateReservationStatus(reservationId, status)
     setLoadingId(null)

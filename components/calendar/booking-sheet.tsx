@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Loader2, Mail, MessageCircle, Phone } from "lucide-react"
-import { bookingDetailsAction } from "@/app/actions/reservations"
+import { bookingDetailsAction, sendToHostexAction } from "@/app/actions/reservations"
 import { useTr } from "@/components/i18n/language-provider"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import type { GridBooking } from "@/lib/hostex/calendar-plan"
 import type { BookingDetails } from "@/lib/reservations/details"
@@ -41,6 +41,17 @@ export function BookingSheet({ booking, unitName, onClose }: { booking: GridBook
     return () => { current = false }
   }, [booking.kind, booking.id])
 
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
+  async function send() {
+    setSending(true); setSendError(null)
+    const r = await sendToHostexAction(booking.id).catch(() => ({ ok: false, error: "The answer didn't arrive. Try again: it will not be added twice." }))
+    setSending(false)
+    if (!r.ok) return setSendError(r.error ?? "Try again.")
+    const fresh = await bookingDetailsAction(booking.kind, booking.id).catch(() => null)
+    if (fresh) setState({ d: fresh, error: false })
+  }
+
   const d = state?.d ?? null
   const money = (n: number | null) => (n === null ? tr("Not known") : new Intl.NumberFormat("en-IN", { style: "currency", currency: d?.currency || "INR", maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(n))
   const phone = d?.guest.phone && d.guest.phone.replace(/\D/g, "").length >= 8 ? d.guest.phone : null
@@ -58,6 +69,13 @@ export function BookingSheet({ booking, unitName, onClose }: { booking: GridBook
           {state?.error && <p role="alert" className="text-destructive">{tr("Couldn't load this booking. Close it and try again.")}</p>}
           {d && (
             <>
+              {d.canSend && (
+                <section className="rounded-lg border border-border p-3">
+                  <p>{tr("This booking is only in the OS. Hostex doesn't have the guest's details.")}</p>
+                  <Button className="mt-2 h-10 w-full" disabled={sending} onClick={() => void send()}>{sending && <Loader2 className="animate-spin" aria-hidden />}{tr("Send details to Hostex")}</Button>
+                  {sendError && <p role="alert" className="mt-2 break-words text-destructive">{tr(sendError)}</p>}
+                </section>
+              )}
               <section>
                 {phone ? (
                   <>

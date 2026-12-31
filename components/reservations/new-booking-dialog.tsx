@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
-import { createBookingAction, findGuestsAction, freeUnitsAction } from "@/app/actions/reservations"
+import { createBookingAction, directBookingOptionsAction, findGuestsAction, freeUnitsAction } from "@/app/actions/reservations"
 import { useTr } from "@/components/i18n/language-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { addDays, nightsBetween } from "@/lib/hostex/calendar-plan"
 import { istDay } from "@/lib/hostex/map"
+import type { DirectBookingOptions } from "@/lib/hostex/direct-booking"
 import type { FreeUnit } from "@/lib/reservations/new-booking"
 
 type GuestHit = { id: string; name: string; phone: string }
@@ -37,6 +38,11 @@ export function NewBookingDialog({ guestId, checkIn: firstDay, onClose, onCreate
   const [email, setEmail] = useState("")
   const [source, setSource] = useState("DIRECT")
   const [amount, setAmount] = useState("")
+  const [received, setReceived] = useState("")
+  const [guests, setGuests] = useState("")
+  const [options, setOptions] = useState<DirectBookingOptions | null>(null)
+  const [channelId, setChannelId] = useState<number | null>(null)
+  const [methodId, setMethodId] = useState<number | null>(null)
   const [notes, setNotes] = useState("")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -68,6 +74,16 @@ export function NewBookingDialog({ guestId, checkIn: firstDay, onClose, onCreate
     return () => { current = false }
   }, [guestId])
 
+  // Channel and payment names exactly as they are in Hostex.
+  useEffect(() => {
+    let current = true
+    directBookingOptionsAction().then((o) => { if (current) setOptions(o) }).catch(() => {})
+    return () => { current = false }
+  }, [])
+  const channel = options?.channels.find((c) => c.id === channelId) ?? options?.channels[0]
+  const method = options?.methods.find((m) => m.id === methodId) ?? options?.methods[0]
+  const osSource = !channel ? source : /walk/i.test(channel.name) ? "WALK_IN" : /phone|call/i.test(channel.name) ? "PHONE" : "DIRECT"
+
   const text = query.trim()
   useEffect(() => {
     if (text.length < 2) return
@@ -91,15 +107,18 @@ export function NewBookingDialog({ guestId, checkIn: firstDay, onClose, onCreate
     if (mode === "existing" && !guest) return setError("Pick a guest, or add a new one.")
     setSaving(true); setError(null)
     const r = await createBookingAction({
-      checkIn, checkOut, unitId, source, notes, totalAmount: amount.trim() ? Number(amount) : 0,
+      checkIn, checkOut, unitId, source: osSource, notes, totalAmount: amount.trim() ? Number(amount) : 0,
+      received: received.trim() ? Number(received) : 0, guests: guests.trim() ? Number(guests) : undefined, channelId: channel?.id, methodId: method?.id,
       ...(mode === "existing" ? { guestId: guest!.id } : { newGuest: { name, phone, email } }),
     }).catch(() => ({ ok: false as const, error: "The answer didn't arrive. Check the reservations list before trying again." }))
     setSaving(false)
     if (!r.ok) return setError(r.error)
     saved.current = true
-    if (r.closedOnHostex === null) toast.success(tr("Booking created"))
-    else if (r.closedOnHostex) toast.success(tr("Booking created"), { description: tr("These nights are being closed on Hostex, so other channels can't sell them.") })
-    else toast.warning(tr("Booking created, but not closed on Hostex"), { description: tr("Close these nights in Hostex now, or another channel can sell them again."), duration: 20_000 })
+    const { hostex, problem } = r.result
+    if (hostex === "booked") toast.success(tr("Booking created"), { description: tr("It is in Hostex too, with the guest's details.") })
+    else if (hostex === "not_listed") toast.success(tr("Booking created"))
+    else if (hostex === "closed_only") toast.warning(tr("Booking created, but its details are not in Hostex"), { description: `${tr("The nights are closed. Open the booking on the Calendar and tap Send details to Hostex.")} ${problem ?? ""}`, duration: 20_000 })
+    else toast.warning(tr("Booking created, but its nights are still open on Hostex"), { description: `${tr("Close these nights in Hostex now, or another channel can sell them again.")} ${problem ?? ""}`, duration: 20_000 })
     onCreated?.()
     router.refresh()
     onClose()
@@ -178,14 +197,27 @@ export function NewBookingDialog({ guestId, checkIn: firstDay, onClose, onCreate
           <div className="grid grid-cols-2 gap-3">
             <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="nb-source">{tr("Booking Source")}</Label>
-              <select id="nb-source" className={selectClass} value={source} onChange={(e) => setSource(e.target.value)}>
-                <option value="DIRECT">{tr("Direct")}</option>
-                <option value="PHONE">{tr("Phone")}</option>
-                <option value="WALK_IN">{tr("Walk-in")}</option>
-                <option value="OTA">{tr("OTA (Booking.com etc)")}</option>
-              </select>
+              {channel ? (
+                <select id="nb-source" className={selectClass} value={channel.id} onChange={(e) => setChannelId(Number(e.target.value))}>
+                  {options!.channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              ) : (
+                <select id="nb-source" className={selectClass} value={source} onChange={(e) => setSource(e.target.value)}>
+                  <option value="DIRECT">{tr("Direct")}</option>
+                  <option value="PHONE">{tr("Phone")}</option>
+                  <option value="WALK_IN">{tr("Walk-in")}</option>
+                </select>
+              )}
             </div>
+            <div className="grid min-w-0 gap-1.5"><Label htmlFor="nb-guests">{tr("Number of guests")}</Label><Input id="nb-guests" type="number" inputMode="numeric" min="1" max="50" step="1" value={guests} onChange={(e) => setGuests(e.target.value)} /></div>
             <div className="grid min-w-0 gap-1.5"><Label htmlFor="nb-amount">{tr("Total Amount (₹)")}</Label><Input id="nb-amount" type="number" inputMode="decimal" min="0" step="0.01" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+            <div className="grid min-w-0 gap-1.5"><Label htmlFor="nb-received">{tr("Received so far (₹)")}</Label><Input id="nb-received" type="number" inputMode="decimal" min="0" step="0.01" placeholder="0" value={received} onChange={(e) => setReceived(e.target.value)} /></div>
+            {Number(received) > 0 && method && (
+              <div className="col-span-2 grid min-w-0 gap-1.5">
+                <Label htmlFor="nb-method">{tr("Paid by")}</Label>
+                <select id="nb-method" className={selectClass} value={method.id} onChange={(e) => setMethodId(Number(e.target.value))}>{options!.methods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+              </div>
+            )}
           </div>
 
           <div className="grid gap-1.5"><Label htmlFor="nb-notes">{tr("Notes")}</Label><Textarea id="nb-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tr("Any special requests or notes...")} /></div>
