@@ -1456,3 +1456,16 @@ model SafetyAlertAttempt {
   @@index([incidentId, createdAt])
   @@index([status, createdAt])
 }
+
+// Facts Hostex reports about a booking that only Analytics uses (lib/analytics/facts.ts). Deliberately not a relation:
+// nothing that reads bookings may depend on this table existing.
+model ReservationFact {
+  reservationId String    @id
+  bookedAt      DateTime?
+  cancelledAt   DateTime?
+  guests        Int?
+  rateAmount    Float? // this stay's rate, commission included
+  commission    Float? // null = the channel did not report one
+  cleaningFee   Float?
+  updatedAt     DateTime  @default(now()) @updatedAt
+}
