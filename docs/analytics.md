@@ -32,6 +32,10 @@ equally. A Hostex expense with no unit is shared by the property its item names 
 all live units when it names none. Never enter channel commission or GST as a cost: both are already out of revenue. A unit with no costs entered
 shows no profit. Loan EMIs, income tax and owner payouts are not included.
 
+Fixed costs (`FixedCost`, `prisma/sql/2026-12-31_fixed_costs.sql`) are added to every month from their first, in full from the 1st, one per
+unit. They are worked out when read, so nothing has to run. A change from a later month leaves earlier months alone. The Profit tab warns
+when a unit's fixed cost was also entered in Hostex or by hand.
+
 ## Owner accounts
 Rules in `lib/analytics/owners.ts`, from December 2026 (`OWNERS_FROM`). Tables: `prisma/sql/2026-12-31_owner_accounts.sql`, run once before
 the code. Names and terms are only in the database (`AssetOwner`), never in the repo.

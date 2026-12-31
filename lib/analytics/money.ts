@@ -88,7 +88,7 @@ export function propertyNamed(item: string | null, properties: { id: string; nam
 /** The same every month, so they can be copied forward. Bills that change are never copied. */
 export const STANDING = ["Rent", "Housekeeping", "Software", "Sales team", "Marketing", "Legal and accounts"]
 
-export interface Cost { id: string; /** "YYYY-MM" */ month: string; category: string; amount: number; /** Shared equally between these units. */ unitIds: string[]; note: string | null; /** manual | accounts | copied | hostex */ source?: string }
+export interface Cost { id: string; /** "YYYY-MM" */ month: string; category: string; amount: number; /** Shared equally between these units. */ unitIds: string[]; note: string | null; /** manual | accounts | copied | hostex | fixed */ source?: string }
 
 export interface ProfitLine {
   id: string; name: string; property: string
