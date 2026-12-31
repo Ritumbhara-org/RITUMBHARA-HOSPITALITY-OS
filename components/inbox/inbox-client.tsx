@@ -36,6 +36,8 @@ import { CHANNELS, CHANNEL_ORDER, type InboxChannelId } from "@/lib/inbox/channe
 import { QUICK_REPLIES, fillQuickReply } from "@/lib/inbox/quick-replies"
 import type { InboxConversationSummary, InboxThread } from "@/lib/inbox/types"
 import { useTr } from "@/components/i18n/language-provider"
+import { EarlyOffers } from "./early-offers"
+import type { EarlyOffer } from "@/lib/inbox/early"
 
 type View = "OPEN" | "MINE" | "UNASSIGNED" | "CLOSED"
 
@@ -46,6 +48,7 @@ interface InboxClientProps {
   activePropertyId: string
   currentUser: { id: string; name: string } | null
   setupError: string | null
+  earlyOffers?: EarlyOffer[]
 }
 
 const REFRESH_MS = 30_000
@@ -76,7 +79,7 @@ export function InboxClient({
   team,
   activePropertyId,
   currentUser,
-  setupError,
+  earlyOffers = [], setupError,
 }: InboxClientProps) {
   const tr = useTr()
   const router = useRouter()
@@ -337,6 +340,7 @@ export function InboxClient({
         <aside
           className={`${selected ? "hidden md:flex" : "flex"} w-full flex-col border-r bg-muted/10 md:w-80 lg:w-96`}
         >
+          <EarlyOffers offers={earlyOffers} onWrite={async (key, text) => { await openConversation(key); if (selectedKeyRef.current === key) setReply((r) => r || text) }} />
           <div className="space-y-3 border-b p-3">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

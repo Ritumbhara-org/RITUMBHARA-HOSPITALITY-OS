@@ -1,6 +1,7 @@
 import { cookies } from "next/headers"
 import { prisma } from "@/lib/prisma"
 import { listConversations } from "@/lib/inbox/service"
+import { tonightsOffers } from "@/lib/inbox/early"
 import { InboxClient } from "@/components/inbox/inbox-client"
 import type { InboxConversationSummary } from "@/lib/inbox/types"
 import { requireAdminPage } from "@/lib/auth/guard"
@@ -41,6 +42,9 @@ export default async function InboxPage({
     setupError = "The inbox tables aren't in the database yet. Run `npx prisma db push` once, then reload."
   }
 
+  // Extra help only: the inbox must open without it.
+  const earlyOffers = await tonightsOffers().catch((e) => { console.error("[Inbox page] early:", (e as Error)?.name); return [] })
+
   // De-duplicate team members that exist once per property.
   const seen = new Set<string>()
   const teamOptions = team.filter((t) => (seen.has(t.name) ? false : (seen.add(t.name), true)))
@@ -54,6 +58,7 @@ export default async function InboxPage({
         activePropertyId={activePropertyId}
         currentUser={user ? { id: user.id, name: user.name } : null}
         setupError={setupError}
+        earlyOffers={earlyOffers}
       />
     </div>
   )

@@ -10,6 +10,7 @@ import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { sendWhatsAppMessage } from "./client";
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin";
 import { EARLY_CHECKIN_LATEST } from "@/lib/inbox/policies";
+import { VOICE } from "@/lib/inbox/voice";
 import { belongsToStay } from "@/lib/tickets/ownership";
 import { resolveGuestIdentity, isEntryOpen } from "@/lib/guests/identity";
 import { accessReply, parseAccessItems } from "@/lib/guests/access";
@@ -151,7 +152,9 @@ Context about this user and their assigned room:
 ${contextStr}
 ${availabilityRules}
 
-Your goal is to answer the user's question politely, concisely, and accurately.
+Your goal is to answer the user's question accurately and briefly. The rules below always win over the writing style.
+
+${VOICE}
 
 ${known}
 

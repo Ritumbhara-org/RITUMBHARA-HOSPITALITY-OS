@@ -9,6 +9,8 @@ import { HOSTEX_THREAD_PREFIX, syncHostexConversation } from "@/lib/hostex/sync"
 import { askBrain, type Answer } from "./answer"
 import { DAILY_LIMIT, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, leftFor, type Left, type Mode } from "./auto-rules"
 import { scrub } from "./check"
+import { asksStayPrice, priceReply } from "@/lib/inbox/voice"
+import type { InboxChannelId } from "@/lib/inbox/channels"
 
 /** OFF when the table is missing or cannot be read: silence is the safe failure. */
 export async function autoMode(): Promise<Mode> {
@@ -70,26 +72,30 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       return x.left ? `left_${x.left}` : outcome.toLowerCase()
     }
 
-    const left = leftFor(question)
     const booking = c.reservation
+    // "Price?" before booking: the listing shows it. Fixed words, no model, never an amount.
+    // A guest whose stay is over or cancelled is asking about a new one.
+    const past = booking ? !["CONFIRMED", "CHECKED_IN"].includes(booking.status) || day(booking.checkOut) < day(t.now()) : false
+    const price = (!booking || past) && asksStayPrice(question, stop >= 0) ? priceReply(c.channel as InboxChannelId, question, first.id) : null
+    const left = price ? null : leftFor(question)
     const unitId = booking?.unitId ?? (await unitOf(hostexId))
     if (left) return close("LEFT", { left, unitId: unitId ?? undefined })
-    if (!unitId) return close("LEFT", { left: "no_unit" })
-    if (booking && (!["CONFIRMED", "CHECKED_IN"].includes(booking.status) || day(booking.checkOut) < day(t.now()))) return close("LEFT", { left: "past_stay", unitId })
+    if (!unitId && !price) return close("LEFT", { left: "no_unit" })
+    if (past && !price) return close("LEFT", { left: "past_stay", unitId: unitId ?? undefined })
 
     const dayAgo = new Date(t.now().getTime() - 86_400_000)
     const mine = await prisma.autoReply.findMany({ where: { conversationId: c.id, outcome: "SENT", createdAt: { gte: dayAgo } }, select: { messageId: true } })
-    if (mine.length >= DAILY_LIMIT) return close("LEFT", { left: "enough_today", unitId })
+    if (mine.length >= DAILY_LIMIT) return close("LEFT", { left: "enough_today", unitId: unitId ?? undefined })
     const host = c.messages.find((m) => m.direction === "OUTBOUND" && !m.body.endsWith(SIGN_OFF.trim()))
-    if (host && open[0].createdAt.getTime() - host.createdAt.getTime() < TEAM_QUIET_MS) return close("LEFT", { left: "team_talking", unitId })
+    if (host && open[0].createdAt.getTime() - host.createdAt.getTime() < TEAM_QUIET_MS) return close("LEFT", { left: "team_talking", unitId: unitId ?? undefined })
 
-    const answer: Answer = await t.ask({
-      unitId, question, audience: "GUEST", channel: "AUTO", names, strict: true, enquiry: !booking,
+    const answer: Answer = price ? { outcome: "ANSWERED", reply: price, used: [], topic: "Price and payment", id: null } : await t.ask({
+      unitId: unitId!, question, audience: "GUEST", channel: "AUTO", names, strict: true, enquiry: !booking,
       earlier: c.messages.slice(open.length, open.length + 8).reverse().map((m) => `${m.direction === "INBOUND" ? "Guest" : "Host"}: ${m.body.slice(0, 600)}`).join("\n"),
       booking: booking ? `check-in ${day(booking.checkIn)}, check-out ${day(booking.checkOut)}, status ${booking.status}` : undefined,
       channelNote: " Do not share phone numbers, emails or links. Answer only what was asked. If the message asks more than one thing and the facts do not cover all of it, set known to false.",
     })
-    const about = { unitId, brainQuestionId: answer.id }
+    const about = { unitId: unitId ?? undefined, brainQuestionId: answer.id }
     if (answer.outcome !== "ANSWERED") return close("LEFT", { ...about, left: answer.outcome === "HELD" ? "safety" : answer.outcome === "NOT_KNOWN" ? "not_known" : "failed" })
     if (holdsContact(answer.reply)) return close("LEFT", { ...about, left: "contact", reply: answer.reply })
     if (mode === "WATCH") return close("WOULD_SEND", { ...about, reply: answer.reply })

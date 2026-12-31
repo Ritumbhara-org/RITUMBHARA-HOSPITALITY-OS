@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth/guard";
 import * as inbox from "@/lib/inbox/service";
+import { holdTonight } from "@/lib/inbox/early";
 import type { ActionResult, InboxConversationSummary, InboxThread } from "@/lib/inbox/types";
 
 async function currentTeamMemberId(): Promise<string | null> {
@@ -71,6 +72,18 @@ export async function linkInboxReservation(key: string, reservationId: string | 
   await requireAdmin();
   try {
     return await inbox.linkReservation(key, reservationId);
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** The guest accepted early check-in: close tonight on every channel. */
+export async function holdNightForEarly(reservationId: string): Promise<ActionResult> {
+  const session = await requireAdmin();
+  try {
+    const error = await holdTonight(reservationId, session.u);
+    revalidatePath("/inbox");
+    return error ? { success: false, error } : { success: true };
   } catch (err) {
     return fail(err);
   }
