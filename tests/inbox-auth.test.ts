@@ -35,6 +35,7 @@ mock.module(mod("lib/inbox/ingest.ts"), {
     removeIgnoredMessage: rec("removeIgnoredMessage", false),
   },
 })
+mock.module(mod("lib/inbox/early.ts"), { namedExports: { holdTonight: rec("holdTonight", null), tonightsOffers: rec("tonightsOffers", []) } })
 mock.module(mod("lib/inbox/service.ts"), {
   namedExports: {
     listConversations: rec("listConversations", []),
@@ -152,9 +153,10 @@ const INBOX_ACTION_CALLS: [string, unknown[]][] = [
   ["linkInboxReservation", ["conv-1", null]],
   ["searchInboxReservations", ["smith"]],
   ["draftInboxReply", ["conv-1"]],
+  ["holdNightForEarly", ["res-1"]],
 ]
 
-test("all 9 inbox actions refuse signed-out calls before doing anything", async () => {
+test("all 10 inbox actions refuse signed-out calls before doing anything", async () => {
   const actions = (await import(mod("app/actions/inbox.ts"))) as Record<string, (...a: unknown[]) => Promise<unknown>>
   const exported = Object.keys(actions).filter((k) => typeof actions[k] === "function").sort()
   assert.deepEqual(exported, INBOX_ACTION_CALLS.map((c) => c[0]).sort())

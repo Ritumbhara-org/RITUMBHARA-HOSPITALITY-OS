@@ -38,7 +38,7 @@ const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, "..")
 before(async () => {
   const prisma = {
     autoReplySetting: { findUnique: async () => (s.mode ? { mode: s.mode } : null) },
-    inboxConversation: { findFirst: async () => ({ id: "c1", guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
+    inboxConversation: { findFirst: async () => ({ id: "c1", channel: "AIRBNB", guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
     inboxMessage: { updateMany: async () => ({ count: 1 }) },
     unit: { findUnique: async () => ({ id: "u9" }) },
     autoReply: {
@@ -118,4 +118,18 @@ test("someone who has not booked is answered as an enquiry, about the listing th
   assert.deepEqual([s.asked[0].unitId, s.asked[0].enquiry], ["u9", true])
   s.messages = [{ id: "old", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(60) }]
   assert.equal(await go(), "nothing_new")
+})
+
+test("a price question before booking gets the fixed line, not the model; a booked guest's is left", async () => {
+  s.booking = null
+  s.messages = [{ id: "p1", direction: "INBOUND", body: "Price?", createdAt: ago(1) }]
+  assert.equal(await go(), "sent")
+  assert.equal(s.asked.length, 0)
+  assert.match(s.sent[0], /Airbnb/)
+  s.booking = { id: "b", unitId: "u1", status: "CONFIRMED", checkIn: new Date("2027-01-06T08:30:00Z"), checkOut: new Date("2027-01-08T05:30:00Z") }
+  s.messages = [{ id: "p2", direction: "INBOUND", body: "Price?", createdAt: ago(1) }]
+  assert.equal(await go(), "left_money_or_booking")
+  s.booking = { ...s.booking, checkIn: new Date("2026-12-01T08:30:00Z"), checkOut: new Date("2026-12-03T05:30:00Z") }
+  s.messages = [{ id: "p3", direction: "INBOUND", body: "Price?", createdAt: ago(1) }]
+  assert.equal(await go(), "sent", "a past guest asks about a new stay")
 })
