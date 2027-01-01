@@ -1,34 +1,44 @@
 // Answers simple guest questions on the booking sites through Hostex. SERVER-ONLY.
-// OFF does nothing. WATCH writes what would have been sent, and sends nothing. ON sends it.
-// Only an answer built from approved facts can go out (askBrain + checkDraft); everything else is left for the team.
+// OFF does nothing. WATCH writes what would have been sent, and sends nothing. ON sends it. FIXED sends only the two
+// fixed replies (fixed-replies.ts: early check-in, and the property manager's number) and writes down the rest.
+// Beyond those two, only an answer built from approved facts can go out (askBrain + checkDraft); the rest is left for the team.
 
 import { prisma } from "@/lib/prisma"
 import { getConversation } from "@/lib/hostex/client"
 import { istDay } from "@/lib/hostex/map"
 import { HOSTEX_THREAD_PREFIX, syncHostexConversation } from "@/lib/hostex/sync"
 import { askBrain, type Answer } from "./answer"
-import { DAILY_LIMIT, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, leftFor, type Left, type Mode } from "./auto-rules"
+import { DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, leftFor, type Left, type Mode } from "./auto-rules"
 import { scrub } from "./check"
+import { HOSTGPT, earlyReply, isHandOff, managerReply, type Situation } from "./fixed-replies"
+import { loadManagers, managerPhone } from "./managers"
+import { assessByRules } from "@/lib/safety/detect"
+
+const asMode = (m: string | undefined): Mode => MODES.find((x) => x === m) ?? "OFF"
 
 /** OFF when the table is missing or cannot be read: silence is the safe failure. */
 export async function autoMode(): Promise<Mode> {
   try {
     const row = await prisma.autoReplySetting.findUnique({ where: { id: "default" } })
-    return row?.mode === "ON" || row?.mode === "WATCH" ? row.mode : "OFF"
+    return asMode(row?.mode)
   } catch {
     return "OFF"
   }
 }
 export async function setAutoMode(mode: string, by: string): Promise<string | null> {
-  if (!["OFF", "WATCH", "ON"].includes(mode)) return "Choose Off, Watch or On."
+  if (!MODES.some((m) => m === mode)) return "Choose Off, Watch, Two replies or On."
   await prisma.autoReplySetting.upsert({ where: { id: "default" }, create: { id: "default", mode, updatedBy: by }, update: { mode, updatedBy: by } })
   return null
 }
 
-const load = (key: string) => prisma.inboxConversation.findFirst({
-  where: { replyTo: key },
-  include: { messages: { orderBy: { createdAt: "desc" }, take: 20 }, reservation: { select: { id: true, unitId: true, status: true, checkIn: true, checkOut: true } } },
-})
+/** Newest first. HostGPT saying it passed the question on is no answer, so it is left out: it must not silence ours. */
+async function load(key: string) {
+  const c = await prisma.inboxConversation.findFirst({
+    where: { replyTo: key },
+    include: { messages: { orderBy: { createdAt: "desc" }, take: 20 }, reservation: { select: { id: true, unitId: true, propertyId: true, status: true, checkIn: true, checkOut: true } } },
+  })
+  return c && { ...c, messages: c.messages.filter((m) => !isHandOff(m)) }
+}
 const day = (d: Date) => istDay(d)
 
 interface Tools { wait: (ms: number) => Promise<void>; ask: typeof askBrain; send: (key: string, text: string) => Promise<{ success: boolean }>; now: () => Date }
@@ -70,18 +80,45 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       return x.left ? `left_${x.left}` : outcome.toLowerCase()
     }
 
-    const left = leftFor(question)
     const booking = c.reservation
     const unitId = booking?.unitId ?? (await unitOf(hostexId))
-    if (left) return close("LEFT", { left, unitId: unitId ?? undefined })
-    if (!unitId) return close("LEFT", { left: "no_unit" })
-    if (booking && (!["CONFIRMED", "CHECKED_IN"].includes(booking.status) || day(booking.checkOut) < day(t.now()))) return close("LEFT", { left: "past_stay", unitId })
-
+    const past = !!booking && (!["CONFIRMED", "CHECKED_IN"].includes(booking.status) || day(booking.checkOut) < day(t.now()))
     const dayAgo = new Date(t.now().getTime() - 86_400_000)
+    const s: Situation = {
+      question, booked: !!booking && !past, danger: assessByRules(question).level !== "none",
+      arriving: !booking || past || (booking.status === "CONFIRMED" && day(t.now()) <= day(booking.checkIn)),
+      phone: booking && !past ? await managerPhone(booking.propertyId) : null,
+      said: c.messages.filter((m) => m.direction === "OUTBOUND" && m.createdAt >= dayAgo && m.body.endsWith(SIGN_OFF.trim())).map((m) => m.body),
+    }
+    const early = earlyReply(s)
+    const left = early ? null : leftFor(question)
+    const forManager = early ? null : managerReply(s)
+    if (left && !forManager) return close("LEFT", { left, unitId: unitId ?? undefined })
+    if (!unitId) return close("LEFT", { left: "no_unit" })
+    if (past && !early) return close("LEFT", { left: "past_stay", unitId })
+
     const mine = await prisma.autoReply.findMany({ where: { conversationId: c.id, outcome: "SENT", createdAt: { gte: dayAgo } }, select: { messageId: true } })
     if (mine.length >= DAILY_LIMIT) return close("LEFT", { left: "enough_today", unitId })
-    const host = c.messages.find((m) => m.direction === "OUTBOUND" && !m.body.endsWith(SIGN_OFF.trim()))
+    const host = c.messages.find((m) => m.direction === "OUTBOUND" && m.senderName !== HOSTGPT && !m.body.endsWith(SIGN_OFF.trim()))
     if (host && open[0].createdAt.getTime() - host.createdAt.getTime() < TEAM_QUIET_MS) return close("LEFT", { left: "team_talking", unitId })
+
+    const send = async (reply: string, x: { fixed: boolean; brainQuestionId?: string | null }) => {
+      const about = { unitId, brainQuestionId: x.brainQuestionId, reply }
+      if (mode === "WATCH" || (mode === "FIXED" && !x.fixed)) return close("WOULD_SEND", about)
+      // Last look: the model took a few seconds, and the switch or the chat may have changed.
+      await syncHostexConversation(hostexId, { notify: false })
+      const again = await load(key)
+      if (again?.messages[0]?.id !== first.id || (await autoMode()) !== mode) return close("LEFT", { ...about, left: "answered_already" })
+      const text = reply + SIGN_OFF
+      const sent = await t.send(c.id, text)
+      if (!sent.success) return close("LEFT", { ...about, left: "send_failed" })
+      await prisma.inboxMessage.updateMany({ where: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: null, senderName: null }, data: { senderName: "Auto reply" } })
+      // A number is not an answer: the chat stays unread, so the team still sees the question.
+      if (reply === forManager) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
+      return close("SENT", about)
+    }
+    if (early) return send(early, { fixed: true })
+    if (left && forManager) return send(forManager, { fixed: true })
 
     const answer: Answer = await t.ask({
       unitId, question, audience: "GUEST", channel: "AUTO", names, strict: true, enquiry: !booking,
@@ -90,19 +127,10 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       channelNote: " Do not share phone numbers, emails or links. Answer only what was asked. If the message asks more than one thing and the facts do not cover all of it, set known to false.",
     })
     const about = { unitId, brainQuestionId: answer.id }
+    if (answer.outcome === "NOT_KNOWN" && forManager) return send(forManager, { fixed: true, brainQuestionId: answer.id })
     if (answer.outcome !== "ANSWERED") return close("LEFT", { ...about, left: answer.outcome === "HELD" ? "safety" : answer.outcome === "NOT_KNOWN" ? "not_known" : "failed" })
     if (holdsContact(answer.reply)) return close("LEFT", { ...about, left: "contact", reply: answer.reply })
-    if (mode === "WATCH") return close("WOULD_SEND", { ...about, reply: answer.reply })
-
-    // Last look: the model took a few seconds, and the switch or the chat may have changed.
-    await syncHostexConversation(hostexId, { notify: false })
-    const again = await load(key)
-    if (again?.messages[0]?.id !== first.id || (await autoMode()) !== "ON") return close("LEFT", { ...about, left: "answered_already", reply: answer.reply })
-    const text = answer.reply + SIGN_OFF
-    const sent = await t.send(c.id, text)
-    if (!sent.success) return close("LEFT", { ...about, left: "send_failed", reply: answer.reply })
-    await prisma.inboxMessage.updateMany({ where: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: null, senderName: null }, data: { senderName: "Auto reply" } })
-    return close("SENT", { ...about, reply: answer.reply })
+    return send(answer.reply, { fixed: false, brainQuestionId: answer.id })
   } catch (e) {
     console.error("[auto-reply]", (e as { code?: string } | null)?.code ?? (e instanceof Error ? e.message.slice(0, 200) : e))
     return "error"
@@ -124,10 +152,11 @@ export async function loadAuto(days = 14, now = new Date()) {
       prisma.autoReply.findMany({ where: { createdAt: { gte: since }, outcome: { not: "WORKING" } }, orderBy: { createdAt: "desc" }, take: 80 }),
       prisma.autoReply.groupBy({ by: ["outcome", "left"], where: { createdAt: { gte: since } }, _count: { _all: true } }),
     ])
+    const managers = await loadManagers()
     const rated = await prisma.brainQuestion.findMany({ where: { id: { in: rows.flatMap((r) => r.brainQuestionId ?? []) } }, select: { id: true, rating: true } })
     const rating = new Map(rated.map((r) => [r.id, r.rating]))
     return {
-      mode: (mode?.mode === "ON" || mode?.mode === "WATCH" ? mode.mode : "OFF") as Mode, days,
+      mode: asMode(mode?.mode), days, managers,
       counts: counts.map((c) => ({ outcome: c.outcome, left: c.left as Left | null, n: c._count._all })),
       rows: rows.map((r) => ({ id: r.id, at: r.createdAt.toISOString(), unitId: r.unitId, conversationId: r.conversationId, outcome: r.outcome, left: r.left as Left | null, question: r.question, reply: r.reply, questionId: r.brainQuestionId, rating: (r.brainQuestionId && rating.get(r.brainQuestionId)) || null })),
     }

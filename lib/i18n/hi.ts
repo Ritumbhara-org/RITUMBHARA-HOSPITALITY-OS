@@ -1162,6 +1162,11 @@ export const hi: Record<string, string> = {
   "Costs from Hostex, up to date.": "खर्च Hostex से, ताज़ा।",
   "Not counted": "नहीं जोड़ा गया",
   // ---- Unit Brains
+  "Two replies": "दो जवाब",
+  "Property manager numbers": "प्रॉपर्टी मैनेजर के नंबर",
+  "Shared only with guests who have a booking. Without a number, the question is left for your team.": "सिर्फ़ बुकिंग वाले मेहमानों को भेजा जाता है। नंबर न हो तो सवाल आपकी टीम के लिए छोड़ दिया जाता है।",
+  "No number yet": "अभी नंबर नहीं है",
+  "Written, not sent": "लिखा गया, भेजा नहीं",
   "Unit Brains": "यूनिट ब्रेन",
   "Ask": "पूछें",
   "To approve": "मंज़ूरी बाकी",

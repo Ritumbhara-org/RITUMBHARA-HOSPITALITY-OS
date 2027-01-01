@@ -3,7 +3,9 @@
 
 import { OTHER, topicOf } from "./topics"
 
-export type Mode = "OFF" | "WATCH" | "ON"
+/** FIXED sends only the two fixed replies (fixed-replies.ts) and writes down the rest, as WATCH does. */
+export type Mode = "OFF" | "WATCH" | "FIXED" | "ON"
+export const MODES: Mode[] = ["OFF", "WATCH", "FIXED", "ON"]
 export type Left =
   | "no_unit" | "not_question" | "money_or_booking" | "access" | "timing" | "problem" | "wants_person" | "attachment" | "request" | "unclear"
   | "past_stay" | "team_talking" | "enough_today" | "not_known" | "safety" | "failed" | "contact" | "answered_already" | "send_failed"
@@ -35,7 +37,7 @@ const RULES: [Left, RegExp][] = [
   // A room number: which unit they mean may not be the one linked to this chat.
   ["unclear", /\b\d{3,4}\b/],
 ]
-const ASKS = /\?|^(is|are|do|does|did|can|could|will|would|may|what|where|when|which|who|how|any|kya|kahan|kaha|kab|kaise|kitni)\b|\b(kya|hai kya|milega|milegi|milta|please (tell|share|let me know)|want to know|tell me)\b/i
+export const ASKS = /\?|^(is|are|do|does|did|can|could|will|would|may|what|where|when|which|who|how|any|kya|kahan|kaha|kab|kaise|kitni)\b|\b(kya|hai kya|milega|milegi|milta|please (tell|share|let me know)|want to know|tell me)\b/i
 
 /** "Is parking available?" asks about the parking, not about free nights. */
 const FACILITY = ["Hot water", "Wi-Fi", "Power backup", "Air conditioning", "Parking", "Pool", "Kitchen and cooking", "Food and delivery", "Washing machine and laundry", "Cleaning and towels", "Gym and shared areas", "TV"]

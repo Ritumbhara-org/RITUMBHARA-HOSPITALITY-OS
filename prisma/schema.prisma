@@ -1490,9 +1490,17 @@ model UnitExpense {
 // Automatic replies to guests on the booking sites (lib/brain/auto.ts). No row in the setting means off.
 model AutoReplySetting {
   id        String   @id
-  mode      String   @default("OFF") // OFF | WATCH | ON
+  mode      String   @default("OFF") // OFF | WATCH | FIXED | ON
   updatedBy String?
   updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// The number a booked guest gets when the brain has no answer (lib/brain/managers.ts). Not linked, so a missing table breaks nothing else.
+model PropertyManagerPhone {
+  propertyId String   @id
+  phone      String // E.164
+  updatedBy  String?
+  updatedAt  DateTime @default(now()) @updatedAt
 }
 
 model AutoReply {

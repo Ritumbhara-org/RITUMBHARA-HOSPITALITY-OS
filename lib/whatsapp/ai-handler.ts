@@ -9,7 +9,7 @@ import { noteUnknown } from "@/lib/brain/answer";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { sendWhatsAppMessage } from "./client";
 import { assignTicketRoundRobin } from "@/lib/operations/round-robin";
-import { EARLY_CHECKIN_LATEST } from "@/lib/inbox/policies";
+import { EARLY_CHECKIN_FROM } from "@/lib/inbox/policies";
 import { belongsToStay } from "@/lib/tickets/ownership";
 import { resolveGuestIdentity, isEntryOpen } from "@/lib/guests/identity";
 import { accessReply, parseAccessItems } from "@/lib/guests/access";
@@ -159,7 +159,7 @@ CRITICAL ACCESS & ACCURACY RULES:
 1. You MUST answer the guest's questions using ONLY the specific room details provided in the context above.
 2. You do NOT have Wi-Fi passwords, gate codes, door codes or check-in instructions, and you MUST NEVER invent or guess one. When a guest asks for any of these, respond with intent "SHARE_ACCESS" and list ONLY what they asked for in "accessItems": "WIFI" (network or password), "ENTRY" (gate code, door PIN, keys, how to get in, check-in instructions), "CHECKOUT" (check-out instructions). The system sends the details itself. If something is broken or not working, that is a problem: use "ESCALATE_ISSUE".
 3. If the guest asks for EARLY CHECK-IN, LATE CHECK-OUT, ROOM UPGRADE, or CANCELLATION:
-   You are NOT authorized to approve or decline time changes. You MUST respond with intent "ESCALATE_ISSUE" and escalationCategory "GUEST_REQUEST". Assure the guest that our team has been notified and will verify the schedule. For early check-in, tell the guest it is possible up to ${EARLY_CHECKIN_LATEST} at the latest, subject to availability, and never promise an earlier time.
+   You are NOT authorized to approve or decline time changes. You MUST respond with intent "ESCALATE_ISSUE" and escalationCategory "GUEST_REQUEST". Assure the guest that our team has been notified and will verify the schedule. For early check-in, tell the guest they can check in any time after ${EARLY_CHECKIN_FROM}, and never promise an earlier time.
 
 ${known ? `4. If the question about the unit, its rules or the area is not answered by the details above, do NOT guess. Set "unknown" to true, use intent "ESCALATE_ISSUE" with escalationCategory "GUEST_REQUEST", and say our team will confirm.
 ` : ""}

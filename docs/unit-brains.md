@@ -31,18 +31,27 @@ Passwords and codes are never facts. They stay on the unit and are sent only by 
 
 ## Automatic replies (`lib/brain/auto.ts`)
 
-For Airbnb, Booking.com and Agoda messages that arrive through Hostex. Three settings on the page, in `AutoReplySetting`:
-Off (also when nothing is saved), Watch (writes what it would have sent, sends nothing) and On.
+For Airbnb, Booking.com and Agoda messages that arrive through Hostex. Four settings on the page, in `AutoReplySetting`:
+Off (also when nothing is saved), Watch (writes what it would have sent, sends nothing), Two replies (`FIXED`) and On.
 
 1. The Hostex webhook saves the message, then waits 45 seconds. If the guest writes again or the team answers, it stops.
-2. Fixed rules (`lib/brain/auto-rules.ts`) leave for the team: money, dates and bookings, keys and codes, early or late times,
+2. Two replies in fixed words (`lib/brain/fixed-replies.ts`), no model:
+   - Early check-in, to anyone who asks: any time after 11:45 AM (`EARLY_CHECKIN_FROM`).
+   - The property manager's number, to a guest with a confirmed or current booking whose question would be left for the
+     team in step 3 or that the brain does not know. Once a day per chat. Never for a possible danger, and never before
+     booking: the sites forbid it. Numbers live in `PropertyManagerPhone`, edited on the page. The chat stays unread.
+3. Fixed rules (`lib/brain/auto-rules.ts`) leave for the team: money, dates and bookings, keys and codes, early or late times,
    problems, requests for a person, photos, and messages that are not questions.
-3. The brain answers from approved facts only. Here even the guest's own numbers may not be repeated. Someone who has not
+4. The brain answers from approved facts only. Here even the guest's own numbers may not be repeated. Someone who has not
    booked is never told how to get in or the exact address.
-4. Before sending it looks once more, then replies through Hostex with a line saying it is automated. At most 5 a day per chat,
+5. Before sending it looks once more, then replies through Hostex with a line saying it is automated. At most 5 a day per chat,
    never within 10 minutes of a host message, and never twice for one message (`AutoReply.messageId` is unique).
 
-Everything left is listed with its reason. Run `prisma/sql/2026-12-31_auto_replies.sql` once.
+HostGPT, Hostex's own assistant, often writes first. Its "passed this to my team" line does not count as an answer, so ours
+still goes out. A real answer from it, or from the team, stops ours.
+
+Everything left is listed with its reason. Run `prisma/sql/2026-12-31_auto_replies.sql` and
+`prisma/sql/2027-01-01_two_automatic_replies.sql` once each.
 
 ## Learning and ideas
 

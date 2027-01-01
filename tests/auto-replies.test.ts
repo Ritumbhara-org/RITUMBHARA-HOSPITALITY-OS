@@ -32,15 +32,16 @@ test("links, emails and phone numbers are caught in a reply; times and distances
 const NOW = new Date("2027-01-05T08:00:00Z")
 const ago = (min: number) => new Date(NOW.getTime() - min * 60_000)
 interface M { id: string; direction: string; body: string; createdAt: Date; senderName?: string | null }
-const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object }
+const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object, phone: null as string | null, read: [] as unknown[] }
 let auto: typeof import("../lib/brain/auto")
 const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, ".."), p)).href
 before(async () => {
   const prisma = {
     autoReplySetting: { findUnique: async () => (s.mode ? { mode: s.mode } : null) },
-    inboxConversation: { findFirst: async () => ({ id: "c1", guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
+    inboxConversation: { update: async ({ data }: { data: object }) => { s.read.push(data); return {} }, findFirst: async () => ({ id: "c1", lastReadAt: null, guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
     inboxMessage: { updateMany: async () => ({ count: 1 }) },
     unit: { findUnique: async () => ({ id: "u9" }) },
+    propertyManagerPhone: { findUnique: async () => (s.phone ? { phone: s.phone } : null) },
     autoReply: {
       create: async ({ data }: { data: Record<string, unknown> }) => { if (s.rows.some((r) => r.messageId === data.messageId)) throw { code: "P2002" }; const r = { id: `r${s.rows.length}`, createdAt: NOW, ...data }; s.rows.push(r); return r },
       update: async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(s.rows.find((r) => r.id === where.id)!, data),
@@ -54,9 +55,9 @@ before(async () => {
   auto = await import("../lib/brain/auto")
 })
 beforeEach(() => Object.assign(s, {
-  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {},
+  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {}, phone: null, read: [],
   messages: [{ id: "m1", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }],
-  booking: { id: "b", unitId: "u1", status: "CONFIRMED", checkIn: new Date("2027-01-06T08:30:00Z"), checkOut: new Date("2027-01-08T05:30:00Z") },
+  booking: { id: "b", unitId: "u1", propertyId: "p1", status: "CONFIRMED", checkIn: new Date("2027-01-06T08:30:00Z"), checkOut: new Date("2027-01-08T05:30:00Z") },
   answer: { outcome: "ANSWERED", reply: "Yes, pets are allowed.", used: [], topic: "Pets", id: "q1" },
 }))
 const go = (wait: () => void = () => {}) => auto.autoReply("h", {
@@ -118,4 +119,62 @@ test("someone who has not booked is answered as an enquiry, about the listing th
   assert.deepEqual([s.asked[0].unitId, s.asked[0].enquiry], ["u9", true])
   s.messages = [{ id: "old", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(60) }]
   assert.equal(await go(), "nothing_new")
+})
+
+const PHONE = "+919876543210"
+const NUMBER = "Please call our property manager on +91 98765 43210, they will help you with this."
+const ask = (body: string, id = body) => { s.messages = [{ id, direction: "INBOUND", body, createdAt: ago(1) }]; s.syncs = 0 }
+
+test("two replies: early check-in and the number are sent, a brain answer is only written down", async () => {
+  Object.assign(s, { mode: "FIXED", phone: PHONE })
+  ask("Is early check-in possible?")
+  assert.equal(await go(), "sent")
+  ask("What is the gate code?")
+  assert.equal(await go(), "sent")
+  assert.deepEqual(s.read, [{ lastReadAt: null }], "after a number the chat stays unread for the team")
+  ask("Can I bring my dog?")
+  assert.equal(await go(), "would_send")
+  assert.deepEqual(s.sent, ["You can check in any time after 11:45 AM." + SIGN_OFF, NUMBER + SIGN_OFF])
+  assert.equal(s.asked.length, 1, "the two replies use no model")
+  assert.ok(!JSON.stringify(s.rows).includes("98765"), "the log hides the number")
+})
+
+test("the brain is asked first; only when it does not know does a booked guest get the number", async () => {
+  Object.assign(s, { mode: "FIXED", phone: PHONE, answer: { outcome: "NOT_KNOWN", reply: "", used: [], topic: "", id: "q" } })
+  assert.equal(await go(), "sent")
+  assert.deepEqual([s.sent, s.rows[0].brainQuestionId], [[NUMBER + SIGN_OFF], "q"])
+  s.booking = null
+  ask("Can I bring my dog?", "x2")
+  assert.equal(await go(), "left_not_known", "not booked")
+  s.answer = { outcome: "HELD", reply: "", used: [], topic: "", id: "q" }
+  assert.equal(s.sent.length, 1)
+})
+
+test("no number before booking, after the stay, when cancelled, or when none is saved; Watch sends neither", async () => {
+  const q = "What is the gate code?"
+  const run = async (id: string, x: object) => { ask(q, id); Object.assign(s, { mode: "FIXED", phone: PHONE }, x); return go() }
+  const b = s.booking!
+  assert.equal(await run("1", { booking: null }), "left_access")
+  assert.equal(await run("2", { booking: { ...b, status: "CANCELLED" } }), "left_access")
+  assert.equal(await run("3", { booking: { ...b, status: "CHECKED_OUT" } }), "left_access")
+  assert.equal(await run("4", { booking: b, phone: null }), "left_access")
+  assert.equal(await run("5", { booking: b, mode: "WATCH" }), "would_send")
+  assert.equal(s.sent.length, 0)
+})
+
+test("HostGPT handing a question on does not stop us; its real answer, or the team, does", async () => {
+  const gpt = (body: string, senderName = "HostGPT") => s.messages.push({ id: body, direction: "OUTBOUND", body, createdAt: ago(0), senderName })
+  Object.assign(s, { mode: "FIXED", phone: PHONE })
+  ask("Is early check-in possible?", "h1")
+  assert.equal(await go(() => gpt("I've passed this to my team — they'll get back to you as soon as possible.")), "sent")
+  ask("Is early check-in possible?", "h2")
+  assert.equal(await go(() => gpt("Yes, from 12 PM.")), "moved_on")
+  ask("Is early check-in possible?", "h3")
+  assert.equal(await go(() => gpt("Let me check with my team", "Host")), "moved_on")
+  ask("What is the gate code?", "h4")
+  s.messages.push({ id: "g", direction: "OUTBOUND", body: "Hi! How can I help?", createdAt: ago(3), senderName: "HostGPT" })
+  assert.equal(await go(), "sent", "HostGPT talking is not the team talking")
+  ask("What is the gate code?", "h5")
+  s.messages.push({ id: "t", direction: "OUTBOUND", body: "Hello", createdAt: ago(3), senderName: "Host" })
+  assert.equal(await go(), "left_team_talking")
 })
