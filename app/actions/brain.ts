@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/auth/guard"
 import { askBrain, type Answer } from "@/lib/brain/answer"
 import { setAutoMode } from "@/lib/brain/auto"
 import { learnFromMessages } from "@/lib/brain/learn"
+import { saveManagerPhone } from "@/lib/brain/managers"
 import { decideFacts, dismissGap, loadIdeas, rateAnswer, retireFact, saveFact, type FactInput } from "@/lib/brain/service"
 
 type Result<T = unknown> = ({ ok: true } & T) | { ok: false; error: string }
@@ -46,11 +47,15 @@ export async function rateAnswerAction(id: string, good: boolean): Promise<Resul
   await requireAdmin()
   return run(async () => { await rateAnswer(id, good === true); return { ok: true } })
 }
-/** Off, Watch or On. On sends replies to real guests, so the page asks twice. */
+/** Off, Watch, Fixed or On. The last two send replies to real guests, so the page asks twice. */
 export async function setAutoModeAction(mode: string): Promise<Result> {
   const s = await requireAdmin()
   if (mode !== "OFF" && !process.env.GROQ_API_KEY) return { ok: false, error: "The AI key is not set up." }
   return run(async () => { const error = await setAutoMode(String(mode), s.u); return error ? { ok: false, error } : { ok: true } })
+}
+export async function saveManagerPhoneAction(propertyId: string, phone: string): Promise<Result> {
+  const s = await requireAdmin()
+  return run(async () => { const error = await saveManagerPhone(String(propertyId), String(phone).slice(0, 40), s.u); return error ? { ok: false, error } : { ok: true } })
 }
 export async function learnAction(unitId: string): Promise<Result<{ proposed: number; read: number }>> {
   await requireAdmin()
