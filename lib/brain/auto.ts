@@ -11,7 +11,7 @@ import { HOSTEX_THREAD_PREFIX, syncHostexConversation } from "@/lib/hostex/sync"
 import { askBrain, type Answer } from "./answer"
 import { DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, isOurs, leftFor, type Left, type Mode } from "./auto-rules"
 import { scrub } from "./check"
-import { HOSTGPT, earlyReply, isHandOff, managerReply, openerReply, type Situation } from "./fixed-replies"
+import { HOSTGPT, addressReply, earlyReply, holdReply, isHandOff, isScheduled, managerReply, openerReply, type Situation } from "./fixed-replies"
 import { loadManagers, managerPhone } from "./managers"
 import { asksStayPrice, isPriceReply, priceReply } from "@/lib/inbox/voice"
 import type { InboxChannelId } from "@/lib/inbox/channels"
@@ -36,13 +36,13 @@ export async function setAutoMode(mode: string, by: string): Promise<string | nu
   return null
 }
 
-/** Newest first. HostGPT saying it passed the question on is no answer, so it is left out: it must not silence ours. */
+/** Newest first. Lines that are no answer are left out, so they do not silence ours: HostGPT passing a question on, Hostex's scheduled messages. */
 async function load(key: string) {
   const c = await prisma.inboxConversation.findFirst({
     where: { replyTo: key },
-    include: { messages: { orderBy: { createdAt: "desc" }, take: 20 }, reservation: { select: { id: true, unitId: true, propertyId: true, status: true, checkIn: true, checkOut: true } } },
+    include: { messages: { orderBy: { createdAt: "desc" }, take: 40 }, reservation: { select: { id: true, unitId: true, propertyId: true, status: true, checkIn: true, checkOut: true } } },
   })
-  return c && { ...c, messages: c.messages.filter((m) => !isHandOff(m)) }
+  return c && { ...c, messages: c.messages.filter((m) => !isHandOff(m) && !isScheduled(m)) }
 }
 const day = (d: Date) => istDay(d)
 
@@ -94,6 +94,7 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       question, booked: !!booking && !past, danger: assessByRules(question).level !== "none",
       arriving: !booking || past || (booking.status === "CONFIRMED" && day(t.now()) <= day(booking.checkIn)),
       phone: booking && !past ? await managerPhone(booking.propertyId) : null,
+      place: booking && !past && booking.unitId ? await placeOf(booking.unitId) : null,
       said: c.messages.filter((m) => m.direction === "OUTBOUND" && m.createdAt >= dayAgo && isOurs(m.body)).map((m) => m.body),
     }
     const early = earlyReply(s)
@@ -102,9 +103,13 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
     const price = where && !s.said.some((m) => isPriceReply(m)) ? where : null
     // "Hi" or "I had a query" and nothing else: ask what it is. Without an answer many guests never write the question.
     const opener = early || price || past ? null : openerReply(s)
-    const left = early || price || opener ? null : leftFor(question)
-    const forManager = early || price || opener ? null : managerReply(s)
-    if (left && !forManager) return close("LEFT", { left, unitId: unitId ?? undefined })
+    const address = early || price || opener ? null : addressReply(s)
+    const fixed = early ?? price ?? opener ?? address
+    const left = fixed ? null : leftFor(question)
+    const forManager = fixed ? null : managerReply(s)
+    // Not booked yet: no number may be shared, so say that a person will answer instead of staying silent.
+    const hold = fixed || past ? null : holdReply(s)
+    if (left && !forManager && !hold) return close("LEFT", { left, unitId: unitId ?? undefined })
     if (!unitId) return close("LEFT", { left: "no_unit" })
     if (past && !early && !price) return close("LEFT", { left: "past_stay", unitId })
 
@@ -125,13 +130,12 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       if (!sent.success) return close("LEFT", { ...about, left: "send_failed" })
       await prisma.inboxMessage.updateMany({ where: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: null, senderName: null }, data: { senderName: "Auto reply" } })
       // A number, or a question back, is not an answer: the chat stays unread, so the team still sees it.
-      if (reply === forManager || reply === opener) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
+      if (reply === forManager || reply === opener || reply === hold) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
       return close("SENT", about)
     }
-    if (early) return send(early, { fixed: true })
-    if (price) return send(price, { fixed: true })
-    if (opener) return send(opener, { fixed: true })
-    if (left && forManager) return send(forManager, { fixed: true })
+    if (fixed) return send(fixed, { fixed: true })
+    const person = forManager ?? hold
+    if (left && person) return send(person, { fixed: true })
 
     const answer: Answer = await t.ask({
       unitId, question, audience: "GUEST", channel: "AUTO", names, strict: true, enquiry: !booking,
@@ -145,7 +149,7 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       const live = await t.distance(unitId, question)
       if (live) return send(live, { fixed: true, brainQuestionId: answer.id })
     }
-    if (answer.outcome === "NOT_KNOWN" && forManager) return send(forManager, { fixed: true, brainQuestionId: answer.id })
+    if (answer.outcome === "NOT_KNOWN" && person) return send(person, { fixed: true, brainQuestionId: answer.id })
     if (answer.outcome !== "ANSWERED") return close("LEFT", { ...about, left: answer.outcome === "HELD" ? "safety" : answer.outcome === "NOT_KNOWN" ? "not_known" : "failed" })
     if (holdsContact(answer.reply)) return close("LEFT", { ...about, left: "contact", reply: answer.reply })
     return send(answer.reply, { fixed: far, brainQuestionId: answer.id })
@@ -153,6 +157,13 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
     console.error("[auto-reply]", (e as { code?: string } | null)?.code ?? (e instanceof Error ? e.message.slice(0, 200) : e))
     return "error"
   }
+}
+
+/** Null without a map link: a vague address sends people to the wrong place. */
+async function placeOf(unitId: string): Promise<Situation["place"]> {
+  const u = await prisma.unit.findUnique({ where: { id: unitId }, select: { name: true, googleMapsUrl: true, property: { select: { name: true, address: true, googleMapsUrl: true } } } })
+  const map = u?.googleMapsUrl || u?.property.googleMapsUrl
+  return u && map && u.property.address ? { name: `${u.name}, ${u.property.name}`, address: u.property.address, map } : null
 }
 
 /** Before a booking exists, Hostex still says which listing the guest is asking about. */

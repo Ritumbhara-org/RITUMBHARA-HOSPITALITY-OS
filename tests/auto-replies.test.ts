@@ -32,7 +32,7 @@ test("links, emails and phone numbers are caught in a reply; times and distances
 const NOW = new Date("2027-01-05T08:00:00Z")
 const ago = (min: number) => new Date(NOW.getTime() - min * 60_000)
 interface M { id: string; direction: string; body: string; createdAt: Date; senderName?: string | null }
-const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object, live: null as string | null, phone: null as string | null, read: [] as unknown[] }
+const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object, live: null as string | null, phone: null as string | null, read: [] as unknown[], map: null as string | null }
 let auto: typeof import("../lib/brain/auto")
 const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, ".."), p)).href
 before(async () => {
@@ -40,7 +40,7 @@ before(async () => {
     autoReplySetting: { findUnique: async () => (s.mode ? { mode: s.mode } : null) },
     inboxConversation: { update: async ({ data }: { data: object }) => { s.read.push(data); return {} }, findFirst: async () => ({ id: "c1", channel: "AIRBNB", lastReadAt: null, guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
     inboxMessage: { updateMany: async () => ({ count: 1 }) },
-    unit: { findUnique: async () => ({ id: "u9" }) },
+    unit: { findUnique: async ({ where }: { where: { id?: string } }) => ({ id: "u9", ...(where.id ? { name: "Studio 9", googleMapsUrl: s.map, property: { name: "Blue House", address: "12 Lake Road", googleMapsUrl: null } } : {}) }) },
     propertyManagerPhone: { findUnique: async () => (s.phone ? { phone: s.phone } : null) },
     autoReply: {
       create: async ({ data }: { data: Record<string, unknown> }) => { if (s.rows.some((r) => r.messageId === data.messageId)) throw { code: "P2002" }; const r = { id: `r${s.rows.length}`, createdAt: NOW, ...data }; s.rows.push(r); return r },
@@ -55,7 +55,7 @@ before(async () => {
   auto = await import("../lib/brain/auto")
 })
 beforeEach(() => Object.assign(s, {
-  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {}, live: null, phone: null, read: [],
+  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {}, live: null, phone: null, read: [], map: null,
   messages: [{ id: "m1", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }],
   booking: { id: "b", unitId: "u1", propertyId: "p1", status: "CONFIRMED", checkIn: new Date("2027-01-06T08:30:00Z"), checkOut: new Date("2027-01-08T05:30:00Z") },
   answer: { outcome: "ANSWERED", reply: "Yes, pets are allowed.", used: [], topic: "Pets", id: "q1" },
@@ -146,16 +146,19 @@ test("the brain is asked first; only when it does not know does a booked guest g
   assert.deepEqual([s.sent, s.rows[0].brainQuestionId], [[NUMBER + SIGN_OFF], "q"])
   s.booking = null
   ask("Can I bring my dog?", "x2")
-  assert.equal(await go(), "left_not_known", "not booked")
-  s.answer = { outcome: "HELD", reply: "", used: [], topic: "", id: "q" }
-  assert.equal(s.sent.length, 1)
+  assert.equal(await go(), "sent", "not booked: the holding line")
+  assert.doesNotMatch(s.sent[1].replace(SIGN_OFF, ""), /\d/)
+  s.answer = { outcome: "HELD", reply: "", used: [], topic: "", id: "q" }; ask("Can I bring my dog?", "x3")
+  assert.equal(await go(), "left_safety")
+  assert.equal(s.sent.length, 2)
 })
 
 test("no number before booking, after the stay, when cancelled, or when none is saved; Watch sends neither", async () => {
   const q = "What is the gate code?"
   const run = async (id: string, x: object) => { ask(q, id); Object.assign(s, { mode: "FIXED", phone: PHONE }, x); return go() }
   const b = s.booking!
-  assert.equal(await run("1", { booking: null }), "left_access")
+  assert.equal(await run("1", { booking: null }), "sent")
+  assert.doesNotMatch(s.sent[0].replace(SIGN_OFF, ""), /\d/, "the holding line, no number"); s.sent = []; s.rows = []
   assert.equal(await run("2", { booking: { ...b, status: "CANCELLED" } }), "left_access")
   assert.equal(await run("3", { booking: { ...b, status: "CHECKED_OUT" } }), "left_access")
   assert.equal(await run("4", { booking: b, phone: null }), "left_access")
@@ -201,7 +204,8 @@ test("set replies: price before booking points to the site, once; a booked guest
   s.messages = [{ id: "o", direction: "OUTBOUND", body: s.sent[0], createdAt: ago(30) }]; ask("p2", "price for 2 nights")
   assert.equal(await go(), "left_money_or_booking", "not twice")
   s.messages = []; ask("p3", "Any discount on the price?")
-  assert.equal(await go(), "left_money_or_booking")
+  assert.equal(await go(), "sent")
+  assert.match(s.sent[1], /Our team will reply/); assert.doesNotMatch(s.sent[1], /Airbnb/)
   s.booking = booking; s.messages = []; ask("p4")
   assert.equal(await go(), "left_money_or_booking")
   s.booking = { ...booking, checkIn: new Date("2026-12-01T08:30:00Z"), checkOut: new Date("2026-12-03T05:30:00Z") }; s.messages = []; ask("p5")
@@ -238,4 +242,24 @@ test("no question back in Watch, over the team, or after the stay", async () => 
   ask("Hi", "past"); s.booking = { ...s.booking, checkIn: new Date("2026-12-01T08:30:00Z"), checkOut: new Date("2026-12-03T05:30:00Z") }
   assert.equal(await go(), "left_not_question")
   assert.equal(s.sent.length, 0)
+})
+
+test("a question right after Hostex's own booking messages is answered; the address needs no model", async () => {
+  Object.assign(s, { mode: "FIXED", map: "https://maps.app.goo.gl/x" })
+  ask("Pls send me the address", "a1")
+  s.messages.push({ id: "t1", direction: "OUTBOUND", senderName: "Host", body: "Hi Rohan,\n\nThanks for booking Lake Studio! We are thrilled to host you." + " More about the stay.".repeat(12), createdAt: ago(1.1) }, { id: "t2", direction: "OUTBOUND", senderName: "Host", body: "Call Ritumbhara Hospitality", createdAt: ago(0.5) })
+  assert.equal(await go(), "sent")
+  assert.match(s.sent[0], /^Here's the address: Studio 9, Blue House, 12 Lake Road\nMap: https/)
+  assert.equal(s.asked.length, 0)
+})
+
+test("before booking, a question for a person gets one holding line and the chat stays unread", async () => {
+  s.booking = null; ask("Can I get a discount?", "h1")
+  assert.equal(await go(), "sent")
+  assert.match(s.sent[0], /Our team will reply to you here soon/)
+  assert.equal(s.read.length, 1)
+  ask("Can I bring my dog?", "h2"); s.answer = { outcome: "NOT_KNOWN", reply: "", used: [], topic: "", id: "q" }
+  assert.equal(await go(), "sent", "also when the brain does not know")
+  s.messages = [{ id: "o", direction: "OUTBOUND", body: s.sent[0], createdAt: ago(30) }, { id: "h3", direction: "INBOUND", body: "Any discount please?", createdAt: ago(1) }]; s.syncs = 0
+  assert.equal(await go(), "left_money_or_booking", "not twice")
 })

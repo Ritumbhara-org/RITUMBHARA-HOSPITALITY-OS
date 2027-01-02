@@ -3,7 +3,7 @@
 // Early check-in: to anyone who asks. The number: only to a guest with a booking, when the brain has no answer.
 
 import { EARLY_CHECKIN_FROM } from "@/lib/inbox/policies"
-import { ASKS, holdsContact } from "./auto-rules"
+import { ASKS, holdsContact, leftFor } from "./auto-rules"
 
 type Lang = "en" | "hinglish" | "hi"
 
@@ -83,6 +83,8 @@ export interface Situation {
   phone: string | null
   /** Our own automatic replies in this chat in the last day. */
   said: string[]
+  /** Where the booked unit is, or null when the OS has no map link for it. */
+  place?: { name: string; address: string; map: string } | null
 }
 
 /** The early check-in line, with the number added for a booked guest who also asked something else. Null: not this case. */
@@ -106,6 +108,34 @@ function sharePhone(s: Situation): string | null {
   if (!s.booked || !s.phone) return null
   const shown = showPhone(s.phone)
   return s.said.some((m) => digits(m).includes(digits(shown).slice(-10))) ? null : shown
+}
+
+// ---------------------------------------------------------------- the address, for a booked guest
+
+const PLACE = /\b(address|location|google map|maps?|directions?|how (to|do (i|we)|can (i|we)) (reach|come|get there)|kaise (pahuch\w*|aana|aaye))\b|पता|लोकेशन/i
+const ENTRY = /\b(code|codes|password|passcode|pin|otp|keys?|lock|guard|gate|tower|floor|room|flat (no|number)|distance|far|near|nearby|nearest)\b/i
+const ADDRESS: Record<Lang, string> = { en: "Here's the address:", hinglish: "Address yeh raha:", hi: "पता यह है:" }
+
+/** Only the address or the map, and nothing else a person should answer. */
+export function asksAddress(text: string): boolean {
+  if (/^\W*(exact |current )?(address|location)\W*$/i.test(text)) return true
+  if (!PLACE.test(text) || ENTRY.test(text) || !wantsAnswer(text)) return false
+  const rest = text.replace(new RegExp(PLACE, "gi"), " ").replace(/\b((share|send|give|tell)( (me|us))?|exact|current|live)\b/gi, " ")
+  return [null, "not_question", "unclear", "access"].includes(leftFor(rest))
+}
+/** From the unit's own record. Only with a confirmed booking: the sites do not allow it before. */
+export function addressReply(s: Situation): string | null {
+  if (s.danger || !s.booked || !s.place || !asksAddress(s.question) || s.said.some((m) => m.includes(s.place!.map))) return null
+  return `${ADDRESS[langOf(s.question)]} ${s.place.name}, ${s.place.address}\nMap: ${s.place.map}`
+}
+
+// ---------------------------------------------------------------- "our team will reply"
+
+const HOLD: Record<Lang, string> = { en: "Thanks for asking. Our team will reply to you here soon.", hinglish: "Ji, hamari team aapko yahin jaldi reply karegi.", hi: "जी, हमारी टीम आपको यहीं जल्दी जवाब देगी।" }
+/** For someone who has not booked, when a person has to answer. Says nothing about the answer. Once a day. */
+export function holdReply(s: Situation): string | null {
+  if (s.danger || s.booked || !wantsAnswer(s.question) || s.said.some((m) => Object.values(HOLD).some((l) => m.startsWith(l)))) return null
+  return HOLD[langOf(s.question)]
 }
 
 // ---------------------------------------------------------------- "Hi", "I had a query"
@@ -156,6 +186,21 @@ export function openerReply(s: Situation): string | null {
   return (kind === "query" ? OPEN_QUERY : OPEN_HELLO)[lang === "en" && /\b(namaste|namaskar)\b/i.test(s.question) ? "hinglish" : lang]
 }
 export const isOpenerReply = (body: string): boolean => [OPEN_HELLO, OPEN_QUERY].some((o) => Object.values(o).some((line) => body.startsWith(line)))
+
+// ---------------------------------------------------------------- lines nobody typed
+
+const SITE_LINE = /^(call ritumbhara hospitality|pre-approval (sent|expired|withdrawn)|special offer (sent|expired|withdrawn)|request to book (accepted|declined|expired)|alteration request (sent|accepted|declined|expired))\.?$/i
+/**
+ * Hostex's scheduled messages (welcome, directions, check-in, check-out) and the booking site's own notices are saved as
+ * sent by "Host". Nobody is in the chat, so they must not keep us quiet. Known wordings only: Airbnb's support team also writes
+ * long messages as "Host". When a template in Hostex is reworded, add a few of its words here; until then it counts as a person.
+ */
+const TEMPLATE = /settling in well|safe travels today|tourist spot distance|private (self ?check-?in )?access to the entire|full access to the private studio|hope you enjoyed your stay with us|smooth and hassle-free as possible|to help you plan your arrival|^thanks for booking|is coming up soon! you can check in|here are the check-?in instructions|apartments are located in/im
+export const isScheduled = (m: { direction: string; body: string; senderName?: string | null }): boolean => {
+  if (m.direction !== "OUTBOUND" || m.senderName !== "Host") return false
+  const t = m.body.trim()
+  return SITE_LINE.test(t) || (t.length >= 250 && TEMPLATE.test(t))
+}
 
 // ---------------------------------------------------------------- Hostex's own assistant
 
