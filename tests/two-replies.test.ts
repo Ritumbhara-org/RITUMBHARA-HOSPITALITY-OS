@@ -1,7 +1,7 @@
 // The replies in fixed words: early check-in, the property manager's number, and a question back to a bare "hi". Invented guests and an invented number.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { EARLY, asksEarly, earlyReply, isHandOff, langOf, managerReply, wantsAnswer, type Situation, openerReply } from "../lib/brain/fixed-replies"
+import { EARLY, addressReply, asksEarly, earlyReply, holdReply, isHandOff, isScheduled, langOf, managerReply, wantsAnswer, type Situation, openerReply } from "../lib/brain/fixed-replies"
 import { SIGN_OFF } from "../lib/brain/auto-rules"
 import { assessByRules } from "../lib/safety/detect"
 
@@ -83,4 +83,32 @@ test("a guest who only says hello or that a question is coming is asked what it 
   for (const q of ["", "👍", "??", "Ok", "Thank you sir", "okay thanks", "Hi\nthank you", "Hi, is parking available?", "I had a query about the bill", "That was not my question", "You didn't answer my question yet.", "Can you pls help with this query", "same i thought you want to ask something!", "Hi\n(attachment — open in Hostex)", "Hi Rohan here", "I had a query\nIs there a geyser?", "I have no questions", "We want to know the price", "Hi we are here", "sir", "goodnight"]) assert.equal(at(q), null, q)
   assert.equal(at("hi", { danger: true }), null)
   assert.equal(at("I had a query", { said: ["Hi! How can we help?\n\n(Auto reply.)"] }), null, "once a day, whichever line it was")
+})
+
+const PLACE = { name: "Studio 9, Blue House", address: "12 Lake Road, Jaipur", map: "https://maps.app.goo.gl/x" }
+test("the address goes to a booked guest who asks for it, and only for that", () => {
+  const p = { place: PLACE }
+  for (const q of ["Pls send me the address", "Can you plzz share the location", "Hi! Can you please share the exact location", "location?", "Exact location", "Hi\nplease share the google map location", "How to reach?"]) assert.equal(addressReply(at(q, p)), "Here's the address: Studio 9, Blue House, 12 Lake Road, Jaipur\nMap: https://maps.app.goo.gl/x", q)
+  assert.match(addressReply(at("address bhej do please", p)) ?? "", /Map:/)
+  for (const q of ["Send the address and the gate code", "Which floor and location?", "How far is the location from the airport?", "The location is not working", "Can I get a discount and the location?", "I like the location", "Is the location near the fort?", "Call me for the location"]) assert.equal(addressReply(at(q, p)), null, q)
+  assert.equal(addressReply(at("Pls send me the address", { ...p, booked: false })), null, "never before booking")
+  assert.equal(addressReply(at("Pls send me the address")), null, "no map link saved")
+  assert.equal(addressReply(at("Pls send me the address", { ...p, said: ["Map: https://maps.app.goo.gl/x"] })), null, "once a day")
+})
+
+test("someone who has not booked is told a person will answer, once; never a booked guest, thanks or danger", () => {
+  const n = { booked: false, phone: null }
+  assert.equal(holdReply(at("Can I get a discount?", n)), "Thanks for asking. Our team will reply to you here soon.")
+  assert.equal(holdReply(at("kya discount milega", n)), "Ji, hamari team aapko yahin jaldi reply karegi.")
+  for (const q of ["ok thanks", "(attachment — open in Hostex)", "There is a fire in the room, what do I do?"]) assert.equal(holdReply(at(q, n)), null, q)
+  assert.equal(holdReply(at("Can I get a discount?")), null)
+  assert.equal(holdReply(at("Is it free tomorrow?", { ...n, said: ["Thanks for asking. Our team will reply to you here soon.\n\n(Auto reply.)"] })), null)
+})
+
+test("Hostex's scheduled messages and site notices are nobody typing; people and Airbnb support are", () => {
+  const long = (start: string) => start + " lorem ipsum dolor sit amet".repeat(12)
+  const host = (body: string, senderName = "Host") => isScheduled({ direction: "OUTBOUND", body, senderName })
+  for (const b of ["Call Ritumbhara Hospitality", "Pre-approval expired", "Request to book accepted", long("Hi Rohan\n\nI hope you are settling in well!"), long("Hi Rohan,\n\nThanks for booking Lake Studio!"), long("Hi Rohan\n\nHere are the Checkin Instructions:")]) assert.ok(host(b), b.slice(0, 40))
+  for (const b of ["Yes", "Pls share", "Thanks for booking", long("[Airbnb Support] Hi, the guest has an emergency"), long("Hi Rohan, while inspecting the property after you left")]) assert.ok(!host(b), b.slice(0, 40))
+  assert.ok(!host(long("Hi Rohan,\n\nThanks for booking Lake Studio!"), "Asha"), "a named team member")
 })

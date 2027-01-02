@@ -41,6 +41,8 @@ Off (also when nothing is saved), Watch (writes what it would have sent, sends n
      team in step 3 or that the brain does not know. Once a day per chat. Never for a possible danger, and never before
      booking: the sites forbid it. Numbers live in `PropertyManagerPhone`, edited on the page. The chat stays unread.
    - "Hi" or "I had a query" and nothing else: asks what they need, once a day per chat. Not after the stay. The chat stays unread.
+   - The address and map link, to a guest with a confirmed or current booking who asks only for that. From the unit's record, and only when it has a map link.
+   - "Our team will reply to you here soon", once a day, to someone without a booking whose question needs a person. The chat stays unread.
 3. Fixed rules (`lib/brain/auto-rules.ts`) leave for the team: money, dates and bookings, keys and codes, early or late times,
    problems, requests for a person, photos, and messages that are not questions.
 4. The brain answers from approved facts only. Here even the guest's own numbers may not be repeated. Someone who has not
@@ -50,6 +52,9 @@ Off (also when nothing is saved), Watch (writes what it would have sent, sends n
 
 HostGPT, Hostex's own assistant, often writes first. Its "passed this to my team" line does not count as an answer, so ours
 still goes out. A real answer from it, or from the team, stops ours.
+
+Hostex's scheduled messages (welcome, directions, check-in, check-out) and site notices such as "Pre-approval expired" are saved as sent by "Host".
+`isScheduled` in `fixed-replies.ts` knows their wording and ignores them, so they do not count as the team being in the chat. Reword a template in Hostex, and add its words there.
 
 Everything left is listed with its reason. Run `prisma/sql/2026-12-31_auto_replies.sql` and
 `prisma/sql/2027-01-01_two_automatic_replies.sql` once each.
