@@ -9,9 +9,10 @@ import { getConversation } from "@/lib/hostex/client"
 import { istDay } from "@/lib/hostex/map"
 import { HOSTEX_THREAD_PREFIX, syncHostexConversation } from "@/lib/hostex/sync"
 import { askBrain, type Answer } from "./answer"
-import { DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, isOurs, leftFor, type Left, type Mode } from "./auto-rules"
+import { CHAT_LIMIT, DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, isOurs, leftFor, type Left, type Mode } from "./auto-rules"
 import { scrub } from "./check"
 import { HOSTGPT, addressReply, byeReply, detailsReply, hideDetails, holdReply, isHandOff, isScheduled, managerReply, openerReply, roomDetails, timesReply, type Situation } from "./fixed-replies"
+import { chatReply } from "./chat-replies"
 import { loadManagers, managerPhone } from "./managers"
 import { asksStayPrice, isPriceReply, priceReply } from "@/lib/inbox/voice"
 import type { InboxChannelId } from "@/lib/inbox/channels"
@@ -115,12 +116,15 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
     const forManager = fixed ? null : managerReply(s)
     // Not booked yet: no number may be shared, so say that a person will answer instead of staying silent.
     const hold = fixed || past ? null : holdReply(s)
-    if (left && !forManager && !hold) return close("LEFT", { left, unitId: unitId ?? undefined })
+    // No question at all: a host still answers. Not when we have already written several times today.
+    const chat = left && !forManager && !hold ? chatReply(s, past) : null
+    if (left && !forManager && !hold && !chat) return close("LEFT", { left, unitId: unitId ?? undefined })
     if (!unitId) return close("LEFT", { left: "no_unit" })
-    if (past && !early && !price) return close("LEFT", { left: "past_stay", unitId })
+    if (past && !early && !price && !chat) return close("LEFT", { left: "past_stay", unitId })
 
     const mine = await prisma.autoReply.findMany({ where: { conversationId: c.id, outcome: "SENT", createdAt: { gte: dayAgo } }, select: { messageId: true } })
     if (mine.length >= DAILY_LIMIT && !(s.danger && forManager)) return close("LEFT", { left: "enough_today", unitId })
+    if (chat && mine.length >= CHAT_LIMIT) return close("LEFT", { left: "enough_today", unitId })
     const host = c.messages.find((m) => m.direction === "OUTBOUND" && m.senderName !== HOSTGPT && !isOurs(m.body))
     if (host && open[0].createdAt.getTime() - host.createdAt.getTime() < TEAM_QUIET_MS) return close("LEFT", { left: "team_talking", unitId })
 
@@ -136,10 +140,11 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       if (!sent.success) return close("LEFT", { ...about, left: "send_failed" })
       await prisma.inboxMessage.updateMany({ where: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: null, senderName: null }, data: { senderName: "Auto reply" } })
       // A goodbye also tells the team the room is free. A number, or a question back, is not an answer: the chat stays unread, so the team still sees it.
-      if (reply === forManager || reply === opener || reply === hold || reply === bye) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
+      if (reply === forManager || reply === opener || reply === hold || reply === bye || (chat && chat.kind !== "welcome" && chat.kind !== "loved")) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
       return close("SENT", about)
     }
     if (fixed) return send(fixed, { fixed: true })
+    if (chat) return send(chat.text, { fixed: true })
     const person = forManager ?? hold
     if (left && person) return send(person, { fixed: true })
 
