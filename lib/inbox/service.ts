@@ -1,3 +1,5 @@
+import { whatsappGroupKey } from "@/lib/notifications/builders";
+import { clearNotificationsAbout } from "@/lib/notifications/clear";
 import { prisma } from "@/lib/prisma";
 import { allSystemWhatsAppNumbers } from "@/lib/whatsapp/meta/config";
 import { WINDOW_CLOSED_MESSAGE } from "@/lib/whatsapp/meta/window";
@@ -341,6 +343,11 @@ export async function getThread(key: string): Promise<InboxThread | null> {
 
 // ---------------------------------------------------------------- actions
 
+// Only when a person opens or closes the conversation. Not after a reply: the unit brain also replies, and may leave
+// the conversation unread on purpose.
+const clearAlerts = (key: string, rowId: string) =>
+  clearNotificationsAbout([`inbox:${rowId}`, ...(key.startsWith(WA_PREFIX) ? [whatsappGroupKey(key.slice(WA_PREFIX.length))] : [])]);
+
 export async function sendReply(key: string, body: string, senderId: string | null): Promise<ActionResult> {
   const text = body.trim();
   if (!text) return { success: false, error: "Write a message first." };
@@ -462,6 +469,7 @@ export async function setConversationStatus(key: string, status: "OPEN" | "CLOSE
     where: { id: row.id },
     data: { status, ...(status === "CLOSED" ? { lastReadAt: new Date() } : {}) },
   });
+  if (status === "CLOSED") await clearAlerts(key, row.id);
   return { success: true };
 }
 
@@ -469,6 +477,7 @@ export async function markConversationRead(key: string): Promise<ActionResult> {
   const row = await conversationRow(key);
   if (!row) return { success: false, error: "Conversation not found." };
   await prisma.inboxConversation.update({ where: { id: row.id }, data: { lastReadAt: new Date() } });
+  await clearAlerts(key, row.id);
   return { success: true };
 }
 

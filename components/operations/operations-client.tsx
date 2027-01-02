@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useState, useEffect, Suspense } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { motion } from "framer-motion"
@@ -263,7 +264,7 @@ function OperationsClientContent({
       <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4 shrink-0">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{tr("Operations Hub")}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{tr("Manage housekeeping, maintenance, and guest requests.")}</p>
+          <p className="text-sm text-muted-foreground mt-1">{tr("Manage housekeeping, maintenance, and guest requests.")} <Link href="/operations/backlog" className="underline underline-offset-4">{tr("Backlog")}</Link></p>
         </div>
         
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
