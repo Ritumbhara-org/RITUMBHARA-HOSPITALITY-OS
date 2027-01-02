@@ -1,6 +1,7 @@
 // Answers simple guest questions on the booking sites through Hostex. SERVER-ONLY.
 // OFF does nothing. WATCH writes what would have been sent, and sends nothing. ON sends it. FIXED sends only the two
-// fixed replies (fixed-replies.ts: early check-in, and the property manager's number) and writes down the rest.
+// fixed replies (fixed-replies.ts: early check-in, and the property manager's number) and how far places are (from a fact,
+// else Google Maps), and writes down the rest.
 // Beyond those two, only an answer built from approved facts can go out (askBrain + checkDraft); the rest is left for the team.
 
 import { prisma } from "@/lib/prisma"
@@ -13,6 +14,8 @@ import { scrub } from "./check"
 import { HOSTGPT, earlyReply, isHandOff, managerReply, type Situation } from "./fixed-replies"
 import { loadManagers, managerPhone } from "./managers"
 import { assessByRules } from "@/lib/safety/detect"
+import { distanceAnswer } from "@/lib/maps/distance"
+import { asksDistance } from "@/lib/maps/distance-rules"
 
 const asMode = (m: string | undefined): Mode => MODES.find((x) => x === m) ?? "OFF"
 
@@ -26,7 +29,7 @@ export async function autoMode(): Promise<Mode> {
   }
 }
 export async function setAutoMode(mode: string, by: string): Promise<string | null> {
-  if (!MODES.some((m) => m === mode)) return "Choose Off, Watch, Two replies or On."
+  if (!MODES.some((m) => m === mode)) return "Choose Off, Watch, Set replies or On."
   await prisma.autoReplySetting.upsert({ where: { id: "default" }, create: { id: "default", mode, updatedBy: by }, update: { mode, updatedBy: by } })
   return null
 }
@@ -41,10 +44,11 @@ async function load(key: string) {
 }
 const day = (d: Date) => istDay(d)
 
-interface Tools { wait: (ms: number) => Promise<void>; ask: typeof askBrain; send: (key: string, text: string) => Promise<{ success: boolean }>; now: () => Date }
+interface Tools { wait: (ms: number) => Promise<void>; ask: typeof askBrain; distance: typeof distanceAnswer; send: (key: string, text: string) => Promise<{ success: boolean }>; now: () => Date }
 const tools: Tools = {
   wait: (ms) => new Promise((r) => setTimeout(r, ms)),
   ask: askBrain,
+  distance: distanceAnswer,
   send: async (key, text) => (await import("@/lib/inbox/service")).sendReply(key, text, null),
   now: () => new Date(),
 }
@@ -127,10 +131,15 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       channelNote: " Do not share phone numbers, emails or links. Answer only what was asked. If the message asks more than one thing and the facts do not cover all of it, set known to false.",
     })
     const about = { unitId, brainQuestionId: answer.id }
+    const far = !s.danger && asksDistance(question)
+    if (answer.outcome === "NOT_KNOWN" && far) {
+      const live = await t.distance(unitId, question)
+      if (live) return send(live, { fixed: true, brainQuestionId: answer.id })
+    }
     if (answer.outcome === "NOT_KNOWN" && forManager) return send(forManager, { fixed: true, brainQuestionId: answer.id })
     if (answer.outcome !== "ANSWERED") return close("LEFT", { ...about, left: answer.outcome === "HELD" ? "safety" : answer.outcome === "NOT_KNOWN" ? "not_known" : "failed" })
     if (holdsContact(answer.reply)) return close("LEFT", { ...about, left: "contact", reply: answer.reply })
-    return send(answer.reply, { fixed: false, brainQuestionId: answer.id })
+    return send(answer.reply, { fixed: far, brainQuestionId: answer.id })
   } catch (e) {
     console.error("[auto-reply]", (e as { code?: string } | null)?.code ?? (e instanceof Error ? e.message.slice(0, 200) : e))
     return "error"

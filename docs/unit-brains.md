@@ -32,7 +32,7 @@ Passwords and codes are never facts. They stay on the unit and are sent only by 
 ## Automatic replies (`lib/brain/auto.ts`)
 
 For Airbnb, Booking.com and Agoda messages that arrive through Hostex. Four settings on the page, in `AutoReplySetting`:
-Off (also when nothing is saved), Watch (writes what it would have sent, sends nothing), Two replies (`FIXED`) and On.
+Off (also when nothing is saved), Watch (writes what it would have sent, sends nothing), Set replies (`FIXED`) and On.
 
 1. The Hostex webhook saves the message, then waits 45 seconds. If the guest writes again or the team answers, it stops.
 2. Two replies in fixed words (`lib/brain/fixed-replies.ts`), no model:
@@ -62,3 +62,19 @@ Everything left is listed with its reason. Run `prisma/sql/2026-12-31_auto_repli
 ## Setup
 
 Run `prisma/sql/2026-12-31_unit_brains.sql` once. Uses the existing `GROQ_API_KEY`.
+
+## Distances
+
+"How far is ..." is answered from an approved fact. When there is none, `lib/maps/distance.ts` finds the place and the drive on a live map:
+Google Maps (Places API New, Routes API) when `GOOGLE_MAPS_API_KEY` is set, else OpenStreetMap, which needs no key. The model only picks out the place names, which must be words the guest wrote; the numbers and the sentence never
+come from it. It starts from the property's housekeeping point, or a pin in its map link. No point, a place not found, or a second
+question in the message: nothing is looked up, and the question goes on as any other. 
+The free services (Nominatim for places, FOSSGIS for driving) are shared and allow at most one request a second, with our name in the request and
+OpenStreetMap named in the reply. Only a place name is sent, never the guest's message. Access can be withdrawn; `FREE_MAPS=off` stops using them.
+Policy: https://operations.osmfoundation.org/policies/nominatim/
+
+## Learning
+
+Every evening `/api/cron/brain-learn` reads the last two days of Hostex chats and suggests facts from what the team told guests. Replies written by
+HostGPT or by the OS are skipped, so the brain never learns from a machine. Suggestions wait on the Unit Brains page, and the bell says how many.
+Nothing is used before it is approved; a rejected one does not come back.

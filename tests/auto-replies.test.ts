@@ -32,7 +32,7 @@ test("links, emails and phone numbers are caught in a reply; times and distances
 const NOW = new Date("2027-01-05T08:00:00Z")
 const ago = (min: number) => new Date(NOW.getTime() - min * 60_000)
 interface M { id: string; direction: string; body: string; createdAt: Date; senderName?: string | null }
-const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object, phone: null as string | null, read: [] as unknown[] }
+const s = { mode: "ON" as string | null, messages: [] as M[], booking: null as object | null, rows: [] as Record<string, unknown>[], sent: [] as string[], asked: [] as Record<string, unknown>[], during: () => {}, syncs: 0, answer: {} as object, live: null as string | null, phone: null as string | null, read: [] as unknown[] }
 let auto: typeof import("../lib/brain/auto")
 const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, ".."), p)).href
 before(async () => {
@@ -55,7 +55,7 @@ before(async () => {
   auto = await import("../lib/brain/auto")
 })
 beforeEach(() => Object.assign(s, {
-  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {}, phone: null, read: [],
+  mode: "ON", rows: [], sent: [], asked: [], syncs: 0, during: () => {}, live: null, phone: null, read: [],
   messages: [{ id: "m1", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(1) }],
   booking: { id: "b", unitId: "u1", propertyId: "p1", status: "CONFIRMED", checkIn: new Date("2027-01-06T08:30:00Z"), checkOut: new Date("2027-01-08T05:30:00Z") },
   answer: { outcome: "ANSWERED", reply: "Yes, pets are allowed.", used: [], topic: "Pets", id: "q1" },
@@ -63,6 +63,7 @@ beforeEach(() => Object.assign(s, {
 const go = (wait: () => void = () => {}) => auto.autoReply("h", {
   wait: async () => wait(), now: () => NOW,
   ask: (async (i: Record<string, unknown>) => { s.asked.push(i); return s.answer }) as never,
+  distance: async () => s.live,
   send: async (_k, text) => { s.sent.push(text); return { success: true } },
 })
 
@@ -177,4 +178,15 @@ test("HostGPT handing a question on does not stop us; its real answer, or the te
   ask("What is the gate code?", "h5")
   s.messages.push({ id: "t", direction: "OUTBOUND", body: "Hello", createdAt: ago(3), senderName: "Host" })
   assert.equal(await go(), "left_team_talking")
+})
+
+test("set replies: a distance goes out from a fact, else from the map, else the manager's number", async () => {
+  const ask = (id: string) => { s.mode = "FIXED"; s.syncs = 0; s.messages = [{ id, direction: "INBOUND", body: "How far is the old fort?", createdAt: ago(1) }] }
+  ask("d1"); s.answer = { outcome: "ANSWERED", reply: "About 5 km.", used: [], topic: "Location and directions", id: "q" }
+  assert.equal(await go(), "sent")
+  ask("d2"); s.answer = { outcome: "NOT_KNOWN", reply: "", used: [], topic: "", id: "q" }; s.live = "Old Fort is about 19 km from us."; s.phone = "+919876543210"
+  assert.equal(await go(), "sent")
+  ask("d3"); s.live = null
+  assert.equal(await go(), "sent")
+  assert.match(s.sent[0], /5 km/); assert.match(s.sent[1], /19 km/); assert.match(s.sent[2], /98765 43210/)
 })

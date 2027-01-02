@@ -239,6 +239,19 @@ export function feedbackNeedsReview(t: { feedbackId: string; propertyName: strin
   }
 }
 
+/** The daily reading of new chats found facts for the unit brains. */
+export function brainLearned(t: { facts: number; units: string[]; day: string }): NotificationDraft {
+  return {
+    type: "BRAIN_LEARNED",
+    severity: "ACTION",
+    title: `${t.facts} new ${t.facts === 1 ? "fact" : "facts"} for the AI Brain`,
+    body: clip(`From yesterday's chats: ${t.units.join(", ")}. Approve or reject ${t.facts === 1 ? "it" : "them"}.`, 200),
+    href: "/brains",
+    groupKey: `brain-learned:${t.day}`,
+    propertyId: null,
+  }
+}
+
 /** A WhatsApp message that could belong to more than one stay. It is added to none. */
 export function feedbackStayUnclear(t: { messageSid: string; urgent: boolean }): NotificationDraft {
   return {

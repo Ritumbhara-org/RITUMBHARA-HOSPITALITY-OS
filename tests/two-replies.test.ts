@@ -63,3 +63,13 @@ test("HostGPT passing a question on is not an answer; its real answers and the t
   assert.ok(!g("Let me check with my team and get back to you shortly.", "Host"))
   assert.ok(!g("Let me check with my team and get back to you shortly.", "HostGPT", "INBOUND"))
 })
+
+test("arriving around midnight is not early check-in; asking for early at 3 AM still is", () => {
+  for (const q of ["Would you allow a late check in around 12 am?", "Can we check in at midnight?", "Is check-in possible at 2 am?"]) assert.equal(asksEarly(q), false, q)
+  for (const q of ["Is early check-in possible at 3 am?", "Can we check in at 12 pm?", "Can we check in around 12?"]) assert.ok(asksEarly(q), q)
+})
+
+test("a question after a greeting, or without a question mark, is still a question", () => {
+  for (const q of ["Hi how far is the station from your place", "Hii\nhow can we enter", "We can't find the switch\nPlease help", "I need some assistance"]) assert.ok(wantsAnswer(q), q)
+  for (const q of ["Okay will tell you in some time", "Hi, we have reached", "That's how we like it"]) assert.equal(wantsAnswer(q), false, q)
+})

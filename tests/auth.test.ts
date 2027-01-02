@@ -96,7 +96,7 @@ test("session tokens: tampering, forging, other secrets and garbage are refused"
   const attempts = [
     reencode({ ...payload, exp: payload.exp + 86400 }) + "." + sig, // extend expiry, keep old signature
     reencode({ ...payload, u: "someone-else" }) + "." + sig,
-    body + "." + sig.slice(0, -1) + (sig.endsWith("A") ? "B" : "A"),
+    body + "." + (sig.startsWith("A") ? "B" : "A") + sig.slice(1), // the first character: the last one has unused bits
     body + ".", "." + sig, body, "", "null", "admin", token + "." + sig,
     createSessionToken({ ...cfg, sessionSecret: "another-secret-another-secret-another-secret" }).token,
   ]
