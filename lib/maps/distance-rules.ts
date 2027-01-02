@@ -38,7 +38,7 @@ const km = (m: number) => (m < 950 ? "less than 1" : m < 3000 ? String(Math.roun
 const minutes = (s: number) => Math.max(5, Math.round(s / 300) * 5)
 const time = (s: number, h: string, m: string) => { const n = minutes(s); return n < 60 ? `${n} ${m}` : `${Math.floor(n / 60)} ${h}${n % 60 ? ` ${n % 60} ${m}` : ""}` }
 
-export function distanceReply(legs: Leg[], question: string): string {
+export function distanceReply(legs: Leg[], question: string, source = "Google Maps"): string {
   const lang = langOf(question)
   const clean = (n: string) => n.replace(/\s+/g, " ").slice(0, 60)
   const one = {
@@ -46,6 +46,6 @@ export function distanceReply(legs: Leg[], question: string): string {
     hinglish: (l: Leg) => `${clean(l.name)} yahan se lagbhag ${km(l.metres)} km hai, car se ${time(l.seconds, "ghante", "min")} lagte hain.`,
     hi: (l: Leg) => `${clean(l.name)} यहाँ से लगभग ${km(l.metres).replace("less than 1", "1")} किमी है, कार से ${time(l.seconds, "घंटे", "मिनट")} लगते हैं।`,
   }[lang]
-  const end = { en: "This is from Google Maps, traffic can change it.", hinglish: "Ye Google Maps ke hisaab se hai, traffic me time badal sakta hai.", hi: "यह Google Maps के अनुसार है, ट्रैफ़िक से समय बदल सकता है।" }[lang]
+  const end = { en: `This is from ${source}, traffic can change it.`, hinglish: `Ye ${source} ke hisaab se hai, traffic me time badal sakta hai.`, hi: `यह ${source} के अनुसार है, ट्रैफ़िक से समय बदल सकता है।` }[lang]
   return `${legs.map(one).join(" ")} ${end}`
 }

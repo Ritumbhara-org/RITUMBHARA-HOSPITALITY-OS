@@ -65,7 +65,10 @@ Run `prisma/sql/2026-12-31_unit_brains.sql` once. Uses the existing `GROQ_API_KE
 
 ## Distances
 
-"How far is ..." is answered from an approved fact. When there is none, `lib/maps/distance.ts` finds the place and the drive on Google Maps
-(Places API New, Routes API). The model only picks out the place names, which must be words the guest wrote; the numbers and the sentence never
-come from it. It starts from the property's housekeeping point, or a pin in its map link. No point, no key, a place not found, or a second
-question in the message: nothing is looked up, and the question goes on as any other. Needs `GOOGLE_MAPS_API_KEY`, limited to those two APIs.
+"How far is ..." is answered from an approved fact. When there is none, `lib/maps/distance.ts` finds the place and the drive on a live map:
+Google Maps (Places API New, Routes API) when `GOOGLE_MAPS_API_KEY` is set, else OpenStreetMap, which needs no key. The model only picks out the place names, which must be words the guest wrote; the numbers and the sentence never
+come from it. It starts from the property's housekeeping point, or a pin in its map link. No point, a place not found, or a second
+question in the message: nothing is looked up, and the question goes on as any other. 
+The free services (Nominatim for places, FOSSGIS for driving) are shared and allow at most one request a second, with our name in the request and
+OpenStreetMap named in the reply. Only a place name is sent, never the guest's message. Access can be withdrawn; `FREE_MAPS=off` stops using them.
+Policy: https://operations.osmfoundation.org/policies/nominatim/

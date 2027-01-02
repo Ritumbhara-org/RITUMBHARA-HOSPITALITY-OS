@@ -36,15 +36,17 @@ let maps: typeof import("../lib/maps/distance")
 const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, ".."), p)).href
 before(async () => {
   mock.module(mod("lib/prisma.ts"), { namedExports: { prisma: { unit: { findUnique: async () => ({ googleMapsUrl: null, property: { googleMapsUrl: null, hkLocations: s.point ? [{ latitude: 26.5, longitude: 75.5 }] : [] } }) } } } })
-  mock.method(globalThis, "fetch", async (url: string, init: { body: string }) => {
-    s.calls.push({ url, body: JSON.parse(init.body) })
+  mock.method(globalThis, "fetch", async (url: string, init: { body?: string; headers: Record<string, string> }) => {
+    s.calls.push({ url, body: init.body ? JSON.parse(init.body) : init.headers })
+    if (url.includes("nominatim")) return new Response(JSON.stringify(s.place ? [{ name: s.place, lat: "26.6", lon: "75.6" }] : []), { status: s.status })
+    if (url.includes("openstreetmap.de")) return new Response(JSON.stringify({ routes: [{ distance: s.metres, duration: 2530 }] }), { status: s.status })
     const body = url.includes("searchText") ? { places: s.place ? [{ displayName: { text: s.place }, location: { latitude: 26.6, longitude: 75.6 } }] : [] } : { routes: [{ distanceMeters: s.metres, duration: "2530s" }] }
     return new Response(JSON.stringify(body), { status: s.status })
   })
   mock.method(console, "error", () => {})
   maps = await import("../lib/maps/distance")
 })
-beforeEach(() => { Object.assign(s, { calls: [], place: "Old Fort", metres: 18_640, status: 200, point: true }); process.env.GOOGLE_MAPS_API_KEY = "test" })
+beforeEach(() => { Object.assign(s, { calls: [], place: "Old Fort", metres: 18_640, status: 200, point: true }); process.env.GOOGLE_MAPS_API_KEY = "test"; delete process.env.FREE_MAPS })
 const run = (q = "How far is old fort?", got: object = { places: ["old fort"], onlyDistance: true }) => maps.distanceAnswer("u1", q, async () => got)
 
 test("looks the place up near the property and measures from it", async () => {
@@ -64,6 +66,17 @@ test("silent on every doubt", async () => {
   await none("too far", () => { s.metres = 900_000 })
   await none("maps refused", () => { s.status = 403 })
   await none("no point for the property", () => { s.point = false })
-  await none("no key", () => { delete process.env.GOOGLE_MAPS_API_KEY })
+  await none("no key and the free maps switched off", () => { delete process.env.GOOGLE_MAPS_API_KEY; process.env.FREE_MAPS = "off" })
   assert.equal(s.calls.length, 0)
+})
+
+test("without a key: the free map, named in the reply, with our name and only the place sent, and remembered", async () => {
+  delete process.env.GOOGLE_MAPS_API_KEY
+  assert.match((await run("Hi I am Asha, how far is old fort?"))!, /^Old Fort is about 19 km.*OpenStreetMap/)
+  assert.equal(s.calls.length, 2)
+  assert.match(s.calls[0].url, /q=old\+fort&/)
+  assert.doesNotMatch(s.calls.map((c) => c.url).join(), /Asha/i)
+  assert.match(String(s.calls[0].body["User-Agent"]), /Ritumbhara/)
+  await run()
+  assert.equal(s.calls.filter((c) => c.url.includes("nominatim")).length, 1)
 })
