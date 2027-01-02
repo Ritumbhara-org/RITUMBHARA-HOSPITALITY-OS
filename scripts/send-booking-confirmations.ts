@@ -1,5 +1,8 @@
 import { prisma } from '../lib/prisma';
 import { sendWhatsAppMessage } from '../lib/whatsapp/client';
+import { requireGuard } from './lib/guard';
+
+requireGuard({ name: 'send-booking-confirmations', effect: 'sends a WhatsApp message for every upcoming booking' });
 
 async function run() {
   const today = new Date();

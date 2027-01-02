@@ -1,0 +1,10 @@
+[
+  {
+    "propertySlug": "example-property",
+    "name": "Example Person",
+    "role": "MANAGER",
+    "department": "Front Desk",
+    "phone": "<phone number>",
+    "whatsappNumber": "<phone number>"
+  }
+]

@@ -1,44 +1,32 @@
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+// Empties the working tables of a test database. Local databases only, dry run by default: see scripts/lib/guard.ts.
+import { runGuarded } from "./lib/guard"
 
-async function cleanDB() {
-  console.log("Cleaning database...");
-
-  // Delete messages first
-  await prisma.whatsAppMessage.deleteMany({});
-  console.log("Deleted all messages.");
-
-  // Delete ticket audit logs
-  await prisma.ticketAuditLog.deleteMany({});
-  
-  // Delete tickets and housekeeping tasks
-  await prisma.ticket.deleteMany({});
-  await prisma.housekeepingTask.deleteMany({});
-  console.log("Deleted all tickets and tasks.");
-
-  // Delete point transactions and memberships before guests
-  await prisma.pointTransaction.deleteMany({});
-  await prisma.membership.deleteMany({});
-
-  // Delete reservations
-  await prisma.reservation.deleteMany({});
-  console.log("Deleted all reservations.");
-
-  // Delete guests
-  await prisma.guest.deleteMany({});
-  console.log("Deleted all guests.");
-
-  // Delete sync logs so we can do a fresh sync
-  await prisma.syncLog.deleteMany({});
-  console.log("Deleted all sync logs.");
-
-  // Reset units to AVAILABLE
-  await prisma.unit.updateMany({
-    data: { status: 'AVAILABLE' }
-  });
-  console.log("Reset all units to AVAILABLE.");
-
-  console.log("Database cleaned successfully.");
-}
-
-cleanDB().catch(console.error).finally(() => prisma.$disconnect());
+void runGuarded(
+  { name: "clean-db", effect: "deletes all messages, tickets, cleaning tasks, points, memberships, bookings, guests and sync logs, and sets every unit to AVAILABLE" },
+  {
+    preview: async (prisma) => ({
+      messages: await prisma.whatsAppMessage.count(),
+      tickets: await prisma.ticket.count(),
+      cleaningTasks: await prisma.housekeepingTask.count(),
+      pointTransactions: await prisma.pointTransaction.count(),
+      memberships: await prisma.membership.count(),
+      reservations: await prisma.reservation.count(),
+      guests: await prisma.guest.count(),
+      syncLogs: await prisma.syncLog.count(),
+    }),
+    // One transaction: it either empties everything or nothing.
+    apply: (prisma) =>
+      prisma.$transaction([
+        prisma.whatsAppMessage.deleteMany(),
+        prisma.ticketAuditLog.deleteMany(),
+        prisma.ticket.deleteMany(),
+        prisma.housekeepingTask.deleteMany(),
+        prisma.pointTransaction.deleteMany(),
+        prisma.membership.deleteMany(),
+        prisma.reservation.deleteMany(),
+        prisma.guest.deleteMany(),
+        prisma.syncLog.deleteMany(),
+        prisma.unit.updateMany({ data: { status: "AVAILABLE" } }),
+      ]),
+  },
+)

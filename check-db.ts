@@ -1,32 +1,18 @@
-import { PrismaClient } from '@prisma/client'
+// Counts the main tables. Read-only: it used to delete bookings, guests and sync logs before counting.
+import { PrismaClient } from "@prisma/client"
 
 const prisma = new PrismaClient()
 
 async function main() {
-  // Delete the mock reservations and guests that the seed script created
-  await prisma.reservation.deleteMany()
-  await prisma.guest.deleteMany()
-  // Clean DB
-  await prisma.syncLog.deleteMany()
-
-  const propertyCount = await prisma.property.count()
-  const unitCount = await prisma.unit.count()
-  const teamMemberCount = await prisma.teamMember.count()
-  const reservationCount = await prisma.reservation.count()
-  const guestCount = await prisma.guest.count()
-
-  console.log(`Properties: ${propertyCount}`)
-  console.log(`Units: ${unitCount}`)
-  console.log(`Team Members: ${teamMemberCount}`)
-  console.log(`Reservations: ${reservationCount}`)
-  console.log(`Guests: ${guestCount}`)
+  const [properties, units, teamMembers, reservations, guests] = await Promise.all([
+    prisma.property.count(), prisma.unit.count(), prisma.teamMember.count(), prisma.reservation.count(), prisma.guest.count(),
+  ])
+  console.table({ properties, units, teamMembers, reservations, guests })
 }
 
 main()
   .catch((e) => {
     console.error(e)
-    process.exit(1)
+    process.exitCode = 1
   })
-  .finally(async () => {
-    await prisma.$disconnect()
-  })
+  .finally(() => prisma.$disconnect())

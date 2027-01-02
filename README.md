@@ -26,13 +26,13 @@ It connects:
    ```bash
    cp .env.example .env
    ```
-4. Run Prisma migrations to set up the database:
+4. Create the tables in a **local** database. Never run this or the next step with a production address in `.env`:
    ```bash
-   npx prisma migrate dev --name init
+   npx prisma db push
    ```
-5. Seed the database with initial mock data:
+5. Add sample data. This empties the database first, so it only runs on a local one:
    ```bash
-   npx prisma db seed
+   npx prisma db seed -- --apply --confirm=seed
    ```
 6. Run the development server:
    ```bash
@@ -43,6 +43,8 @@ It connects:
 - [Architecture](docs/architecture.md)
 - [Data Flow](docs/data-flow.md)
 - [User Journeys](docs/journeys.md)
+- [Scheduled automations](docs/automations.md)
+- [Running scripts safely](docs/scripts-safety.md)
 
 ## Weekly Milestones
 - **Week 1 (Day 1-7)**: V3 Foundation + UI/UX + SEO Automation

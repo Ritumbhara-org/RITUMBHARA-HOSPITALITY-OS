@@ -1,4 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import { requireGuard } from './lib/guard';
+
+requireGuard({ name: 'cleanup-locations', effect: 'deletes every property that is not on its fixed list, with its bookings, tickets, staff and units' });
 
 const prisma = new PrismaClient();
 

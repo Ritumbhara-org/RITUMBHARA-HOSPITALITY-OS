@@ -42,3 +42,10 @@ next-env.d.ts
 
 # local classifier evaluation output
 /eval-results/
+
+# private operational data: never commit (scripts/examples has the formats)
+/private/
+*.private.json
+*dump*.json
+*.dump
+*credentials*
