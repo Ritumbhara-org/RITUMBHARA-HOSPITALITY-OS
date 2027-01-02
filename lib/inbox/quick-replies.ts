@@ -32,7 +32,7 @@ export const QUICK_REPLIES: QuickReply[] = [
   {
     id: "late-checkout",
     label: "Late check-out request",
-    text: "Hi {guest}, it depends on whether someone's coming in after you. We'll check and tell you the day before {checkOut}.",
+    text: "Hi {guest}, we can give late check-out any time before 10:30 AM on {checkOut}.",
   },
   {
     id: "directions",

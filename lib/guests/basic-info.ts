@@ -2,7 +2,7 @@
 // the standard rules. Only for a booking the number points to without doubt (see identity.ts).
 // Deliberately absent: Wi-Fi, gate and door codes, and the free-text check-in and check-out guides, which can hold them.
 
-import { EARLY_CHECKIN_FROM } from "@/lib/inbox/policies"
+import { EARLY_CHECKIN_FROM, LATE_CHECKOUT_UNTIL } from "@/lib/inbox/policies"
 import type { GuestStay } from "./identity"
 import { roomSecrets, withoutCredentials, withoutSecrets } from "./redact"
 
@@ -31,7 +31,7 @@ export function basicStayInfo(stay: GuestStay, guestName: string): string {
     ...(amenities.length ? [`- Amenities: ${amenities.join(", ")}`] : []),
     ``,
     `GENERAL INFORMATION:`,
-    `- ${STANDARD_TIMES} Early check-in is possible any time after ${EARLY_CHECKIN_FROM}.`,
+    `- ${STANDARD_TIMES} Early check-in is possible any time after ${EARLY_CHECKIN_FROM}, and late check-out any time before ${LATE_CHECKOUT_UNTIL}.`,
     `- Photos of IDs for all guests are required.`,
     `- Quiet hours 10 PM to 8 AM. No smoking indoors. Only registered guests overnight.`,
   ].join("\n")

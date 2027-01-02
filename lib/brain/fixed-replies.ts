@@ -1,8 +1,9 @@
-// The replies that go out in fixed words: early check-in, the property manager's number, and "what would you like to know?"
+// The replies that go out in fixed words: early check-in, late check-out, Wi-Fi and entry details, the property manager's number, and "what would you like to know?"
 // to a guest who only said hello. PURE, no model.
-// Early check-in: to anyone who asks. The number: only to a guest with a booking, when the brain has no answer.
+// Early check-in and late check-out: to anyone who asks. Wi-Fi, codes, address and the number: only to a guest with a confirmed booking.
 
-import { EARLY_CHECKIN_FROM } from "@/lib/inbox/policies"
+import { EARLY_CHECKIN_FROM, LATE_CHECKOUT_UNTIL } from "@/lib/inbox/policies"
+import { assessByRules, problemSigns } from "@/lib/safety/detect"
 import { ASKS, holdsContact, leftFor } from "./auto-rules"
 
 type Lang = "en" | "hinglish" | "hi"
@@ -20,15 +21,26 @@ export const EARLY: Record<Lang, string> = {
   hinglish: `Aap ${EARLY_CHECKIN_FROM} ke baad kabhi bhi check-in kar sakte hain.`,
   hi: `आप सुबह ${EARLY_CHECKIN_FROM.replace(/ AM$/, "")} बजे के बाद कभी भी चेक-इन कर सकते हैं।`,
 }
+export const LATE: Record<Lang, string> = {
+  en: `Check-out is at 10 AM, but no rush, any time before ${LATE_CHECKOUT_UNTIL} is fine.`,
+  hinglish: `Check-out 10 AM ka hai, par aaram se, ${LATE_CHECKOUT_UNTIL} se pehle kabhi bhi kar sakte hain.`,
+  hi: `चेक-आउट सुबह 10 बजे का है, पर आराम से, ${LATE_CHECKOUT_UNTIL.replace(/ AM$/, "")} बजे से पहले कभी भी कर सकते हैं।`,
+}
+const SORRY: Record<Lang, string> = { en: "So sorry about this! ", hinglish: "Iske liye bahut sorry! ", hi: "इसके लिए माफ़ी चाहते हैं। " }
+const URGENT: Record<Lang, (phone: string) => string> = {
+  en: (p) => `Please call our property manager on ${p} right away. If anyone is in danger, call 112 first.`,
+  hinglish: (p) => `Please abhi hamare property manager ko ${p} par call kijiye. Agar koi khatre mein hai toh pehle 112 par call kijiye.`,
+  hi: (p) => `कृपया अभी हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल करें। अगर कोई खतरे में है तो पहले 112 पर कॉल करें।`,
+}
 const MANAGER: Record<Lang, (phone: string) => string> = {
-  en: (p) => `Please call our property manager on ${p}, they will help you with this.`,
-  hinglish: (p) => `Iske liye aap hamare property manager ko ${p} par call kar lijiye, woh aapki help kar denge.`,
-  hi: (p) => `इसके लिए कृपया हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल करें, वे आपकी मदद करेंगे।`,
+  en: (p) => `For this, just give our property manager a call on ${p}. They'll help you out.`,
+  hinglish: (p) => `Iske liye hamare property manager ko ${p} par call kar lijiye, woh help kar denge.`,
+  hi: (p) => `इसके लिए हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल कर लीजिए, वे मदद कर देंगे।`,
 }
 const REST: Record<Lang, (phone: string) => string> = {
-  en: (p) => `For anything else, please call our property manager on ${p}.`,
-  hinglish: (p) => `Baaki kisi bhi cheez ke liye hamare property manager ko ${p} par call kar lijiye.`,
-  hi: (p) => `बाकी किसी भी बात के लिए कृपया हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल करें।`,
+  en: (p) => `For the rest, just give our property manager a call on ${p}.`,
+  hinglish: (p) => `Baaki ke liye hamare property manager ko ${p} par call kar lijiye.`,
+  hi: (p) => `बाकी के लिए हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल कर लीजिए।`,
 }
 
 // ---------------------------------------------------------------- early check-in
@@ -56,6 +68,21 @@ export function asksEarly(text: string): boolean {
 const MORE = /\b(check|chek)[ -]?(ing )?out|\bcheckout|\bout\b|\b(bags?|luggage|park\w*|price\w*|pay\w*|charge\w*|cost\w*|extra|fees?|discount|refund|cancel\w*|total|rate|rent|kitna|kitne|paise|couples?|unmarried|ids?|aadhaa?r|adhar|wi-?fi|kitchen|cook\w*|geyser|pool|food|breakfast|towels?|lift|balcony|location|address|directions?|password|code|keys?|guard|call|phone|number|contact|whats ?app|dirty|clean\w*|working|photos?|pictures?|pics?|attachment|pets?|dogs?|party|music|availability)\b|₹/i
 export const asksMore = (text: string): boolean => MORE.test(text.replace(/\(attachment[^)]*\)/gi, " ")) || (text.match(/\?+/g) ?? []).length > 2
 
+// ---------------------------------------------------------------- late check-out
+
+const OUT = /\b(check|chek)(ing)?[ -]?out\b|चेक.?आउट/gi
+const LEFT_ALREADY = /\b(checked[ -]?out|have check(ed)?[ -]?out|(am|are|m|just|now) (now )?checking out|check[ -]?out (done|already|thanks))\b/i
+const SELF = /\bself check/i
+/** Asks when to leave, or to leave later. Not "we have checked out", a date, or the same-day stay of someone who has not booked. */
+const LEAVE_TIME = /\b(late|later|little more|flexible|time|timings?|when|kab|extend|possible|allow|till|until|by|at|around|before)\b|\b\d{1,2}([:.]\d{2})? ?(am|pm|baje|noon)\b/i
+export function asksLate(text: string): boolean {
+  const t = text.replace(/’/g, "'")
+  const out = t.match(OUT)
+  if (!out || isTrouble(t) || /\b(not|no|don'?t) (be )?need|\b(was|were|kept)\b|\bno (apartment|room)\b/i.test(t) || LEFT_ALREADY.test(t) || SELF.test(t) || (LATE_ARRIVAL.test(t) && !/\blate check[ -]?out/i.test(t)) || /\blate check[ -]?in\b|\bcheck[ -]?in late\b/i.test(t)) return false
+  if (/\bearly (check|chek)(ing)?[ -]?out\b|\b(check|chek)(ing)?[ -]?out.{0,20}\bearly\b/i.test(t) || /\b(pm|evening|shaam|same day|\d+(st|nd|rd|th))\b.{0,40}\b(check|chek)[ -]?out|\b(check|chek)[ -]?out.{0,40}\b(same day|\d+(st|nd|rd|th))\b/i.test(t)) return false
+  return (WANTS.test(t) || ASKS.test(t)) && LEAVE_TIME.test(t.replace(OUT, " "))
+}
+
 // ---------------------------------------------------------------- the manager's number
 
 /** "+919876543210" is shown as "+91 98765 43210". */
@@ -77,7 +104,7 @@ export interface Situation {
   booked: boolean
   /** Before or on the day of arrival. Once inside, "early check-in" means something else. */
   arriving: boolean
-  /** The word rules for danger matched. A person answers, always. */
+  /** The word rules for danger matched as urgent. A person answers, always. */
   danger: boolean
   /** The manager's number for this property, or null when none is saved. */
   phone: string | null
@@ -85,22 +112,50 @@ export interface Situation {
   said: string[]
   /** Where the booked unit is, or null when the OS has no map link for it. */
   place?: { name: string; address: string; map: string } | null
+  /** The booked unit's own access details. Null unless the booking is confirmed and check-out has not passed. */
+  room?: Room | null
 }
+export interface Room { name: string; /** Ready to send. Null when something is not saved. */ wifi: string | null; entry: string | null }
 
-/** The early check-in line, with the number added for a booked guest who also asked something else. Null: not this case. */
-export function earlyReply(s: Situation): string | null {
-  if (s.danger || !s.arriving || !asksEarly(s.question)) return null
+/** Early check-in, late check-out or both, with the access details or the number when a booked guest also asked something else. Null: not this case. */
+export function timesReply(s: Situation): string | null {
+  if (s.danger) return null
+  const fresh = (lines: Record<Lang, string>) => !s.said.some((m) => Object.values(lines).some((line) => m.includes(line)))
+  const early = s.arriving && asksEarly(s.question)
+  const late = asksLate(s.question)
+  if (!(early || late) || (early && !fresh(EARLY)) || (late && !fresh(LATE))) return null
   const lang = langOf(s.question)
-  if (s.said.some((m) => Object.values(EARLY).some((line) => m.includes(line)))) return null
-  if (!asksMore(s.question)) return EARLY[lang]
+  const times = [early && EARLY[lang], late && LATE[lang]].filter(Boolean).join(" ")
+  if (!asksMore(late ? s.question.replace(OUT, " ") : s.question)) return times
+  const details = detailsReply(s)
+  if (details) return `${times}\n\n${details}`
   const phone = sharePhone(s)
-  return phone ? `${EARLY[lang]} ${REST[lang](phone)}` : null
+  return phone ? `${times} ${REST[lang](phone)}` : null
 }
 
-/** For a question nobody but the team can answer. Null: leave it for the team, without a number. */
+/** The danger words are generous on purpose. Smoking rules, a kitchen knife or a lost card need the manager, not "call 112". */
+const CALM = /\b(don'?t|dont|do not|can (we|i)|allowed to) smoke\b|\bsmoke (cigar|weed|hookah)|\b(provide|give|need|get|have)\b.{0,15}\bknife\b|\b(lost|misplaced)\b.{0,25}\b(card|keys?)\b/i
+const SERIOUS = (text: string): boolean => !CALM.test(text) && (assessByRules(text).category !== "OTHER" || /\b(emergency|help|madad|madat|sos)\b|मदद/i.test(text))
+
+const NO_TROUBLE = /\b(no|not an?|without( any)?|any|a) (problems?|issues?)\b|\bnot? bad\b|\bnot available\b|\bperson (is|are) not coming\b|\b(won'?t|wouldn'?t) be an? (problem|issue)\b/gi
+const NO_KEYS = /\bkeys?\b.{0,20}\b(not|nahi|nhi|missing)\b|\b(no|not|don'?t|doesn'?t|didn'?t|never|nahi|nhi)\b.{0,20}\bkeys?\b/i
+const MORE_TROUBLE = /\b(can'?t|cannot|could ?n[o']?t|unable to|not able to) (find|locate|connect|contact|call|reach|be locked|open|lock)\b|\b(don'?t|doesn'?t) work\b|\bnot (reachable|attending|picking)\b|\bi have (some|an?) issues?\b|\bmou?ld\b|\bshouting\b/i
+/** Something is wrong, also when it is not put as a question: "Guard doesn't have the keys". */
+export const isTrouble = (text: string): boolean => {
+  const t = text.replace(/’/g, "'").replace(NO_TROUBLE, " ")
+  return !LEFT_ALREADY.test(t) && (NO_KEYS.test(t) || MORE_TROUBLE.test(t) || problemSigns(t))
+}
+
+/** For anything nobody but the team can settle: a question without an answer, a problem, a possible danger. Null: leave it for the team, without a number. */
 export function managerReply(s: Situation): string | null {
-  const phone = s.danger || !wantsAnswer(s.question) ? null : sharePhone(s)
-  return phone ? MANAGER[langOf(s.question)](phone) : null
+  const lang = langOf(s.question)
+  // Danger comes first, also when the number was given earlier today.
+  if (s.danger && SERIOUS(s.question)) return s.booked && s.phone && !s.said.some((m) => m.includes("112")) ? URGENT[lang](showPhone(s.phone)) : null
+  const trouble = isTrouble(s.question)
+  // "I have lost the access card": not danger, and not a question, but somebody has to act.
+  const worry = assessByRules(s.question).level !== "none" && !LEFT_ALREADY.test(s.question)
+  const phone = trouble || worry || wantsAnswer(s.question) ? sharePhone(s) : null
+  return phone ? (trouble ? SORRY[lang] : "") + MANAGER[lang](phone) : null
 }
 
 /** Booking sites allow a phone number only once a booking is confirmed. Never twice in a day. */
@@ -129,12 +184,83 @@ export function addressReply(s: Situation): string | null {
   return `${ADDRESS[langOf(s.question)]} ${s.place.name}, ${s.place.address}\nMap: ${s.place.map}`
 }
 
+// ---------------------------------------------------------------- Wi-Fi and how to get in, for a booked guest
+
+const WIFI = /\b(wi-?\s?fi|internet)\b|वाई.?फाई/i
+const SECRET = /\b(pass ?words?|pass|pwd|details?|credentials?|network|name|id|codes?|share|send|connect)\b|पासवर्ड/i
+const BARE = /^\W*((pls|plz|please|share|send|the|me|check.?in|access|entry|gate|door|lock|smart|flat|room)\W+)*(pass ?word|pass|pass ?code|codes?|keys?|entry details|access)(\W+(pls|plz|please|kya hai|bata do))*\W*$/i
+const GET_IN = new RegExp([
+  "\\b(access|entry|check[ -]?in|gate|door|lock|smart lock|key ?pad|security|guard|building|main gate)\\b.{0,25}\\b(code|codes|pin|pass ?word|pass ?code|details|instructions|procedure|process)\\b",
+  "\\b(code|codes|pin|pass ?word|pass ?code)\\b.{0,20}\\b(gate|door|lock|guard|entry|entrance|building|key|keys|flat|room)\\b",
+  "\\b(share|send|give|what'?s?|what is|need|asking for)\\b.{0,15}\\b(the |a |my )?(code|codes|lock)\\b",
+  "\\bhow\\b.{0,25}\\b(enter|get in|get inside|access|check[ -]?in|(get|collect|take|pick) (the |my )?keys?)\\b",
+  "\\b(where|whom|who|kaha|kahan|kha|kidhar|kidhr)\\b.{0,35}\\b(keys?|chabi|chaabi)\\b|\\b(keys?|chabi|chaabi)\\b.{0,20}\\b(where|kaha|kahan|kha|kidhar|kidhr|kaise|milegi|from guard|with guard)\\b",
+  "चाबी|कोड",
+].join("|"), "i")
+const GIVING = /\b(gave|given|giving|handed|handing|leave|left|leaving|return\w*|submit\w*|shared|drop\w*)\b.{0,30}\b(keys?|code|chabi|lock)\b|\b(keys?|code|chabi)\b.{0,20}\b(given|handed|handover|left|returned|de di|dedi|with the guard|with me|inside)\b/i
+
+/** Which details this asks for. A thing that fails ("password is incorrect") is a problem, and a person's to solve. */
+export function asksAccess(text: string): { wifi: boolean; entry: boolean } {
+  const t = text.replace(/’/g, "'")
+  if (isTrouble(t) || GIVING.test(t) || /\b(incorrect|wrong|invalid|different|expired)\b/i.test(t)) return { wifi: false, entry: false }
+  const bare = BARE.test(t)
+  const wifi = WIFI.test(t) && SECRET.test(t.replace(WIFI, " ")) && (wantsAnswer(t) || t.trim().split(/\s+/).length <= 4)
+  const rest = wifi ? t.replace(/\b(wi-?\s?fi|internet)\b.{0,20}\b(pass ?word|pass|code|details)\b|\b(pass ?word|pass|code|details)\b.{0,20}\b(wi-?\s?fi|internet)\b/gi, " ") : t
+  const asks = /\b(do i|do we|i have to|from where)\b.{0,30}\b(keys?|chabi)\b|\b(keys?|chabi)\b.{0,20}\b(from|with) (the )?gu?a?r?u?a?rd\b/i.test(t) || /^\W*(check[ -]?in|entry|access) (details|code|process|instructions)\W*$/i.test(t)
+  return { wifi: wifi || /^\W*((pls|plz|please|share|send|the|me)\W+)*(pass ?word|pass)\W*$/i.test(t), entry: bare || asks || (GET_IN.test(rest) && (wantsAnswer(rest) || /\bcode\b/i.test(rest))) }
+}
+
+/** They name another room: the booking linked here may be the wrong one, and its codes open somebody else's door. */
+const otherRoom = (text: string, unit: string): boolean => {
+  const own = new Set(unit.match(/\d+/g) ?? [])
+  return (text.match(/\b(room|flat|studio|unit|apartment|apt|villa|penthouse)\D{0,6}(\d{2,4})\b/gi) ?? []).some((m) => !own.has(m.match(/\d+/)![0]))
+}
+
+const WIFI_LINE: Record<Lang, string> = { en: "Here's the Wi-Fi:", hinglish: "Wi-Fi yeh raha:", hi: "वाई-फ़ाई यह है:" }
+const ENTRY_LINE: Record<Lang, string> = { en: "Here's how to get in:", hinglish: "Andar aane ke liye:", hi: "अंदर आने के लिए:" }
+
+/** The values come from the unit's record and never pass through a model. One thing missing, and a person answers. */
+export function detailsReply(s: Situation): string | null {
+  if (s.danger || !s.booked || !s.room) return null
+  const { wifi, entry } = asksAccess(s.question)
+  if (!(wifi || entry) || otherRoom(s.question, s.room.name) || (wifi && !s.room.wifi) || (entry && !s.room.entry)) return null
+  const lang = langOf(s.question)
+  const address = PLACE.test(s.question) && s.place ? `${ADDRESS[lang]} ${s.place.name}, ${s.place.address}\nMap: ${s.place.map}` : null
+  const parts = [address, entry && `${ENTRY_LINE[lang]}\n${s.room.entry}`, wifi && `${WIFI_LINE[lang]}\n${s.room.wifi}`].filter(Boolean) as string[]
+  return s.said.some((m) => parts.every((p) => m.includes(p.split("\n").slice(1).join("\n")))) ? null : parts.join("\n\n")
+}
+
+/** For our own log: that the details went out, never what they are. */
+export const hideDetails = (reply: string, room: Room | null | undefined): string =>
+  [[room?.entry, "[entry details]"], [room?.wifi, "[Wi-Fi details]"]].reduce((t, [v, label]) => (v ? t.replace(v, label!) : t), reply)
+
+/** From the unit's record. The guide already holds the codes for most units; a saved code it lacks is added. */
+export function roomDetails(u: { name: string; wifiNetwork: string | null; wifiPassword: string | null; gateAccessCode: string | null; doorLockCode: string | null; checkInGuide: string | null; property: { wifiNetwork: string | null; wifiPassword: string | null } }): Room {
+  // The pair comes from one place: the unit's network with the property's password would be a wrong answer.
+  const net = u.wifiNetwork && u.wifiPassword ? u : u.property
+  const guide = (u.checkInGuide ?? "").trim().replace(/\s+(?=\d{1,2}\. [A-Z])/g, "\n")
+  const lacks = (code: string | null) => !!code?.trim() && !digits(guide).includes(digits(code))
+  const entry = [guide, lacks(u.gateAccessCode) && `Main gate code: ${u.gateAccessCode}`, lacks(u.doorLockCode) && `Door code: ${u.doorLockCode}`].filter(Boolean).join("\n")
+  return { name: u.name, wifi: net.wifiNetwork && net.wifiPassword ? `Network: ${net.wifiNetwork}\nPassword: ${net.wifiPassword}` : null, entry: entry || null }
+}
+
+// ---------------------------------------------------------------- "we have checked out"
+
+const BYE: Record<Lang, string> = { en: "Thanks for staying with us! Hope you had a good time. Have a safe trip back 🙂", hinglish: "Thank you, hamare saath rukne ke liye! Umeed hai stay accha raha. Safe journey 🙂", hi: "हमारे साथ रुकने के लिए धन्यवाद! उम्मीद है आपका स्टे अच्छा रहा। आपकी यात्रा शुभ हो!" }
+const KEYS_BACK = /\b(gave|given|giving|handed|handing|left)\b.{0,30}\bkeys?\b|\bkeys?\b.{0,30}\b(given|handed|with the guard|with guard|at the guard)\b/i
+/** Once a day, to a guest who says they have left and asks for nothing. A problem, or a question in the same message, is for a person. */
+export function byeReply(s: Situation): string | null {
+  const q = s.question.replace(/’/g, "'")
+  if (s.danger || !s.booked || s.arriving || !(LEFT_ALREADY.test(q) || KEYS_BACK.test(q)) || SELF.test(q) || ASKS.test(q) || wantsAnswer(q) || NO_KEYS.test(q) || problemSigns(q) || assessByRules(q).level !== "none") return null
+  return s.said.some((m) => Object.values(BYE).some((l) => m.includes(l))) ? null : BYE[langOf(q)]
+}
+
 // ---------------------------------------------------------------- "our team will reply"
 
-const HOLD: Record<Lang, string> = { en: "Thanks for asking. Our team will reply to you here soon.", hinglish: "Ji, hamari team aapko yahin jaldi reply karegi.", hi: "जी, हमारी टीम आपको यहीं जल्दी जवाब देगी।" }
+const HOLD: Record<Lang, string> = { en: "Thanks for asking! Our team will get back to you here soon.", hinglish: "Ji, hamari team aapko yahin jaldi reply karegi.", hi: "जी, हमारी टीम आपको यहीं जल्दी जवाब देगी।" }
 /** For someone who has not booked, when a person has to answer. Says nothing about the answer. Once a day. */
 export function holdReply(s: Situation): string | null {
-  if (s.danger || s.booked || !wantsAnswer(s.question) || s.said.some((m) => Object.values(HOLD).some((l) => m.startsWith(l)))) return null
+  if (s.danger || s.booked || !wantsAnswer(s.question) || s.said.some((m) => Object.values(HOLD).some((l) => m.includes(l)))) return null
   return HOLD[langOf(s.question)]
 }
 
@@ -185,7 +311,7 @@ export function openerReply(s: Situation): string | null {
   const lang = langOf(s.question)
   return (kind === "query" ? OPEN_QUERY : OPEN_HELLO)[lang === "en" && /\b(namaste|namaskar)\b/i.test(s.question) ? "hinglish" : lang]
 }
-export const isOpenerReply = (body: string): boolean => [OPEN_HELLO, OPEN_QUERY].some((o) => Object.values(o).some((line) => body.startsWith(line)))
+export const isOpenerReply = (body: string): boolean => [OPEN_HELLO, OPEN_QUERY].some((o) => Object.values(o).some((line) => body.includes(line)))
 
 // ---------------------------------------------------------------- lines nobody typed
 
