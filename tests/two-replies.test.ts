@@ -1,7 +1,7 @@
-// The two fixed replies: early check-in, and the property manager's number. Invented guests and an invented number.
+// The replies in fixed words: early check-in, the property manager's number, and a question back to a bare "hi". Invented guests and an invented number.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { EARLY, asksEarly, earlyReply, isHandOff, langOf, managerReply, wantsAnswer, type Situation } from "../lib/brain/fixed-replies"
+import { EARLY, asksEarly, earlyReply, isHandOff, langOf, managerReply, wantsAnswer, type Situation, openerReply } from "../lib/brain/fixed-replies"
 import { SIGN_OFF } from "../lib/brain/auto-rules"
 import { assessByRules } from "../lib/safety/detect"
 
@@ -72,4 +72,15 @@ test("arriving around midnight is not early check-in; asking for early at 3 AM s
 test("a question after a greeting, or without a question mark, is still a question", () => {
   for (const q of ["Hi how far is the station from your place", "Hii\nhow can we enter", "We can't find the switch\nPlease help", "I need some assistance"]) assert.ok(wantsAnswer(q), q)
   for (const q of ["Okay will tell you in some time", "Hi, we have reached", "That's how we like it"]) assert.equal(wantsAnswer(q), false, q)
+})
+
+test("a guest who only says hello or that a question is coming is asked what it is", () => {
+  const at = (question: string, x: Partial<Situation> = {}) => openerReply({ question, booked: true, arriving: true, danger: false, phone: null, said: [], ...x })
+  for (const q of ["hey i had a query", "okay thanks\nhey i had a query", "Okay thanks, hey I had a query", "I’ve a query", "Sir i have 1 questions here", "Ma'am can i ask something", "I want to ask something", "Hi, I have a few questions", "I have a doubt please"]) assert.equal(at(q), "Sure, what would you like to know?", q)
+  for (const q of ["Hi", "hello", "Heyy", "hlo sir", "Hello hello", "Hi there!", "Good morning", "ok thank you\nHello sir"]) assert.equal(at(q), "Hi! How can we help?", q)
+  assert.equal(at("mujhe kuch puchna tha"), "Ji bataiye, kya puchna hai?")
+  assert.equal(at("नमस्ते"), "नमस्ते! बताइए, हम क्या मदद कर सकते हैं?")
+  for (const q of ["", "👍", "??", "Ok", "Thank you sir", "okay thanks", "Hi\nthank you", "Hi, is parking available?", "I had a query about the bill", "That was not my question", "You didn't answer my question yet.", "Can you pls help with this query", "same i thought you want to ask something!", "Hi\n(attachment — open in Hostex)", "Hi Rohan here", "I had a query\nIs there a geyser?", "I have no questions", "We want to know the price", "Hi we are here", "sir", "goodnight"]) assert.equal(at(q), null, q)
+  assert.equal(at("hi", { danger: true }), null)
+  assert.equal(at("I had a query", { said: ["Hi! How can we help?\n\n(Auto reply.)"] }), null, "once a day, whichever line it was")
 })

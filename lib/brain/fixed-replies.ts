@@ -1,4 +1,5 @@
-// The two replies that go out in fixed words: early check-in, and the property manager's number. PURE, no model.
+// The replies that go out in fixed words: early check-in, the property manager's number, and "what would you like to know?"
+// to a guest who only said hello. PURE, no model.
 // Early check-in: to anyone who asks. The number: only to a guest with a booking, when the brain has no answer.
 
 import { EARLY_CHECKIN_FROM } from "@/lib/inbox/policies"
@@ -106,6 +107,55 @@ function sharePhone(s: Situation): string | null {
   const shown = showPhone(s.phone)
   return s.said.some((m) => digits(m).includes(digits(shown).slice(-10))) ? null : shown
 }
+
+// ---------------------------------------------------------------- "Hi", "I had a query"
+
+const OPEN_HELLO: Record<Lang, string> = { en: "Hi! How can we help?", hinglish: "Hi! Bataiye, kya help chahiye?", hi: "नमस्ते! बताइए, हम क्या मदद कर सकते हैं?" }
+const OPEN_QUERY: Record<Lang, string> = { en: "Sure, what would you like to know?", hinglish: "Ji bataiye, kya puchna hai?", hi: "जी बताइए, क्या पूछना है?" }
+
+const HELLO = /^(h+i+|h+e+y+|hell?o+|hlo+|hlw|namaste|namaskar|नमस्ते|good (morning|afternoon|evening))\b|^(नमस्ते|नमस्कार)/
+const POLITE = /^(h+i+|h+e+y+|hell?o+|hlo+|hlw|namaste|namaskar|नमस्ते|नमस्कार|good|morning|afternoon|evening|there|sir|ma'?am|madam|ji|team|bhai|bro|dear)$/
+const THANKS = /^(o+k+|okay+|k|thanks?|thank|thankyou|thanku|thx|ty|you|u|so|much|sure|great|alright|cool|fine|nice|perfect|noted|got|it|done|yes|ya|yeah|haan|theek|thik|hai|very|a|lot)$/
+/** The whole line, after any greeting, only says that a question is coming. */
+const QUERY = new RegExp(
+  "^((i|we|i've|we've|i'd|ive) )?(just |actually |also )?((have|had|got|have got|am having) )?((a|an|one|1|some|few|a few|another) )?(small |quick |more |other )?(query|queries|questions?|doubts?)( here| please| pls| to ask| for you| sir| ma'?am)*$" +
+  "|^((i|we) )?(just |actually |also )?(want|wanted|need|needed|have|had|would like) to (ask|know|enquire|inquire)( you)?( (something|one thing|a thing|a question|a query|few things|some things))?$" +
+  "|^(can|could|may) (i|we) (please )?ask( you)?( (something|one thing|a question|a query))?$" +
+  "|^(mujhe |mujhko |muje )?(ek |kuch |kuchh )(baat |sawal |question |query |cheez )?(hai|tha|thi|(pu|poo)ch?h?(na|ni) (hai|tha|thi|h)|pooch sakt[ae] h(ai|u|oon))$")
+
+const wordsOf = (line: string) => line.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{M}\p{N}']+/gu) ?? []
+
+/**
+ * Null unless everything the guest wrote since our last message is a greeting, a thank you, or "I have a question", and the
+ * last line is not just a thank you. One line about anything else (a photo, a name, a real question) and this is not the case.
+ */
+export function onlyOpens(text: string): "hello" | "query" | null {
+  let kind: "hello" | "query" | null = null
+  let last = false
+  for (const line of text.split("\n").filter((l) => l.trim())) {
+    const words = wordsOf(line)
+    if (!words.length) { if (/\?/.test(line)) return null; continue }
+    const from = words.findIndex((w) => !POLITE.test(w))
+    if (from < 0) { last = HELLO.test(words.join(" ")); if (last) kind ??= "hello" }
+    // "Okay thanks, hey I had a query" in one line: the thanks are skipped too.
+    else {
+      const rest = words.slice(words.findIndex((w) => !POLITE.test(w) && !THANKS.test(w)))
+      if (QUERY.test(words.slice(from).join(" ")) || (words.some((w) => !THANKS.test(w) && !POLITE.test(w)) && QUERY.test(rest.join(" ")))) { kind = "query"; last = true }
+      else if (words.every((w) => THANKS.test(w) || POLITE.test(w))) last = false
+      else return null
+    }
+  }
+  return last ? kind : null
+}
+
+/** Asks what they need, once a day per chat. Null: not this case. */
+export function openerReply(s: Situation): string | null {
+  const kind = s.danger ? null : onlyOpens(s.question)
+  if (!kind || s.said.some(isOpenerReply)) return null
+  const lang = langOf(s.question)
+  return (kind === "query" ? OPEN_QUERY : OPEN_HELLO)[lang === "en" && /\b(namaste|namaskar)\b/i.test(s.question) ? "hinglish" : lang]
+}
+export const isOpenerReply = (body: string): boolean => [OPEN_HELLO, OPEN_QUERY].some((o) => Object.values(o).some((line) => body.startsWith(line)))
 
 // ---------------------------------------------------------------- Hostex's own assistant
 

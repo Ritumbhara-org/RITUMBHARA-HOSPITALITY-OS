@@ -35,11 +35,12 @@ For Airbnb, Booking.com and Agoda messages that arrive through Hostex. Four sett
 Off (also when nothing is saved), Watch (writes what it would have sent, sends nothing), Set replies (`FIXED`) and On.
 
 1. The Hostex webhook saves the message, then waits 45 seconds. If the guest writes again or the team answers, it stops.
-2. Two replies in fixed words (`lib/brain/fixed-replies.ts`), no model:
+2. Replies in fixed words (`lib/brain/fixed-replies.ts`), no model:
    - Early check-in, to anyone who asks: any time after 11:45 AM (`EARLY_CHECKIN_FROM`).
    - The property manager's number, to a guest with a confirmed or current booking whose question would be left for the
      team in step 3 or that the brain does not know. Once a day per chat. Never for a possible danger, and never before
      booking: the sites forbid it. Numbers live in `PropertyManagerPhone`, edited on the page. The chat stays unread.
+   - "Hi" or "I had a query" and nothing else: asks what they need, once a day per chat. Not after the stay. The chat stays unread.
 3. Fixed rules (`lib/brain/auto-rules.ts`) leave for the team: money, dates and bookings, keys and codes, early or late times,
    problems, requests for a person, photos, and messages that are not questions.
 4. The brain answers from approved facts only. Here even the guest's own numbers may not be repeated. Someone who has not
