@@ -1,7 +1,7 @@
 // What a unit's brain knows. SERVER-ONLY.
 
 import { prisma } from "@/lib/prisma"
-import { EARLY_CHECKIN_FROM } from "@/lib/inbox/policies"
+import { EARLY_CHECKIN_FROM, LATE_CHECKOUT_UNTIL } from "@/lib/inbox/policies"
 import { holdsCredential, roomSecrets, withoutCredentials, withoutSecrets } from "@/lib/guests/redact"
 import type { Fact } from "./check"
 
@@ -21,6 +21,7 @@ export function recordFacts(unit: UnitForFacts, audience: Audience): Fact[] {
   const facts: (Fact | null)[] = [
     { id: "os-times", topic: "Check-in and check-out times", text: "Check-in is from 1 PM. Check-out is by 10 AM." },
     { id: "os-early", topic: "Early check-in", text: `Early check-in is possible any time after ${EARLY_CHECKIN_FROM}, not before.` },
+    { id: "os-late", topic: "Late check-out", text: `Late check-out is possible any time before ${LATE_CHECKOUT_UNTIL}, not after.` },
     { id: "os-unit", topic: "Visitors and extra guests", text: `${unit.name} is a ${unit.type.toLowerCase()} on floor ${unit.floor}, at ${unit.property.name}, ${unit.property.city}. It sleeps ${unit.capacity}.` },
     address ? { id: "os-address", topic: "Location and directions", text: `Address: ${address}` } : null,
     maps ? { id: "os-map", topic: "Location and directions", text: `Google Maps: ${maps}` } : null,
