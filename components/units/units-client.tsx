@@ -221,11 +221,11 @@ export function UnitsClient({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="grid gap-1.5">
                         <Label htmlFor="gateAccessCode">{tr("Main Gate / Guard Code")}</Label>
-                        <Input id="gateAccessCode" name="gateAccessCode" placeholder={tr("e.g. 299239 or 335429")} className="rounded-xl font-mono" defaultValue={editingUnit?.gateAccessCode || ""} />
+                        <Input id="gateAccessCode" name="gateAccessCode" placeholder={tr("e.g. 123456")} className="rounded-xl font-mono" defaultValue={editingUnit?.gateAccessCode || ""} />
                       </div>
                       <div className="grid gap-1.5">
                         <Label htmlFor="doorLockCode">{tr("Door / Smart Lock PIN")}</Label>
-                        <Input id="doorLockCode" name="doorLockCode" placeholder={tr("e.g. 07121986# or 07121987*")} className="rounded-xl font-mono" defaultValue={editingUnit?.doorLockCode || ""} />
+                        <Input id="doorLockCode" name="doorLockCode" placeholder={tr("e.g. 12345678#")} className="rounded-xl font-mono" defaultValue={editingUnit?.doorLockCode || ""} />
                       </div>
                     </div>
                   </div>
@@ -284,7 +284,7 @@ export function UnitsClient({
                           id="emergencyContacts" 
                           name="emergencyContacts" 
                           rows={3} 
-                          placeholder={tr("e.g. Salim: 9503002629\nElectrician: 9649428190\nManager: 8562884444")} 
+                          placeholder={tr("e.g. Manager: phone number\nElectrician: phone number")} 
                           className="rounded-xl text-xs font-mono leading-relaxed" 
                           defaultValue={editingUnit?.emergencyContacts || ""} 
                         />

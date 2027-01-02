@@ -101,8 +101,8 @@ async function ticket(extra: any = {}) {
 test("a late ticket alerts managers once when two checks run together", { skip }, async () => {
   const t = await ticket()
   await prisma.teamMember.create({ data: { name: "M", role: "MANAGER", department: "Ops", whatsappNumber: "+919000000002", phone: "+919000000002", propertyId: "p1" } })
-  const { checkSlaBreaches } = await import("../lib/events/cron")
-  await together(4, () => checkSlaBreaches())
+  const { runAutomations } = await import("../lib/events/cron")
+  await together(4, () => runAutomations({ env: { TICKET_ALERTS_START_AT: "2026-01-01" } }))
   assert.equal(sent.filter((m) => m.template === "sla_breach_alert").length, 1)
   assert.equal(await prisma.ticketAuditLog.count({ where: { ticketId: t.id, action: "TICKET_ESCALATED" } }), 1)
 })

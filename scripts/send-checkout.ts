@@ -1,5 +1,8 @@
 import { prisma } from '../lib/prisma';
 import { sendWhatsAppMessage } from '../lib/whatsapp/client';
+import { requireGuard } from './lib/guard';
+
+requireGuard({ name: 'send-checkout', effect: 'sends a WhatsApp thank-you for every checkout on one fixed date' });
 
 async function run() {
   const today = new Date('2026-10-07T00:00:00Z');

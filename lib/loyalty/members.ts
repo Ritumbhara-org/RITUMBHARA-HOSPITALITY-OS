@@ -4,6 +4,7 @@ import { randomInt } from "node:crypto"
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { normalizePhoneNumber } from "@/lib/utils/phone"
+import { heldStays } from "./hold"
 import { LoyaltyError, type Tx } from "./ledger"
 import type { OutboxItem } from "./notify"
 import {
@@ -105,13 +106,15 @@ export function memberReservationWhere(m: { phone: string | null; guestId: strin
 // Rolling 6-month qualifying spend: eligible value of completed (checked-out), non-cancelled stays whose check-out
 // falls in (now − 6 months, now].
 export async function qualifyingSpend(db: Db, m: { phone: string | null; guestId: string | null }, now: Date, excludeReservationId?: string): Promise<number> {
-  const rows = await db.reservation.findMany({
+  const stays = await db.reservation.findMany({
     where: {
       AND: [memberReservationWhere(m), { status: "CHECKED_OUT", checkOut: { gt: qualificationWindowStart(now), lte: now } }],
       ...(excludeReservationId ? { NOT: { id: excludeReservationId } } : {}),
     },
-    select: { totalAmount: true, taxAmount: true, refundedAmount: true },
+    select: { id: true, totalAmount: true, taxAmount: true, refundedAmount: true },
   })
+  const held = await heldStays(db, stays.map((r) => r.id))
+  const rows = stays.filter((r) => !held.has(r.id))
   return Math.round(rows.reduce((s, r) => s + eligibleAmount(r), 0) * 100) / 100
 }
 

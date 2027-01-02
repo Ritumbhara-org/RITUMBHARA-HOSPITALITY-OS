@@ -3,7 +3,8 @@ import { sendWhatsAppMessage } from "./client";
 async function runTest() {
   console.log("Initiating Twilio WhatsApp Test...");
 
-  const testPhone = "+918260057716"; // User's verified phone number
+  const testPhone = process.env.TEST_WHATSAPP_PHONE;
+  if (!testPhone) throw new Error("Set TEST_WHATSAPP_PHONE to your own number first.");
   
   const result = await sendWhatsAppMessage(
     testPhone,

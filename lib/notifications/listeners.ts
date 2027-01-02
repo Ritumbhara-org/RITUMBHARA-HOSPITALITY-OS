@@ -2,10 +2,11 @@
 // Registered once from the event bus next to the WhatsApp and housekeeping listeners. Handlers never throw,
 // and none of them sends anything to guests or staff: they only add a row to the admin feed.
 
-import { eventBus, type BookingEventPayload, type PointsRedemptionPayload, type SlaBreachPayload } from "@/lib/events/bus"
+import { eventBus, type BookingEventPayload, type HousekeepingTaskPayload, type TicketEventPayload, type PointsRedemptionPayload, type SlaBreachPayload } from "@/lib/events/bus"
 import { prisma } from "@/lib/prisma"
+import { clearNotificationsAbout } from "./clear"
 import { notifyAdmin } from "./service"
-import { bookingCancelled, bookingCreated, pointsRedeemed, slaBreached, ticketCreated, type BookingFacts } from "./builders"
+import { bookingCancelled, bookingCreated, overdueGroupKey, pointsRedeemed, slaBreached, ticketCreated, type BookingFacts } from "./builders"
 
 async function loadBooking(reservationId: string): Promise<BookingFacts | null> {
   const r = await prisma.reservation.findUnique({
@@ -75,6 +76,17 @@ export function initNotificationListeners() {
       console.error("[Notification Listener Error - SLA_BREACHED]", error)
     }
   })
+
+  // Done: the bell should not keep asking for it.
+  const ticketDone = async (payload: TicketEventPayload) => {
+    if (!["RESOLVED", "VERIFIED", "CLOSED"].includes(payload.status)) return
+    await clearNotificationsAbout([`ticket:${payload.ticketId}`, `sla:${payload.ticketId}`])
+  }
+  eventBus.on<TicketEventPayload>("TICKET_UPDATED", ticketDone)
+  eventBus.on<TicketEventPayload>("TICKET_RESOLVED", ticketDone)
+  eventBus.on<HousekeepingTaskPayload>("HOUSEKEEPING_TASK_COMPLETED", ({ taskId }) =>
+    clearNotificationsAbout([overdueGroupKey(taskId), `housekeeping-unassigned:${taskId}`]),
+  )
 
   // A guest redeemed loyalty points: front desk must deduct the amount from the bill.
   eventBus.on<PointsRedemptionPayload>("POINTS_REDEEMED", async (payload) => {

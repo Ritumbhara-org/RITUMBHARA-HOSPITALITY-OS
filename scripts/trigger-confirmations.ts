@@ -1,6 +1,9 @@
 import { prisma } from "../lib/prisma";
 import { eventBus } from "../lib/events/bus";
 import { initWhatsAppListeners } from "../lib/whatsapp/listeners";
+import { requireGuard } from "./lib/guard";
+
+requireGuard({ name: "trigger-confirmations", effect: "sends a WhatsApp message for every confirmed booking" });
 
 async function run() {
   console.log("Initializing WhatsApp Listeners...");

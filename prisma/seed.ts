@@ -1,4 +1,7 @@
 import { PrismaClient, UnitStatus, TicketCategory, TicketPriority, TicketStatus, ReporterType, HousekeepingTaskType, HousekeepingTaskStatus } from '@prisma/client'
+import { requireGuard } from '../scripts/lib/guard'
+
+requireGuard({ name: 'seed', effect: 'deletes every property, unit, guest, booking, ticket and team member, then adds sample data' })
 
 const prisma = new PrismaClient()
 

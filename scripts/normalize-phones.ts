@@ -1,5 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { normalizePhoneNumber } from '../lib/utils/phone';
+import { requireGuard } from './lib/guard';
+
+requireGuard({ name: 'normalize-phones', effect: 'rewrites the phone numbers of guests and staff, and prints them' });
 
 const prisma = new PrismaClient();
 

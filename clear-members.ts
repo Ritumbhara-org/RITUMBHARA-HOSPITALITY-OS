@@ -1,9 +1,10 @@
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
-async function main() {
-  await prisma.membership.deleteMany();
-  console.log('Deleted memberships');
-}
-main().catch(e => console.error(e)).finally(async () => {
-  await prisma.$disconnect();
-});
+// Deletes every loyalty membership. Local databases only, dry run by default: see scripts/lib/guard.ts.
+import { runGuarded } from "./scripts/lib/guard"
+
+void runGuarded(
+  { name: "clear-members", effect: "deletes every loyalty membership" },
+  {
+    preview: async (prisma) => ({ memberships: await prisma.membership.count() }),
+    apply: (prisma) => prisma.membership.deleteMany(),
+  },
+)

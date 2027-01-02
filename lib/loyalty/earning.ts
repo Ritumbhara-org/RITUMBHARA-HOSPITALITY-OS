@@ -8,6 +8,7 @@
 import { prisma } from "@/lib/prisma"
 import { normalizePhoneNumber } from "@/lib/utils/phone"
 import { postCredit, postDebit, refreshBalanceCache, withMemberLock } from "./ledger"
+import { heldStays } from "./hold"
 import { ensureMembership, firstName, qualifyingSpend, recalcTier } from "./members"
 import { flushOutbox, type OutboxItem } from "./notify"
 import {
@@ -36,6 +37,8 @@ export interface ReconcileResult {
 export async function reconcileReservation(reservationId: string, now = new Date(), opts: { send?: boolean } = {}): Promise<ReconcileResult> {
   const r = await prisma.reservation.findUnique({ where: { id: reservationId }, include: { guest: true, property: { select: { name: true } } } })
   if (!r) return { reservationId, membershipId: null, action: "skipped", points: 0, reason: "not_found" }
+  // Closed late by the stay reconciliation: no points, membership or message until the hold is lifted.
+  if ((await heldStays(prisma, [r.id])).size) return { reservationId, membershipId: null, action: "skipped", points: 0, reason: "held" }
   const phone = normalizePhoneNumber(r.guest.phone)
 
   const cancelled = r.status === "CANCELLED"

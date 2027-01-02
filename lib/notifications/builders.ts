@@ -47,6 +47,8 @@ function day(d: Date): string {
   return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })
 }
 
+export const whatsappGroupKey = (phone: string) => `wa:${digits(shortPhone(phone))}`
+
 /** A guest, lead or unknown number wrote on WhatsApp (staff commands like ACCEPT are not included). */
 export function whatsappMessage(input: { from: string; text: string }): NotificationDraft {
   const phone = shortPhone(input.from)
@@ -56,7 +58,7 @@ export function whatsappMessage(input: { from: string; text: string }): Notifica
     title: `New WhatsApp message · ${phone}`,
     body: clip(input.text, 200) || "(media message)",
     href: "/inbox",
-    groupKey: `wa:${digits(phone)}`,
+    groupKey: whatsappGroupKey(input.from),
   }
 }
 
@@ -138,6 +140,18 @@ export function slaBreached(t: { ticketId: string; description: string; priority
     body: clip(t.description, 200),
     href: "/operations",
     groupKey: `sla:${t.ticketId}`,
+  }
+}
+
+/** Guests whose checkout time has passed but whom nobody has checked out in the OS. At most once a day (lib/events/cron.ts). */
+export function staysNotCheckedOut(count: number): NotificationDraft {
+  return {
+    type: "STAYS_NOT_CHECKED_OUT",
+    severity: "ACTION",
+    title: `${count} ${count === 1 ? "stay is" : "stays are"} past checkout and still checked in`,
+    body: "Confirm which guests have left.",
+    href: "/operations/backlog",
+    groupKey: "stays-not-checked-out",
   }
 }
 

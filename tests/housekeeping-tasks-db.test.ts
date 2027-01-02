@@ -241,7 +241,7 @@ test("Check Out Guest creates one task, and neither a second click nor the sweep
   const leaves = new Date(Date.now() - HOUR)
   await booking("r1", { checkOut: leaves })
   await oldTask()
-  assert.deepEqual(await updateReservationStatus("r1", "CHECKED_OUT"), { success: true })
+  assert.deepEqual(await updateReservationStatus("r1", "CHECKED_OUT"), { success: true, nightsStayClosed: false })
   await updateReservationStatus("r1", "CHECKED_OUT")
   await T.sweepCheckoutTasks()
   const mine = await tasks({ reservationId: "r1" })
@@ -275,7 +275,7 @@ test("a click and a sweep at the same moment create one task", { skip }, async (
 
 // What a click must still do when it creates no task.
 async function clickCreatesNothing(label: string) {
-  assert.deepEqual(await updateReservationStatus("r1", "CHECKED_OUT"), { success: true }, label)
+  assert.deepEqual(await updateReservationStatus("r1", "CHECKED_OUT"), { success: true, nightsStayClosed: false }, label)
   assert.equal((await tasks()).length, 0, label)
   assert.equal((await prisma.reservation.findUnique({ where: { id: "r1" } })).status, "CHECKED_OUT", label)
   assert.equal((await prisma.unit.findUnique({ where: { id: "u1" } })).status, "DIRTY", label)
@@ -342,7 +342,7 @@ test("switching it off keeps existing tasks: none is lost, repeated or restarted
 test("tidying up a long-past booking does not create a stale task", { skip }, async () => {
   process.env.HOUSEKEEPING_START_AT = "2026-01-01" // so that only the 2-day limit can stop it
   await booking("r1", { checkOut: new Date(Date.now() - 5 * DAY) })
-  assert.deepEqual(await updateReservationStatus("r1", "CHECKED_OUT"), { success: true })
+  assert.deepEqual(await updateReservationStatus("r1", "CHECKED_OUT"), { success: true, nightsStayClosed: false })
   assert.equal((await tasks()).length, 0)
   assert.deepEqual(await T.ensureCheckoutTask("r1"), { outcome: "skipped", reason: "too_old" })
 })

@@ -1,18 +1,10 @@
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+// Sets every DIRTY room to AVAILABLE, cleaned or not. Local databases only, dry run by default: see scripts/lib/guard.ts.
+import { runGuarded } from "./lib/guard"
 
-async function main() {
-  const result = await prisma.unit.updateMany({
-    where: {
-      status: 'DIRTY'
-    },
-    data: {
-      status: 'AVAILABLE'
-    }
-  });
-  console.log(`Successfully updated ${result.count} rooms from DIRTY to AVAILABLE.`);
-}
-
-main()
-  .catch(console.error)
-  .finally(() => prisma.$disconnect());
+void runGuarded(
+  { name: "fix-dirty-rooms", effect: "sets every DIRTY room to AVAILABLE" },
+  {
+    preview: async (prisma) => ({ dirtyRooms: await prisma.unit.count({ where: { status: "DIRTY" } }) }),
+    apply: (prisma) => prisma.unit.updateMany({ where: { status: "DIRTY" }, data: { status: "AVAILABLE" } }),
+  },
+)

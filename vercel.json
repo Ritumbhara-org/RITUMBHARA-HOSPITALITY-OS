@@ -4,6 +4,14 @@
   ],
   "crons": [
     {
+      "path": "/api/cron/automations",
+      "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/automations",
+      "schedule": "30 8 * * *"
+    },
+    {
       "path": "/api/cron/loyalty",
       "schedule": "35 3 * * *"
     },

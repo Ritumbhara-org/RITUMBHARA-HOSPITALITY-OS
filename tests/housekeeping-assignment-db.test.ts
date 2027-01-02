@@ -378,7 +378,7 @@ test("cancelling in the OS removes the unstarted task at once, even with the fea
   await booking("r1", "wonder-1")
   await T.ensureCheckoutTask("r1", NOW)
   delete process.env.HOUSEKEEPING_START_AT
-  assert.deepEqual(await updateReservationStatus("r1", "CANCELLED"), { success: true })
+  assert.deepEqual(await updateReservationStatus("r1", "CANCELLED"), { success: true, nightsStayClosed: false })
   assert.equal(await taskOf("r1"), null)
   assert.deepEqual(whatsapp, [])
 })
@@ -534,7 +534,7 @@ for (const [who, run] of Object.entries(ASSIGNERS)) {
       assert.equal((await prisma.reservation.findUnique({ where: { id: "r1" } })).status, "CHECKED_IN")
     })
     assert.deepEqual(await assigning, who === "round robin" ? "assigned" : { success: true })
-    assert.deepEqual(await cancelling, { success: true })
+    assert.deepEqual(await cancelling, { success: true, nightsStayClosed: false })
     assert.equal(await taskOf("r1"), null)
   })
 }

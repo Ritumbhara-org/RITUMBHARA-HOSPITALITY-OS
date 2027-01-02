@@ -26,7 +26,7 @@ const prismaRecorder = {
   whatsAppMessage: { deleteMany: async () => { work.push("prisma.whatsAppMessage.deleteMany"); return { count: 0 } } },
 }
 mock.module(mod("lib/prisma.ts"), { namedExports: { prisma: prismaRecorder }, defaultExport: prismaRecorder })
-mock.module(mod("lib/events/cron.ts"), { namedExports: { processDailyAutomations: record("processDailyAutomations", { ok: 1 }), checkSlaBreaches: record("checkSlaBreaches") } })
+mock.module(mod("lib/events/cron.ts"), { namedExports: { runAutomations: record("runAutomations", { status: "done" }) } })
 mock.module(mod("lib/reservations/auto-status.ts"), { namedExports: { processAutoCheckinCheckout: record("processAutoCheckinCheckout") } })
 mock.module(mod("lib/operations/reminders.ts"), { namedExports: { processTeamReminders: record("processTeamReminders") } })
 mock.module(mod("lib/operations/round-robin.ts"), { namedExports: { assignTicketRoundRobin: record("assignTicketRoundRobin") } })
@@ -134,7 +134,7 @@ test("an admin browser session alone cannot run cron jobs", async () => {
 test("with the correct secret each cron route runs its job as before", async () => {
   const auth = { authorization: "Bearer " + SECRET }
   const expected: Record<string, string[]> = {
-    automations: ["processDailyAutomations", "checkSlaBreaches"],
+    automations: ["runAutomations"],
     cleanup: ["prisma.whatsAppMessage.deleteMany"],
     "escalate-tickets": ["prisma.ticket.findMany"],
     housekeeping: ["sweepCheckoutTasks", "alertOverdueTasks"],
@@ -252,4 +252,17 @@ test("no client code references the cron secret", () => {
   walk(path.join(root, "app"))
   walk(path.join(root, "components"))
   assert.deepEqual(offenders, [])
+})
+
+// ---------- schedules ----------
+
+test("every Vercel schedule points at a real cron route and runs at most once a day, as the Hobby plan requires", () => {
+  const { crons } = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8")) as { crons: { path: string; schedule: string }[] }
+  for (const c of crons) {
+    const route = path.join(root, "app", c.path.split("?")[0], "route.ts")
+    assert.ok(fs.existsSync(route), c.path)
+    assert.match(fs.readFileSync(route, "utf8"), /cronGuard\(/, c.path)
+    assert.match(c.schedule, /^\d+ \d+ /, c.path)
+  }
+  assert.equal(crons.filter((c) => c.path === "/api/cron/automations").length, 2)
 })

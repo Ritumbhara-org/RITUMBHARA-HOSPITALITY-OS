@@ -1,4 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import { requireGuard } from './lib/guard';
+
+requireGuard({ name: 'seed-locations', effect: 'adds or overwrites the properties and units on its fixed list' });
 
 const prisma = new PrismaClient();
 

@@ -1,0 +1,12 @@
+[
+  {
+    "propertySlug": "example-property",
+    "unitIdentifier": "101",
+    "gateAccessCode": "<gate code>",
+    "doorLockCode": "<door code>",
+    "checkInGuide": "How to reach the unit and get in.",
+    "checkOutGuide": "What to do before leaving.",
+    "googleMapsUrl": "https://maps.google.com/",
+    "emergencyContacts": "Manager: <phone number>"
+  }
+]
