@@ -6,7 +6,7 @@ import { EARLY_CHECKIN_FROM, LATE_CHECKOUT_UNTIL } from "@/lib/inbox/policies"
 import { assessByRules, problemSigns } from "@/lib/safety/detect"
 import { ASKS, holdsContact, leftFor } from "./auto-rules"
 
-type Lang = "en" | "hinglish" | "hi"
+export type Lang = "en" | "hinglish" | "hi"
 
 const HINGLISH = /\b(kya|hai|hain|ho|hoga|hogi|jayega|jaega|jayegi|sakta|sakte|skta|skte|chahiye|chaiye|mil(ega|egi|ta)|ka|ki|ke|ko|me|mein|se|par|pe|hum|hume|hme|mujhe|muje|muja|aap|aapka|nahi|nhi|kab|kahan|kaha|kaise|kitna|kitne|baje|subah|jaldi|abhi|kal|aaj|karna|krna|karo|batao|bataiye|bhai|ji)\b/gi
 /** Two everyday Hindi words, or one in a very short message: "no" and "me" alone are English too. */
@@ -26,18 +26,18 @@ export const LATE: Record<Lang, string> = {
   hinglish: `Check-out 10 AM ka hai, par aaram se, ${LATE_CHECKOUT_UNTIL} se pehle kabhi bhi kar sakte hain.`,
   hi: `चेक-आउट सुबह 10 बजे का है, पर आराम से, ${LATE_CHECKOUT_UNTIL.replace(/ AM$/, "")} बजे से पहले कभी भी कर सकते हैं।`,
 }
-const SORRY: Record<Lang, string> = { en: "So sorry about this! ", hinglish: "Iske liye bahut sorry! ", hi: "इसके लिए माफ़ी चाहते हैं। " }
+export const SORRY: Record<Lang, string> = { en: "So sorry about this! ", hinglish: "Iske liye bahut sorry! ", hi: "इसके लिए माफ़ी चाहते हैं। " }
 const URGENT: Record<Lang, (phone: string) => string> = {
   en: (p) => `Please call our property manager on ${p} right away. If anyone is in danger, call 112 first.`,
   hinglish: (p) => `Please abhi hamare property manager ko ${p} par call kijiye. Agar koi khatre mein hai toh pehle 112 par call kijiye.`,
   hi: (p) => `कृपया अभी हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल करें। अगर कोई खतरे में है तो पहले 112 पर कॉल करें।`,
 }
-const MANAGER: Record<Lang, (phone: string) => string> = {
+export const MANAGER: Record<Lang, (phone: string) => string> = {
   en: (p) => `For this, just give our property manager a call on ${p}. They'll help you out.`,
   hinglish: (p) => `Iske liye hamare property manager ko ${p} par call kar lijiye, woh help kar denge.`,
   hi: (p) => `इसके लिए हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल कर लीजिए, वे मदद कर देंगे।`,
 }
-const REST: Record<Lang, (phone: string) => string> = {
+export const REST: Record<Lang, (phone: string) => string> = {
   en: (p) => `For the rest, just give our property manager a call on ${p}.`,
   hinglish: (p) => `Baaki ke liye hamare property manager ko ${p} par call kar lijiye.`,
   hi: (p) => `बाकी के लिए हमारे प्रॉपर्टी मैनेजर को ${p} पर कॉल कर लीजिए।`,
@@ -114,6 +114,12 @@ export interface Situation {
   place?: { name: string; address: string; map: string } | null
   /** The booked unit's own access details. Null unless the booking is confirmed and check-out has not passed. */
   room?: Room | null
+  /** Approved facts for guests, closest first: this unit, its property, all units. */
+  facts?: { text: string }[]
+  /** How many guests the unit is for. */
+  sleeps?: number | null
+  /** The unit's check-out note, to say what to do with the keys. */
+  keysOut?: string | null
 }
 export interface Room { name: string; /** Ready to send. Null when something is not saved. */ wifi: string | null; entry: string | null }
 
@@ -163,7 +169,7 @@ export function managerReply(s: Situation): string | null {
 }
 
 /** Booking sites allow a phone number only once a booking is confirmed. Never twice in a day. */
-function sharePhone(s: Situation): string | null {
+export function sharePhone(s: Situation): string | null {
   if (!s.booked || !s.phone) return null
   const shown = showPhone(s.phone)
   return s.said.some((m) => digits(m).includes(digits(shown).slice(-10))) ? null : shown
@@ -215,11 +221,13 @@ export function asksAccess(text: string): { wifi: boolean; entry: boolean } {
 }
 
 /** They name another room: the booking linked here may be the wrong one, and its codes open somebody else's door. */
-const otherRoom = (text: string, unit: string): boolean => {
+export const otherRoom = (text: string, unit: string): boolean => {
   const own = new Set(unit.match(/\d+/g) ?? [])
   return (text.match(/\b(room|flat|studio|unit|apartment|apt|villa|penthouse)\D{0,6}(\d{2,4})\b/gi) ?? []).some((m) => !own.has(m.match(/\d+/)![0]))
 }
 
+export const addressLine = (lang: Lang, p: NonNullable<Situation["place"]>) => `${ADDRESS[lang]} ${p.name}, ${p.address}\nMap: ${p.map}`
+export const entryLine = (lang: Lang, entry: string) => `${ENTRY_LINE[lang]}\n${entry}`
 const WIFI_LINE: Record<Lang, string> = { en: "Here's the Wi-Fi:", hinglish: "Wi-Fi yeh raha:", hi: "वाई-फ़ाई यह है:" }
 const ENTRY_LINE: Record<Lang, string> = { en: "Here's how to get in:", hinglish: "Andar aane ke liye:", hi: "अंदर आने के लिए:" }
 

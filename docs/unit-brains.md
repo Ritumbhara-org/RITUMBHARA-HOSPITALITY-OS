@@ -36,6 +36,11 @@ Off (also when nothing is saved), Watch (writes what it would have sent, sends n
 
 1. The Hostex webhook saves the message, then waits 45 seconds. If the guest writes again or the team answers, it stops.
 2. Replies in fixed words (`lib/brain/fixed-replies.ts`), no model:
+   - What we already know (`lib/brain/known-replies.ts`), before everything below: check-in and check-out times, late arrival, flat number, self check-in, where to leave keys,
+     unmarried couples, local guests, IDs, open dates, and questions an approved fact answers (parking, kitchen, pets, distance). Each part of a message is answered in one reply; the
+     manager's number (booked) or "our team will reply" (not booked) covers the rest. Facts are sent in their own words, so correct the fact to correct the reply. Facts are in English, so
+     Hindi and Hinglish questions about the place still go to step 4. Nothing for a possible danger, and nothing already said that day.
+     A guest who asks for towels or bedsheets before arriving is told it will be done: the chat stays unread, so someone must do it.
    - Early check-in, to anyone who asks: any time after 11:45 AM (`EARLY_CHECKIN_FROM`). Late check-out the same way: any time before 10:30 AM (`LATE_CHECKOUT_UNTIL`).
    - Wi-Fi, gate and door codes, and how to get in, when a guest with a confirmed booking asks (`detailsReply`). Read from the
      booked unit, never through the model, and hidden in our log. Not after check-out time, not when the booking is cancelled, not when they name another room.
