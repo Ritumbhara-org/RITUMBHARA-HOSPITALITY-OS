@@ -15,8 +15,8 @@ import { LEFT_TEXT, type Mode } from "@/lib/brain/auto-rules"
 const MODES: { mode: Mode; label: string; text: string }[] = [
   { mode: "OFF", label: "Off", text: "Your team answers everything." },
   { mode: "WATCH", label: "Watch", text: "Writes what it would have sent and lists it here. Nothing goes to guests." },
-  { mode: "FIXED", label: "Two replies", text: "Sends only two replies by itself: early check-in any time after 11:45 AM, and the property manager's number when a guest with a booking asks something the brain can't answer. Everything else is only written here." },
-  { mode: "ON", label: "On", text: "Sends the two replies, and answers simple questions from your approved facts. Everything else is left for your team." },
+  { mode: "FIXED", label: "Set replies", text: "Sends only these by itself: early check-in any time after 11:45 AM, how far places are, and the property manager's number when a guest with a booking asks something the brain can't answer. Everything else is only written here." },
+  { mode: "ON", label: "On", text: "Sends the set replies, and answers simple questions from your approved facts. Everything else is left for your team." },
 ]
 const OFFLINE = { ok: false as const, error: "Couldn't reach the OS. Check your connection." }
 const when = (iso: string) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso))

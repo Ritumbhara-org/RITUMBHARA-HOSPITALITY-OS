@@ -1,0 +1,69 @@
+// Distances from Google Maps: what is asked, what is said, and every doubt ending in silence. Invented places and answers.
+import { test, mock, before, beforeEach } from "node:test"
+import assert from "node:assert/strict"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { asksDistance, distanceReply, pointInLink, sameplace, saidByGuest } from "../lib/maps/distance-rules"
+import { leftFor } from "../lib/brain/auto-rules"
+
+test("distance questions are recognised, and are not taken for money questions", () => {
+  for (const q of ["How far is the fort?", "What is the distance from City Park", "how much distance is it from the station?", "fort kitni door hai", "How long does it take to reach the airport?"]) assert.ok(asksDistance(q), q)
+  for (const q of ["How long is check-in open?", "Is the door locked?", "Is there parking nearby?"]) assert.ok(!asksDistance(q), q)
+  assert.equal(leftFor("how much distance is it from the station?"), null)
+})
+
+test("only the guest's own words, and only a match, count as the place", () => {
+  assert.ok(saidByGuest("hawa Mahal", "How far is Hawa mahal?"))
+  assert.ok(!saidByGuest("Hawa Mahal Jaipur", "How far is Hawa mahal?"))
+  assert.ok(sameplace("JECC", "Jaipur Exhibition & Convention Centre"))
+  assert.ok(sameplace("hawa mahal jaipur", "Hawa Mahal"))
+  assert.ok(!sameplace("blue lagoon", "Central Bakery"))
+  assert.ok(!sameplace("lake view jaipur", "Jaipur Junction"))
+  assert.deepEqual(pointInLink("https://www.google.com/maps/place/X/@1,2/data=!3d26.5!4d75.25!16s"), { lat: 26.5, lng: 75.25 })
+  assert.equal(pointInLink("https://maps.app.goo.gl/abc"), null)
+})
+
+test("the reply in the guest's language, rounded, with its source", () => {
+  const leg = { name: "Old Fort", metres: 18_640, seconds: 2_530 }
+  assert.equal(distanceReply([leg], "How far is old fort?"), "Old Fort is about 19 km from us, around 40 min by car. This is from Google Maps, traffic can change it.")
+  assert.match(distanceReply([leg], "old fort kitni door hai"), /lagbhag 19 km hai/)
+  assert.match(distanceReply([{ name: "Lake", metres: 92_000, seconds: 7_500 }], "How far is the lake?"), /92 km from us, around 2 hr 5 min/)
+  assert.match(distanceReply([{ name: "Park", metres: 400, seconds: 60 }], "How far is the park?"), /less than 1 km/)
+})
+
+const s = { calls: [] as { url: string; body: Record<string, unknown> }[], place: "Old Fort", metres: 18_640, status: 200, point: true }
+let maps: typeof import("../lib/maps/distance")
+const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, ".."), p)).href
+before(async () => {
+  mock.module(mod("lib/prisma.ts"), { namedExports: { prisma: { unit: { findUnique: async () => ({ googleMapsUrl: null, property: { googleMapsUrl: null, hkLocations: s.point ? [{ latitude: 26.5, longitude: 75.5 }] : [] } }) } } } })
+  mock.method(globalThis, "fetch", async (url: string, init: { body: string }) => {
+    s.calls.push({ url, body: JSON.parse(init.body) })
+    const body = url.includes("searchText") ? { places: s.place ? [{ displayName: { text: s.place }, location: { latitude: 26.6, longitude: 75.6 } }] : [] } : { routes: [{ distanceMeters: s.metres, duration: "2530s" }] }
+    return new Response(JSON.stringify(body), { status: s.status })
+  })
+  mock.method(console, "error", () => {})
+  maps = await import("../lib/maps/distance")
+})
+beforeEach(() => { Object.assign(s, { calls: [], place: "Old Fort", metres: 18_640, status: 200, point: true }); process.env.GOOGLE_MAPS_API_KEY = "test" })
+const run = (q = "How far is old fort?", got: object = { places: ["old fort"], onlyDistance: true }) => maps.distanceAnswer("u1", q, async () => got)
+
+test("looks the place up near the property and measures from it", async () => {
+  assert.match((await run())!, /^Old Fort is about 19 km/)
+  assert.equal(s.calls.length, 2)
+  assert.match(JSON.stringify(s.calls[1].body), /26\.5.*26\.6/)
+})
+
+test("silent on every doubt", async () => {
+  const none = async (why: string, set: () => void, q?: string, got?: object) => { Object.assign(s, { calls: [], place: "Old Fort", metres: 18_640, status: 200, point: true }); set(); assert.equal(await run(q, got), null, why) }
+  await none("no place named", () => {}, undefined, { places: [], onlyDistance: true })
+  await none("more was asked", () => {}, undefined, { places: ["old fort"], onlyDistance: false })
+  await none("a place the guest did not write", () => {}, undefined, { places: ["Red Palace"], onlyDistance: true })
+  assert.equal(s.calls.length, 0)
+  await none("found something else", () => { s.place = "Central Bakery" })
+  await none("nothing found", () => { s.place = "" })
+  await none("too far", () => { s.metres = 900_000 })
+  await none("maps refused", () => { s.status = 403 })
+  await none("no point for the property", () => { s.point = false })
+  await none("no key", () => { delete process.env.GOOGLE_MAPS_API_KEY })
+  assert.equal(s.calls.length, 0)
+})

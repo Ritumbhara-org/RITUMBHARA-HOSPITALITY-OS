@@ -577,6 +577,12 @@ async function draftFromBrain(thread: InboxThread): Promise<{ draft: string; not
     channelNote: channel !== "WHATSAPP" && channel !== "INSTAGRAM" ? OTA_NOTE : "",
   });
   if (answer.outcome === "ANSWERED") return { draft: answer.reply, note: `From ${row.unit.name}'s facts: ${[...new Set(answer.used.map((f) => f.topic))].join(", ")}. Read it before sending.` };
+  if (answer.outcome === "NOT_KNOWN") {
+    const question = open.map((m) => m.body).join("\n");
+    const { asksDistance } = await import("@/lib/maps/distance-rules");
+    const live = asksDistance(question) ? await (await import("@/lib/maps/distance")).distanceAnswer(row.unit.id, question) : null;
+    if (live) return { draft: live, note: "Looked up on Google Maps just now. Read it before sending." };
+  }
   if (answer.outcome === "NOT_KNOWN") return { draft: answer.reply, note: `${row.unit.name}'s brain doesn't know this. Answer it yourself, or teach it on the Unit Brains page.` };
   if (answer.outcome === "HELD") return { draft: "", note: "This may be a safety matter. Call the guest instead of sending an AI reply." };
   return null;

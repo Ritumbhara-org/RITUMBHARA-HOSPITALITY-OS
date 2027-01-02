@@ -50,7 +50,7 @@ const PLACE = /\b(floor|bhk|bed ?rooms?|private|shared|whole (flat|place|apartme
 export function leftFor(text: string): Left | null {
   const t = text.trim()
   const topic = topicOf(t)
-  const about = FACILITY.includes(topic) ? t.replace(/\bavailable\b/gi, " ") : t
+  const about = (FACILITY.includes(topic) ? t.replace(/\bavailable\b/gi, " ") : t).replace(/\bhow much (?=distance\b)/gi, "")
   for (const [why, rule] of RULES) {
     if (!rule.test(about)) continue
     if (why === "access" && /\b(how far|distance|kitni door|kitna door)\b/i.test(t) && !/\b(code|password|key|keys|lock|guard|enter|entry|location|address)\b/i.test(t)) continue
