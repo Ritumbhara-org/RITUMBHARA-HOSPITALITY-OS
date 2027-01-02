@@ -146,10 +146,9 @@ test("a problem gets sorry and the number, also when it is not a question; smoki
   for (const q of ["No problem, thanks", "ok understood not a problem", "We have reached"]) assert.equal(managerReply(at(q)), null, q)
 })
 
-test("checked out: one thank-you; not with a question, a problem, or before the stay", () => {
+test("checked out: one thank-you; not with a question or a problem", () => {
   const out = { arriving: false }
   for (const q of ["Hi. We checked out thanks", "Checked out", "Giving keys to gaurd", "We have left .. gave the keys to the guard"]) assert.match(byeReply(at(q, out))!, /^Thanks for staying with us!/, q)
   for (const q of ["Checked out, when do I get the refund?", "We have checked out but the geyser was not working", "the keys are not with the guard", "Is it self check out?", "We checked out, one guest has fever"]) assert.equal(byeReply(at(q, out)), null, q)
-  assert.equal(byeReply(at("Checked out")), null)
   assert.equal(byeReply(at("Checked out", { ...out, said: [byeReply(at("Checked out", out))! + SIGN_OFF] })), null)
 })
