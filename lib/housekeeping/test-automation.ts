@@ -1,5 +1,8 @@
 import { eventBus } from "@/lib/events/bus";
 import { prisma } from "@/lib/prisma";
+import { requireGuard } from "../../scripts/lib/guard";
+
+requireGuard({ name: "test-automation", effect: "changes a room, may add a booking, and sends the checkout event for a guest" });
 
 async function runTest() {
   console.log("Initiating Housekeeping Automation Test...");

@@ -58,6 +58,8 @@ test("each risky script stops before connecting when pointed at a remote databas
     ["clear-members.ts", "clear-members"], ["scripts/clean-db.ts", "clean-db"], ["scripts/fix-dirty-rooms.ts", "fix-dirty-rooms"],
     ["scripts/cleanup-locations.ts", "cleanup-locations"], ["scripts/send-booking-confirmations.ts", "send-booking-confirmations"],
     ["scripts/trigger-confirmations.ts", "trigger-confirmations"], ["scripts/send-checkout.ts", "send-checkout"], ["prisma/seed.ts", "seed"],
+    ["scripts/fix-units.ts", "fix-units"], ["scripts/seed-locations.ts", "seed-locations"], ["seed-maps.ts", "seed-maps"],
+    ["scripts/normalize-phones.ts", "normalize-phones"], ["lib/housekeeping/test-automation.ts", "test-automation"],
   ]
   for (const [file, name] of scripts) {
     // .invalid never resolves, so a script that tried to connect would say so.
@@ -68,10 +70,18 @@ test("each risky script stops before connecting when pointed at a remote databas
   }
 })
 
-test("no script deletes or updates many rows without the gate", () => {
-  const files = ["check-db.ts", "clear-members.ts", "prisma/seed.ts", ...fs.readdirSync(path.join(root, "scripts")).filter((f) => f.endsWith(".ts")).map((f) => "scripts/" + f)]
-  for (const f of files) {
+test("no script writes to the database, emits an event or sends without the gate", () => {
+  const list = (dir: string) => fs.readdirSync(path.join(root, dir)).filter((f) => f.endsWith(".ts")).map((f) => path.join(dir, f))
+  const files = [...list("."), ...list("scripts"), "prisma/seed.ts", "lib/housekeeping/test-automation.ts"]
+  // Links a room to its Hostex listing. Has its own dry run, and --set and --unset change one named room each.
+  const exempt = ["scripts/hostex-map.ts"]
+  const writes = /\w\.\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|eventBus\.emit|sendWhatsAppMessage\(/
+  let checked = 0
+  for (const f of files.filter((f) => !exempt.includes(f))) {
     const s = fs.readFileSync(path.join(root, f), "utf8")
-    if (/\.(deleteMany|updateMany)\(|sendWhatsAppMessage\(/.test(s)) assert.match(s, /runGuarded\(|requireGuard\(/, f)
+    if (!writes.test(s)) continue
+    checked++
+    assert.match(s, /runGuarded\(|requireGuard\(/, f)
   }
+  assert.ok(checked >= 14, `only ${checked} scripts found`)
 })

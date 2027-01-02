@@ -1,6 +1,6 @@
 # Running scripts safely
 
-Every script that deletes, overwrites or sends goes through `scripts/lib/guard.ts`.
+Every script that deletes, overwrites or sends goes through `scripts/lib/guard.ts`. Two exceptions: `hostex-map.ts` links rooms to Hostex listings and has its own dry run, and `test-whatsapp.ts` sends one test message to the number in `TEST_WHATSAPP_PHONE`.
 
 | | What you type |
 |---|---|

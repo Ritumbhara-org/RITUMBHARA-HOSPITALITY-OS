@@ -1,4 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import { requireGuard } from './scripts/lib/guard';
+
+requireGuard({ name: 'seed-maps', effect: 'overwrites the map link of every property' });
 
 const prisma = new PrismaClient();
 

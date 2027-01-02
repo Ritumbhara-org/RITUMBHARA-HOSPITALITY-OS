@@ -1,4 +1,8 @@
 import { PrismaClient } from '@prisma/client';
+import { requireGuard } from './lib/guard';
+
+requireGuard({ name: 'fix-units', effect: 'sets every room with a checked-in booking to OCCUPIED' });
+
 const prisma = new PrismaClient();
 
 async function fixUnitStatus() {

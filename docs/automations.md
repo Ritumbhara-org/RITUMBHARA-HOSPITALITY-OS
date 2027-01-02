@@ -23,8 +23,10 @@ Arrival instructions also go out when a booking for today or tomorrow comes in (
 
 ## Schedule
 
-- `vercel.json` runs it twice a day: 07:30 to 08:29 IST (checkout) and 14:00 to 14:59 IST (the rest). Vercel Hobby allows one run a day per entry, at any minute of the hour.
+- `vercel.json` runs it twice a day: about 07:30 to 08:30 IST (checkout) and 13:30 to 15:00 IST (the rest). Vercel Hobby allows one run a day per entry and does not keep to the minute.
 - Ticket deadlines need more than that. Add a job on cron-job.org: every 15 minutes, `Authorization: Bearer <CRON_SECRET>`. Running both is safe.
+
+Vercel reads a changed setting only in a new deployment: **redeploy after switching anything on or off**.
 
 To check before switching on: call it with `?dryRun=1`. It returns the counts and writes nothing.
 
