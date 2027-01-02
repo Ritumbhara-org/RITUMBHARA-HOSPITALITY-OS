@@ -24,7 +24,9 @@ export const DAILY_LIMIT = 5
 export const WAIT_MS = 45_000
 /** A host message this recent means a person is probably in the chat. */
 export const TEAM_QUIET_MS = 10 * 60_000
-export const SIGN_OFF = "\n\n(Automated reply. Ask for our team any time.)"
+export const SIGN_OFF = "\n\n(Auto reply. Our team is here too if you need them.)"
+/** The line used until 2 January 2027 still counts, so an older reply in a chat is not taken for the team's. */
+export const isOurs = (body: string) => body.endsWith(SIGN_OFF.trim()) || body.endsWith("(Automated reply. Ask for our team any time.)")
 
 const RULES: [Left, RegExp][] = [
   ["attachment", /\(attachment\b/i],

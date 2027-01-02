@@ -4,6 +4,8 @@ import { WINDOW_CLOSED_MESSAGE } from "@/lib/whatsapp/meta/window";
 import { normalizePhoneNumber } from "@/lib/utils/phone";
 import { CHANNELS, type InboxChannelId } from "./channels";
 import { EARLY_CHECKIN_POLICY } from "./policies";
+import { istDay } from "@/lib/hostex/map";
+import { VOICE, asksStayPrice, priceReply } from "./voice";
 import { sendEmailReply, gmailBridgeConfigured, resendConfigured, sendViaGmailBridge } from "./email-send";
 import { getInstagramSendConfig } from "@/lib/instagram/config";
 import { describeInstagramError, sendInstagramText } from "@/lib/instagram/send";
@@ -516,6 +518,9 @@ export async function draftReply(key: string): Promise<ActionResult<{ draft: str
   if (!thread || thread.messages.length === 0) return { success: false, error: "Nothing to reply to yet." };
   if (!process.env.GROQ_API_KEY) return { success: false, error: "AI drafts need GROQ_API_KEY." };
 
+  const price = priceDraft(thread);
+  if (price) return { success: true, data: { draft: price } };
+
   // A linked unit answers from its own approved facts (lib/brain). Anything else keeps the general draft below.
   const fromBrain = await draftFromBrain(thread);
   if (fromBrain) return { success: true, data: fromBrain };
@@ -538,11 +543,12 @@ export async function draftReply(key: string): Promise<ActionResult<{ draft: str
           role: "system",
           content:
             `You reply to guests for Ritumbhara Hospitality on ${CHANNELS[thread.conversation.channel].label}. ` +
-            "Write a short, warm, professional reply (max 3 sentences). Use only facts from the booking details and conversation. " +
+            "Use only facts from the booking details and conversation. " +
             "Never invent prices, codes or policies. No placeholders like [Name]. No quotes around the reply. " +
             EARLY_CHECKIN_POLICY +
             (thread.conversation.channel === "INSTAGRAM" ? " Keep it under 900 characters." : "") +
-            (thread.conversation.channel !== "WHATSAPP" && thread.conversation.channel !== "INSTAGRAM" ? " Do not share phone numbers, emails or links: OTA rules forbid it before check-in." : ""),
+            (thread.conversation.channel !== "WHATSAPP" && thread.conversation.channel !== "INSTAGRAM" ? " Do not share phone numbers, emails or links: OTA rules forbid it before check-in." : "") +
+            `\n\n${VOICE}`,
         },
         { role: "user", content: `${booking}\n\nConversation:\n${history}\n\nWrite the next Host reply:` },
       ],
@@ -554,6 +560,16 @@ export async function draftReply(key: string): Promise<ActionResult<{ draft: str
 }
 
 const OTA_NOTE = " Do not share phone numbers, emails or links: OTA rules forbid it before check-in.";
+
+/** "Price?" without a current booking: the listing shows it. Null for anything else. */
+function priceDraft(thread: InboxThread): string | null {
+  const booking = thread.conversation.reservation;
+  if (booking && ["CONFIRMED", "CHECKED_IN"].includes(booking.status) && istDay(new Date(booking.checkOut)) >= istDay(new Date())) return null;
+  const after = thread.messages.map((m) => m.direction).lastIndexOf("OUTBOUND");
+  const open = thread.messages.slice(after + 1);
+  const question = open.map((m) => m.body).join("\n");
+  return open.length && asksStayPrice(question, after >= 0) ? priceReply(thread.conversation.channel, question, open[open.length - 1].id) : null;
+}
 
 /** Null when no unit is linked, or the unit has no approved facts yet. */
 async function draftFromBrain(thread: InboxThread): Promise<{ draft: string; note?: string } | null> {

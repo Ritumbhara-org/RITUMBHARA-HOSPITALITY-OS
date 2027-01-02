@@ -12,12 +12,17 @@ export const QUICK_REPLIES: QuickReply[] = [
   {
     id: "thanks",
     label: "Thanks for booking",
-    text: "Hi {guest}, thank you for booking {unit}! We're looking forward to hosting you on {checkIn}. Let us know if there's anything you need before you arrive.",
+    text: "Hi {guest}, thanks for booking {unit}! See you on {checkIn}. Message us here if you need anything before that.",
+  },
+  {
+    id: "price",
+    label: "Price is on the listing",
+    text: "It's on the listing. Just put in your dates and you'll see the total.",
   },
   {
     id: "checkin-time",
     label: "Check-in / check-out times",
-    text: "Hi {guest}, check-in is any time after 1 PM on {checkIn} and check-out is before 10 AM on {checkOut}.",
+    text: "Hi {guest}, check-in is any time after 1 PM on {checkIn} and check-out is by 10 AM on {checkOut}.",
   },
   {
     id: "early-checkin",
@@ -27,27 +32,27 @@ export const QUICK_REPLIES: QuickReply[] = [
   {
     id: "late-checkout",
     label: "Late check-out request",
-    text: "Hi {guest}, late check-out depends on the next booking. We'll check and confirm the day before {checkOut}.",
+    text: "Hi {guest}, it depends on whether someone's coming in after you. We'll check and tell you the day before {checkOut}.",
   },
   {
     id: "directions",
     label: "Directions",
-    text: "Hi {guest}, the address is {address}. We'll share the exact map pin and entry details before check-in.",
+    text: "Hi {guest}, the address is {address}. We'll send the map pin and how to get in before check-in.",
   },
   {
     id: "parking",
     label: "Parking",
-    text: "Hi {guest}, yes, parking is available at the property. Our team will guide you on arrival.",
+    text: "Yes, there's parking at the property. We'll show you where when you arrive.",
   },
   {
     id: "id-docs",
     label: "ID required",
-    text: "Hi {guest}, as per local rules we need a valid photo ID for every guest at check-in. Thank you!",
+    text: "Hi {guest}, we need a photo ID for every guest before check-in. You can send them right here.",
   },
   {
     id: "after-stay",
     label: "Thank you after stay",
-    text: "Hi {guest}, thank you for staying with us at {property}! We hope you had a great time and would love to host you again.",
+    text: "Hi {guest}, thanks for staying with us! Hope you had a good time. Come back soon.",
   },
 ];
 
