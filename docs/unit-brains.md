@@ -72,3 +72,9 @@ question in the message: nothing is looked up, and the question goes on as any o
 The free services (Nominatim for places, FOSSGIS for driving) are shared and allow at most one request a second, with our name in the request and
 OpenStreetMap named in the reply. Only a place name is sent, never the guest's message. Access can be withdrawn; `FREE_MAPS=off` stops using them.
 Policy: https://operations.osmfoundation.org/policies/nominatim/
+
+## Learning
+
+Every evening `/api/cron/brain-learn` reads the last two days of Hostex chats and suggests facts from what the team told guests. Replies written by
+HostGPT or by the OS are skipped, so the brain never learns from a machine. Suggestions wait on the Unit Brains page, and the bell says how many.
+Nothing is used before it is approved; a rejected one does not come back.

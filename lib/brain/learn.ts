@@ -6,6 +6,7 @@ import { numbersIn, scrub } from "./check"
 import { approvedFacts, loadUnit, recordFacts } from "./facts"
 import { askModel, type Ask } from "./model"
 import { topicOf } from "./topics"
+import { HOSTGPT } from "./fixed-replies"
 
 const SCHEMA = {
   type: "object", additionalProperties: false, required: ["facts"],
@@ -13,8 +14,12 @@ const SCHEMA = {
 }
 const MAX_PAIRS = 60
 
+/** Only people teach: a reply written by HostGPT or by the OS itself is skipped, and the person's reply after it counts. */
+const byMachine = (m: { direction: string; senderName?: string | null }) => m.direction === "OUTBOUND" && (m.senderName === HOSTGPT || m.senderName === "Auto reply")
+
 /** Guest question and the team's next reply, newest first. Automatic and very long messages are left out. */
-export function pairsFrom(messages: { conversationId: string; direction: string; body: string }[]): { q: string; a: string }[] {
+export function pairsFrom(all: { conversationId: string; direction: string; body: string; senderName?: string | null }[]): { q: string; a: string }[] {
+  const messages = all.filter((m) => !byMachine(m))
   const out: { q: string; a: string }[] = []
   for (let i = 0; i < messages.length - 1; i++) {
     const [q, a] = [messages[i], messages[i + 1]]
@@ -33,13 +38,14 @@ export function alike(a: string, b: string): boolean {
   return same / Math.max(1, Math.min(x.size, y.size)) >= 0.75
 }
 
-export async function learnFromMessages(unitId: string, ask: Ask = askModel): Promise<{ proposed: number; read: number }> {
+/** With `chats`, only those conversations are read (the daily run); else the unit's newest 60. */
+export async function learnFromMessages(unitId: string, ask: Ask = askModel, chats?: { ids: string[]; since: Date }): Promise<{ proposed: number; read: number }> {
   const unit = await loadUnit(unitId)
   if (!unit) throw new Error("unit")
   const secrets = roomSecrets(unit)
   const conversations = await prisma.inboxConversation.findMany({
-    where: { reservation: { unitId } }, orderBy: { lastMessageAt: "desc" }, take: 60,
-    select: { id: true, guestName: true, messages: { orderBy: { createdAt: "asc" }, take: 80, select: { conversationId: true, direction: true, body: true } } },
+    where: chats ? { id: { in: chats.ids } } : { reservation: { unitId } }, orderBy: { lastMessageAt: "desc" }, take: 60,
+    select: { id: true, guestName: true, messages: { ...(chats ? { where: { createdAt: { gte: chats.since } } } : {}), orderBy: { createdAt: "asc" }, take: 80, select: { conversationId: true, direction: true, body: true, senderName: true } } },
   })
   const pairs = conversations.flatMap((c) => pairsFrom(c.messages).map((p) => ({ q: scrub(p.q, [c.guestName ?? ""]), a: scrub(p.a, [c.guestName ?? ""]) }))).slice(0, MAX_PAIRS)
   if (!pairs.length) return { proposed: 0, read: 0 }

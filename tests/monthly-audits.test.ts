@@ -312,5 +312,6 @@ test("schedule: one SEO job, never more than once a day, and the existing jobs a
     { path: "/api/cron/hostex-sync?conversations=100", schedule: "45 6 * * *" },
     { path: "/api/cron/hostex-calendar?days=90", schedule: "15 6 * * *" },
     { path: "/api/cron/seo-audit", schedule: "20 4 1-3 * *" },
+    { path: "/api/cron/brain-learn", schedule: "35 15 * * *" },
   ])
 })
