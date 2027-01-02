@@ -10,6 +10,11 @@ import { runSafetyJobs } from '@/lib/safety/incidents';
 // Alert providers can be slow; a run that is cut off leaves attempts to be recovered by the next one.
 export const maxDuration = 60
 
+// A ticket nobody accepts is passed on a few times on its first day and then left for the team. Without a limit the
+// same old tickets went round every ten minutes, with a WhatsApp message to staff each time.
+const MAX_REASSIGNMENTS = 3
+const REASSIGN_WITHIN_MS = 24 * 60 * 60 * 1000
+
 export async function GET(req: Request) {
   // Cron service only: requires "Authorization: Bearer <CRON_SECRET>"; refused if CRON_SECRET is not configured.
   const denied = cronGuard(req);
@@ -30,6 +35,9 @@ export async function GET(req: Request) {
         updatedAt: {
           lt: tenMinutesAgo
         },
+        createdAt: {
+          gt: new Date(Date.now() - REASSIGN_WITHIN_MS)
+        },
         assignedToId: {
           not: null
         }
@@ -45,6 +53,8 @@ export async function GET(req: Request) {
 
     for (const ticket of overdueTickets) {
       if (ticket.assignedToId) {
+        const passedOn = await prisma.ticketAuditLog.count({ where: { ticketId: ticket.id, action: 'TICKET_ESCALATED', actorId: 'system-round-robin' } });
+        if (passedOn >= MAX_REASSIGNMENTS) continue;
         // Restarts the ten minutes; a run that started at the same time finds the row already taken.
         const claimed = await prisma.ticket.updateMany({
           where: { id: ticket.id, status: 'ASSIGNED', updatedAt: ticket.updatedAt },

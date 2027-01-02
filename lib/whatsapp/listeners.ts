@@ -5,7 +5,7 @@ import { holdsSecret, roomSecrets } from "@/lib/guests/redact";
 import { prisma } from "@/lib/prisma";
 import { isInternalTicket } from "@/lib/tickets/guest-visibility";
 import { feedbackConfig } from "@/lib/feedback/config";
-import { arrivalWifiPlaceholder } from "@/lib/guests/arrival-wifi";
+import { sendCheckoutInstructions, sendPreArrival } from "./stay-messages";
 
 export function initWhatsAppListeners() {
   // 1. Booking Confirmation / Pre-arrival
@@ -79,140 +79,21 @@ export function initWhatsAppListeners() {
     }
   });
 
-  // 4. Pre-arrival Instructions
-  eventBus.on<BookingEventPayload>('UPCOMING_CHECK_IN', async (payload) => {
-    try {
-      // Check if message already sent
-      const existingMsg = await prisma.whatsAppMessage.findFirst({
-        where: {
-          templateName: 'pre_arrival_instructions',
-          relatedEntityId: payload.reservationId,
-          status: { not: 'FAILED' } // If it failed previously, we might want to retry, otherwise skip
-        }
-      });
-      
-      if (existingMsg) return;
-
-      const guest = await prisma.guest.findUnique({ where: { id: payload.guestId } });
-      const unit = await prisma.reservation.findUnique({ 
-        where: { id: payload.reservationId },
-        include: { unit: { include: { property: true } }, property: true }
-      });
-      if (!guest?.phone) return;
-
-      const { network: wifiNetwork, password: wifiPassword } = arrivalWifiPlaceholder();
-
-      const messageContent = `Hi ${guest.name},\n\nYour stay at ${unit?.unit?.name || 'our property'} is coming up!\nCheck-in: anytime after 1PM on ${payload.checkIn.toLocaleDateString()}.\n\nWifi:\nNetwork: ${wifiNetwork}\nPassword: ${wifiPassword}\n\nAction Required: Please share photos of IDs for all guests in this chat. This is required by local regulations to complete your registration.\n\nGood to know:\nHousekeeping: Complimentary, available in designated time slot on request.\n\nFriendly House Rules:\nQuiet Hours: 10PM - 8AM\nSmoking: Strictly NO smoking indoors\nEnergy: Please turn off AC/lights when leaving\nVisitors: Only registered guests allowed overnight\nDelivery: For safety, delivery persons are not allowed inside. Please self-pick up orders from the Gate.\n\nSupport: If you need anything, message us or use the call button!\n\nBest, Ritumbhara Hospitality`;
-
-      await sendOnce(`pre_arrival:${payload.reservationId}`, () =>
-        sendWhatsAppMessage(
-          guest.phone,
-          'template',
-          messageContent,
-          'pre_arrival_instructions',
-          'Reservation',
-          payload.reservationId,
-          {
-            '1': guest.name,
-            '2': unit?.unit?.name || 'our property',
-            '3': payload.checkIn.toLocaleDateString(),
-            '4': wifiNetwork,
-            '5': wifiPassword,
-            '6': unit?.property?.address || 'Ritumbhara Property',
-            '7': unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
-            '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
-          }
-        ),
-      );
-    } catch (error) {
-      console.error("[WhatsApp Listener Error - UPCOMING_CHECK_IN]", error);
-    }
-  });
-
-  // 4.5. Day of Arrival (Check-in is Today) - send pre-arrival instructions if not already sent
-  eventBus.on<BookingEventPayload>('TODAY_CHECK_IN', async (payload) => {
-    try {
-      const existingMsg = await prisma.whatsAppMessage.findFirst({
-        where: {
-          templateName: 'pre_arrival_instructions',
-          relatedEntityId: payload.reservationId,
-          status: { not: 'FAILED' }
-        }
-      });
-      if (existingMsg) return;
-
-      const guest = await prisma.guest.findUnique({ where: { id: payload.guestId } });
-      const unit = await prisma.reservation.findUnique({ 
-        where: { id: payload.reservationId },
-        include: { unit: { include: { property: true } }, property: true }
-      });
-      if (!guest?.phone) return;
-
-      const { network: wifiNetwork, password: wifiPassword } = arrivalWifiPlaceholder();
-
-      const messageContent = `Hi ${guest.name},\n\nYour stay at ${unit?.unit?.name || 'our property'} is coming up!\nCheck-in: anytime after 1PM on ${payload.checkIn.toLocaleDateString()}.\n\nWifi:\nNetwork: ${wifiNetwork}\nPassword: ${wifiPassword}\n\nAction Required: Please share photos of IDs for all guests in this chat. This is required by local regulations to complete your registration.\n\nGood to know:\nHousekeeping: Complimentary, available in designated time slot on request.\n\nFriendly House Rules:\nQuiet Hours: 10PM - 8AM\nSmoking: Strictly NO smoking indoors\nEnergy: Please turn off AC/lights when leaving\nVisitors: Only registered guests allowed overnight\nDelivery: For safety, delivery persons are not allowed inside. Please self-pick up orders from the Gate.\n\nSupport: If you need anything, message us or use the call button!\n\nBest, Ritumbhara Hospitality`;
-
-      await sendOnce(`pre_arrival:${payload.reservationId}`, () =>
-        sendWhatsAppMessage(
-          guest.phone,
-          'template',
-          messageContent,
-          'pre_arrival_instructions',
-          'Reservation',
-          payload.reservationId,
-          {
-            '1': guest.name,
-            '2': unit?.unit?.name || 'our property',
-            '3': payload.checkIn.toLocaleDateString(),
-            '4': wifiNetwork,
-            '5': wifiPassword,
-            '6': unit?.property?.address || 'Ritumbhara Property',
-            '7': unit?.property?.googleMapsUrl || 'https://maps.app.goo.gl',
-            '8': `${process.env.NEXT_PUBLIC_APP_URL || 'https://ritumbhara-hospitality-os-q6er.vercel.app'}/stay/${payload.reservationId}`
-          }
-        ),
-      );
-    } catch (error) {
-      console.error("[WhatsApp Listener Error - TODAY_CHECK_IN]", error);
-    }
-  });
-
-  // 5. Checkout Instructions
-  eventBus.on<BookingEventPayload>('UPCOMING_CHECK_OUT', async (payload) => {
-    try {
-      // Check if message already sent
-      const existingMsg = await prisma.whatsAppMessage.findFirst({
-        where: {
-          templateName: { in: ['checkout_instructions', 'checkout_instructions_v2'] },
-          relatedEntityId: payload.reservationId,
-          status: { not: 'FAILED' }
-        }
-      });
-      
-      if (existingMsg) return;
-
-      const guest = await prisma.guest.findUnique({ where: { id: payload.guestId } });
-      if (!guest?.phone) return;
-
-      const messageContent = `Hi ${guest.name}\n\nWe hope you enjoyed your stay with us! Just a friendly reminder that checkout is today at 10AM.\nTo help our cleaning team prepare for the next guest, we would truly appreciate it if you could follow these quick steps before heading out:\n\nLights & AC: Please turn off all lights and the air conditioning.\nTrash: Place any bagged trash in the bin\nDishes: Please leave any used dishes in the sink\nFinal Check: Double-check for any chargers or personal items!\n\nPlease send us a quick message once you have officially checked out so we can give our housekeeping team a head start.\n\nSafe travels, and we hope to see you again soon!\n\nBest, Ritumbhara Hospitality`;
-
-      await sendOnce(`checkout:${payload.reservationId}`, () =>
-        sendWhatsAppMessage(
-          guest.phone,
-          'template',
-          messageContent,
-          'checkout_instructions',
-          'Reservation',
-          payload.reservationId,
-          { 
-            '1': guest.name
-          }
-        ),
-      );
-    } catch (error) {
-      console.error("[WhatsApp Listener Error - UPCOMING_CHECK_OUT]", error);
-    }
-  });
+  // 4. Pre-arrival instructions (the day before, or on the day for a late booking) and 5. checkout instructions.
+  // The daily job calls the same functions (lib/events/cron.ts), so a guest gets each message once.
+  for (const [event, send] of [
+    ['UPCOMING_CHECK_IN', sendPreArrival],
+    ['TODAY_CHECK_IN', sendPreArrival],
+    ['UPCOMING_CHECK_OUT', sendCheckoutInstructions],
+  ] as const) {
+    eventBus.on<BookingEventPayload>(event, async (payload) => {
+      try {
+        await send(payload);
+      } catch (error) {
+        console.error(`[WhatsApp Listener Error - ${event}]`, (error as Error)?.name);
+      }
+    });
+  }
 
   // 6. Ticket Assignments
   eventBus.on<any>('TICKET_ASSIGNED', async (payload) => {

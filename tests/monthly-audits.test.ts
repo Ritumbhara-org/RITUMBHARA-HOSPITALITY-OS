@@ -305,9 +305,11 @@ test("SEO: no AI answer, or a page that did not load, makes the run Partial and 
 
 // ---------- schedule ----------
 
-test("schedule: one SEO job, never more than once a day, and the existing jobs are unchanged", () => {
+test("schedule: one SEO job, never more than once a day, and the other jobs are as expected", () => {
   const { crons } = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8"))
   assert.deepEqual(crons, [
+    { path: "/api/cron/automations", schedule: "0 2 * * *" },
+    { path: "/api/cron/automations", schedule: "30 8 * * *" },
     { path: "/api/cron/loyalty", schedule: "35 3 * * *" },
     { path: "/api/cron/hostex-sync?conversations=100", schedule: "45 6 * * *" },
     { path: "/api/cron/hostex-calendar?days=90", schedule: "15 6 * * *" },
