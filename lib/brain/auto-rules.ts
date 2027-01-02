@@ -20,6 +20,8 @@ export const LEFT_TEXT: Record<Left, string> = {
 }
 
 export const DAILY_LIMIT = 5
+/** Friendly lines stop earlier, so there is always room for a real answer. */
+export const CHAT_LIMIT = 3
 /** Time for the guest to finish typing and for the team to answer first. */
 export const WAIT_MS = 45_000
 /** A host message this recent means a person is probably in the chat. */
@@ -42,7 +44,7 @@ const RULES: [Left, RegExp][] = [
   ["unclear", /\b\d{3,4}\b/],
 ]
 /** Question words count at the start of any line, also after a greeting: "Hi how far is the station". */
-export const ASKS = /\?|^(?:(?:hi+|hello|hey|sir|ma'?am)[\s,.!]+){0,3}(is|are|do|does|did|can|could|will|would|may|what|where|when|which|who|how|any|kya|kahan|kaha|kab|kaise|kitni)\b|\b(how far|which floor|kya|hai kya|milega|milegi|milta|please (tell|share|let me know)|want to know|tell me)\b/im
+export const ASKS = /\?|^(?:(?:hi+|hello|hey|sir|ma'?am)[\s,.!]+){0,3}(is|are|do|does|did|can|could|will|would|may|what|where|when|which|who|how|any|kya|kahan|kaha|kab|kaise|kitni)\b|\b(how far|which floor|kya|hai kya|milega|milegi|milta|please (tell|share|let me know)|want to know|tell me)\b|\b(allowed|available)( or not| for (today|tomorrow|tonight).*| today| tomorrow| here| there| now)?\W*$|\bor not\W*$|\bdistance from\b|\bare we allowed\b|\bwondering if\b|\bthere right\b|\bright\W*$/im
 
 /** "Is parking available?" asks about the parking, not about free nights. */
 const FACILITY = ["Hot water", "Wi-Fi", "Power backup", "Air conditioning", "Parking", "Pool", "Kitchen and cooking", "Food and delivery", "Washing machine and laundry", "Cleaning and towels", "Gym and shared areas", "TV"]

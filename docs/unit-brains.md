@@ -47,6 +47,8 @@ Off (also when nothing is saved), Watch (writes what it would have sent, sends n
    - "Hi" or "I had a query" and nothing else: asks what they need, once a day per chat. Not after the stay. The chat stays unread.
    - The address and map link, to a guest with a confirmed or current booking who asks only for that. From the unit's record, and only when it has a map link.
    - "Our team will reply to you here soon", once a day, to someone without a booking whose question needs a person. The chat stays unread.
+   - Messages that ask nothing (`lib/brain/chat-replies.ts`): thanks, arrival times, ID photos, compliments, "I want to book". Each line once a day per chat,
+     and none after 3 automatic replies that day (`CHAT_LIMIT`). Never for a problem, a possible danger or the site's own notices.
 3. Fixed rules (`lib/brain/auto-rules.ts`) leave for the team: money, dates and bookings, keys and codes, early or late times,
    problems, requests for a person, photos, and messages that are not questions.
 4. The brain answers from approved facts only. Here even the guest's own numbers may not be repeated. Someone who has not

@@ -49,12 +49,12 @@ const IN = "(?:check|chek|chck|chk|cheak|chrck)[ -]?i?n(?:g)?(?: in)?\\b"
 const CHECK_IN = new RegExp(`\\b${IN}|चेक.?इन`, "i")
 const EARLY_WORD = new RegExp(`\\b(early|earlier|jaldi)\\b.{0,25}\\b(${IN}|arriv\\w*|entry|possible|available)|\\b(${IN}|arriv\\w*|entry|come|possible|possible to)\\b.{0,40}\\b(early|earlier|jaldi)\\b|\\bearly check\\b(?!.{0,3}out)|\\bbefore (1|1:00|one) ?pm\\b|\\bearliest\\b.{0,30}\\b${IN}|\\b${IN}.{0,20}\\bearliest\\b|जल्दी`, "i")
 /** A morning time up to 11:59, or noon: everything earlier than the normal 1 PM. A bare 11 or 12 counts unless it is at night. */
-const MORNING = /\b(0?[1-9]|1[01])([:.]\d{2})? ?(-|to|or|se)? ?((0?[1-9]|1[01])([:.]\d{2})? ?)?(a\.?m\b|baje\b|in (the )?morning)|\bsubah\b|\b12([:.]\d{2})? ?(pm|noon|baje)\b|\bnoon\b|\bmorning\b|\b(at|by|around|after|before|from|till) 1[12]([:.]\d{2})?\b(?! ?(-|to)? ?\d* ?(p\.?m|(at |in the )?night|raat))/i
+export const MORNING = /\b(0?[1-9]|1[01])([:.]\d{2})? ?(-|to|or|se)? ?((0?[1-9]|1[01])([:.]\d{2})? ?)?(a\.?m\b|baje\b|in (the )?morning)|\bsubah\b|\b12([:.]\d{2})? ?(pm|noon|baje)\b|\bnoon\b|\bmorning\b|\b(at|by|around|after|before|from|till) 1[12]([:.]\d{2})?\b(?! ?(-|to)? ?\d* ?(p\.?m|(at |in the )?night|raat))/i
 const WANTS = /\?|\b(can|could|may|possible|need|want|please|pls|plz|request|provide|give|get|allow\w*|available|chahiye|chaiye|milega|milegi|hoga|jayega|jaega|sakta|sakte|skta|skte)\b|सकत|मिल|चाहिए/i
 const NOT_ARRIVAL = /\b(check|chek)[ -]?ing? ?out.{0,20}\bearly\b|\bearly (check|chek)[ -]?ing? ?out\b|\bleav(e|ing) early\b/i
 
 /** Midnight to 4 AM, or "late check-in": someone arriving late. The morning line would be a wrong answer. */
-const LATE_ARRIVAL = /\b(12|0?[1-4])([:.]\d{2})? ?a\.?m\b|\bmid ?night\b|\blate (night )?(check|chek)[ -]?in|\b(check|chek)[ -]?in\b.{0,15}\blate\b/i
+export const LATE_ARRIVAL = /\b(12|0?[1-4])([:.]\d{2})? ?a\.?m\b|\bmid ?night\b|\blate (night )?(check|chek)[ -]?in|\b(check|chek)[ -]?in\b.{0,15}\blate\b/i
 
 export function asksEarly(text: string): boolean {
   const t = text.replace(/’/g, "'")
@@ -71,7 +71,7 @@ export const asksMore = (text: string): boolean => MORE.test(text.replace(/\(att
 // ---------------------------------------------------------------- late check-out
 
 const OUT = /\b(check|chek)(ing)?[ -]?out\b|चेक.?आउट/gi
-const LEFT_ALREADY = /\b(checked[ -]?out|have check(ed)?[ -]?out|(am|are|m|just|now) (now )?checking out|check[ -]?out (done|already|thanks))\b/i
+const LEFT_ALREADY = /\b(checked[ -]?out|have check(ed)?[ -]?out|(am|are|m|just|now) (now )?check(ing|in)? ?out|check[ -]?out (done|already|thanks|last night|kr))\b|^\W*we che?c?k ?out\b|^\W*che[ck]+ ?out\W*$/i
 const SELF = /\bself check/i
 /** Asks when to leave, or to leave later. Not "we have checked out", a date, or the same-day stay of someone who has not booked. */
 const LEAVE_TIME = /\b(late|later|little more|flexible|time|timings?|when|kab|extend|possible|allow|till|until|by|at|around|before)\b|\b\d{1,2}([:.]\d{2})? ?(am|pm|baje|noon)\b/i
@@ -91,7 +91,7 @@ const digits = (s: string) => s.replace(/\D/g, "")
 
 const WANTS_PERSON = /\b(contact|phone|mobile|whats ?app) ?(no|number|num|details)\b|\b(your|ur|manager'?s?|owner'?s?|host'?s?|care ?taker'?s?) (no|number|num)\b|\bcall me\b|\b(please|pls|plz|can|could|someone).{0,15}\bcall\b|\b(talk|speak) (to|with)\b|\b(please|pls|plz|need( some| your)?) (help|assistance)\b/i
 /** "Plz share the tower no", "check in code please": a question without a question mark. Not "I have shared the code". */
-const WANTS_INFO = /(^|\n|\b(please|pls|plz|kindly|can you|can u|could you|and|but|property)\b[ ,.]{0,3})(share|send|give|tell|provide)\b.{0,50}\b(code|password|address|location|details|credentials|number|no|procedure|map)\b|\b(code|password|address|location|details|credentials|keys?)\b.{0,12}\b(please|pls|plz)\b|\b(what'?s|let me know (what|where|when|how|if)|how should|kha|kaha|kahan|kidhar|kidhr|kab|kaise|kitne|kitni)\b/i
+const WANTS_INFO = /\b(kse|kese)\b|\bshare kr (do|dijiye)\b|(^|\n|\b(please|pls|plz|kindly|can you|can u|could you|and|but|property)\b[ ,.]{0,3})(share|send|give|tell|provide)\b.{0,50}\b(code|password|address|location|details|credentials|number|no|procedure|map)\b|\b(code|password|address|location|details|credentials|keys?)\b.{0,12}\b(please|pls|plz)\b|\b(what'?s|let me know (what|where|when|how|if)|how should|kha|kaha|kahan|kidhar|kidhr|kab|kaise|kitne|kitni)\b/i
 /** A question, or a request for somebody to talk to. Thanks, greetings, plain statements and lone photos are not. */
 export function wantsAnswer(text: string): boolean {
   const t = text.replace(/\(attachment[^)]*\)/gi, " ").trim()
@@ -139,12 +139,16 @@ const SERIOUS = (text: string): boolean => !CALM.test(text) && (assessByRules(te
 
 const NO_TROUBLE = /\b(no|not an?|without( any)?|any|a) (problems?|issues?)\b|\bnot? bad\b|\bnot available\b|\bperson (is|are) not coming\b|\b(won'?t|wouldn'?t) be an? (problem|issue)\b/gi
 const NO_KEYS = /\bkeys?\b.{0,20}\b(not|nahi|nhi|missing)\b|\b(no|not|don'?t|doesn'?t|didn'?t|never|nahi|nhi)\b.{0,20}\bkeys?\b/i
-const MORE_TROUBLE = /\b(can'?t|cannot|could ?n[o']?t|unable to|not able to) (find|locate|connect|contact|call|reach|be locked|open|lock)\b|\b(don'?t|doesn'?t) work\b|\bnot (reachable|attending|picking)\b|\bi have (some|an?) issues?\b|\bmou?ld\b|\bshouting\b/i
+const MORE_TROUBLE = /\b(code|password|pin|wi-?fi)\b[^]{0,15}\bwrong\b|\bchh?ota h|\b(disturb\w*|drill\w*|suspicious)\b|\bthere (was|is|were) no\b|\bonly\b.{0,15}\bneeded\b|\bis crying\b|\bnumber is busy\b|\bnot shown\b|\bno (dispenser|glass|utensils|blankets?)\b|\b(can'?t|cannot|could ?n[o']?t|unable to|not able to) (find|locate|connect|contact|call|reach|be locked|open|lock)\b|\b(don'?t|doesn'?t) work\b|\bnot (reachable|attending|picking)\b|\bi have (some|an?) issues?\b|\bmou?ld\b|\bshouting\b/i
 /** Something is wrong, also when it is not put as a question: "Guard doesn't have the keys". */
 export const isTrouble = (text: string): boolean => {
   const t = text.replace(/’/g, "'").replace(NO_TROUBLE, " ")
   return !LEFT_ALREADY.test(t) && (NO_KEYS.test(t) || MORE_TROUBLE.test(t) || problemSigns(t))
 }
+
+/** "Please change the bedsheet", "I want to extend my stay": no question mark, but somebody has to do something. */
+const ASKS_FOR = /\b(please|pls|plz|plss|kindly)\b(?! (find|note|ignore|see|check the (id|attach))).{2,}|\b(i|we) (also )?(want|wanted|need|would like|require)\b|\bneed(ed)? (house ?keeping|cleaning|help)\b|\b(not|isn'?t) (there|available)\b|\bcan (be )?(change|arrange)\b/i
+const asksFor = (text: string): boolean => !LEFT_ALREADY.test(text) && ASKS_FOR.test(text)
 
 /** For anything nobody but the team can settle: a question without an answer, a problem, a possible danger. Null: leave it for the team, without a number. */
 export function managerReply(s: Situation): string | null {
@@ -154,7 +158,7 @@ export function managerReply(s: Situation): string | null {
   const trouble = isTrouble(s.question)
   // "I have lost the access card": not danger, and not a question, but somebody has to act.
   const worry = assessByRules(s.question).level !== "none" && !LEFT_ALREADY.test(s.question)
-  const phone = trouble || worry || wantsAnswer(s.question) ? sharePhone(s) : null
+  const phone = trouble || worry || asksFor(s.question) || wantsAnswer(s.question) ? sharePhone(s) : null
   return phone ? (trouble ? SORRY[lang] : "") + MANAGER[lang](phone) : null
 }
 
@@ -251,7 +255,7 @@ const KEYS_BACK = /\b(gave|given|giving|handed|handing|left)\b.{0,30}\bkeys?\b|\
 /** Once a day, to a guest who says they have left and asks for nothing. A problem, or a question in the same message, is for a person. */
 export function byeReply(s: Situation): string | null {
   const q = s.question.replace(/’/g, "'")
-  if (s.danger || !s.booked || s.arriving || !(LEFT_ALREADY.test(q) || KEYS_BACK.test(q)) || SELF.test(q) || ASKS.test(q) || wantsAnswer(q) || NO_KEYS.test(q) || problemSigns(q) || assessByRules(q).level !== "none") return null
+  if (s.danger || !s.booked || !(LEFT_ALREADY.test(q) || KEYS_BACK.test(q)) || SELF.test(q) || ASKS.test(q) || wantsAnswer(q) || NO_KEYS.test(q) || problemSigns(q) || assessByRules(q).level !== "none") return null
   return s.said.some((m) => Object.values(BYE).some((l) => m.includes(l))) ? null : BYE[langOf(q)]
 }
 
