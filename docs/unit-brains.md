@@ -100,4 +100,5 @@ Policy: https://operations.osmfoundation.org/policies/nominatim/
 
 Every evening `/api/cron/brain-learn` reads the last two days of Hostex chats and suggests facts from what the team told guests. Replies written by
 HostGPT or by the OS are skipped, so the brain never learns from a machine. Suggestions wait on the Unit Brains page, and the bell says how many.
-Nothing is used before it is approved; a rejected one does not come back.
+Nothing is used before it is approved; a rejected one does not come back. `worth-learning.ts` drops what is not worth
+asking about: check-in and check-out times (the owner's rules), anything about one guest, full addresses, and what is already known in other words.

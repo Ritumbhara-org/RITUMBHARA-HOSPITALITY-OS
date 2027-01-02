@@ -95,7 +95,7 @@ test("learning keeps what the team said, and drops prices, codes, new numbers an
   let prompt = ""
   const r = await learn.learnFromMessages("u1", async (i) => { prompt = i.user; return { facts: [
     { text: "A washing machine is inside the studio.", pair: 2 }, { text: "Free parking in the open area, first come.", pair: 1 }, { text: "The washing machine runs for 45 minutes.", pair: 2 },
-    { text: "The door code is 4821.", pair: 1 }, { text: "Laundry costs Rs 100.", pair: 2 }, { text: "The balcony faces the garden.", pair: 9 }] } })
+    { text: "The door code is 4821.", pair: 1 }, { text: "Laundry costs Rs 100.", pair: 2 }, { text: "The balcony faces the garden.", pair: 9 }, { text: "The guest may check in early.", pair: 2 }] } })
   assert.deepEqual([r, s.created.map((f) => [f.text, f.topic, f.unitId])], [{ proposed: 1, read: 2 }, [["A washing machine is inside the studio.", "Washing machine and laundry", "u1"]]])
   assert.ok(!("status" in s.created[0]), "left at the default, which is PROPOSED")
   assert.ok(!prompt.includes("Welcome"))
