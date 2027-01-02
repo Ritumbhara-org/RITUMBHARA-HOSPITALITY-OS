@@ -40,9 +40,13 @@ const MORNING = /\b(0?[1-9]|1[01])([:.]\d{2})? ?(-|to|or|se)? ?((0?[1-9]|1[01])(
 const WANTS = /\?|\b(can|could|may|possible|need|want|please|pls|plz|request|provide|give|get|allow\w*|available|chahiye|chaiye|milega|milegi|hoga|jayega|jaega|sakta|sakte|skta|skte)\b|सकत|मिल|चाहिए/i
 const NOT_ARRIVAL = /\b(check|chek)[ -]?ing? ?out.{0,20}\bearly\b|\bearly (check|chek)[ -]?ing? ?out\b|\bleav(e|ing) early\b/i
 
+/** Midnight to 4 AM, or "late check-in": someone arriving late. The morning line would be a wrong answer. */
+const LATE_ARRIVAL = /\b(12|0?[1-4])([:.]\d{2})? ?a\.?m\b|\bmid ?night\b|\blate (night )?(check|chek)[ -]?in|\b(check|chek)[ -]?in\b.{0,15}\blate\b/i
+
 export function asksEarly(text: string): boolean {
   const t = text.replace(/’/g, "'")
   if (!WANTS.test(t)) return false
+  if (LATE_ARRIVAL.test(t) && !/\b(early|earlier|jaldi)\b/i.test(t)) return false
   if (EARLY_WORD.test(t) && !(NOT_ARRIVAL.test(t) && !CHECK_IN.test(t.replace(NOT_ARRIVAL, " ")))) return true
   return CHECK_IN.test(t) && MORNING.test(t)
 }
@@ -57,7 +61,7 @@ export const asksMore = (text: string): boolean => MORE.test(text.replace(/\(att
 export const showPhone = (phone: string) => phone.replace(/^\+91(\d{5})(\d{5})$/, "+91 $1 $2")
 const digits = (s: string) => s.replace(/\D/g, "")
 
-const WANTS_PERSON = /\b(contact|phone|mobile|whats ?app) ?(no|number|num|details)\b|\b(your|ur|manager'?s?|owner'?s?|host'?s?|care ?taker'?s?) (no|number|num)\b|\bcall me\b|\b(please|pls|plz|can|could|someone).{0,15}\bcall\b|\b(talk|speak) (to|with)\b/i
+const WANTS_PERSON = /\b(contact|phone|mobile|whats ?app) ?(no|number|num|details)\b|\b(your|ur|manager'?s?|owner'?s?|host'?s?|care ?taker'?s?) (no|number|num)\b|\bcall me\b|\b(please|pls|plz|can|could|someone).{0,15}\bcall\b|\b(talk|speak) (to|with)\b|\b(please|pls|plz|need( some| your)?) (help|assistance)\b/i
 /** "Plz share the tower no", "check in code please": a question without a question mark. Not "I have shared the code". */
 const WANTS_INFO = /(^|\n|\b(please|pls|plz|kindly|can you|can u|could you|and|but|property)\b[ ,.]{0,3})(share|send|give|tell|provide)\b.{0,50}\b(code|password|address|location|details|credentials|number|no|procedure|map)\b|\b(code|password|address|location|details|credentials|keys?)\b.{0,12}\b(please|pls|plz)\b|\b(what'?s|let me know (what|where|when|how|if)|how should|kha|kaha|kahan|kidhar|kidhr|kab|kaise|kitne|kitni)\b/i
 /** A question, or a request for somebody to talk to. Thanks, greetings, plain statements and lone photos are not. */

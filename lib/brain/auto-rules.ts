@@ -37,7 +37,8 @@ const RULES: [Left, RegExp][] = [
   // A room number: which unit they mean may not be the one linked to this chat.
   ["unclear", /\b\d{3,4}\b/],
 ]
-export const ASKS = /\?|^(is|are|do|does|did|can|could|will|would|may|what|where|when|which|who|how|any|kya|kahan|kaha|kab|kaise|kitni)\b|\b(kya|hai kya|milega|milegi|milta|please (tell|share|let me know)|want to know|tell me)\b/i
+/** Question words count at the start of any line, also after a greeting: "Hi how far is the station". */
+export const ASKS = /\?|^(?:(?:hi+|hello|hey|sir|ma'?am)[\s,.!]+){0,3}(is|are|do|does|did|can|could|will|would|may|what|where|when|which|who|how|any|kya|kahan|kaha|kab|kaise|kitni)\b|\b(how far|which floor|kya|hai kya|milega|milegi|milta|please (tell|share|let me know)|want to know|tell me)\b/im
 
 /** "Is parking available?" asks about the parking, not about free nights. */
 const FACILITY = ["Hot water", "Wi-Fi", "Power backup", "Air conditioning", "Parking", "Pool", "Kitchen and cooking", "Food and delivery", "Washing machine and laundry", "Cleaning and towels", "Gym and shared areas", "TV"]
