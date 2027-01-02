@@ -212,3 +212,30 @@ test("the older sign-off still marks a reply as ours", async () => {
   s.messages.push({ id: "h", direction: "OUTBOUND", body: "Hi\n\n(Automated reply. Ask for our team any time.)", createdAt: ago(5) })
   assert.equal(await go(), "sent")
 })
+
+test("a bare hi or 'I had a query' gets a question back in Set replies and On, once, and stays unread", async () => {
+  for (const mode of ["FIXED", "ON"]) {
+    Object.assign(s, { mode, phone: PHONE, rows: [], sent: [], asked: [], read: [] })
+    ask("hey i had a query", "q" + mode)
+    assert.equal(await go(), "sent")
+    assert.deepEqual(s.sent, ["Sure, what would you like to know?" + SIGN_OFF])
+    assert.deepEqual([s.asked.length, s.read.length], [0, 1], "no model, chat unread")
+  }
+  // The question that follows is handled as its own question, and our own line does not count as the team talking.
+  s.mode = "ON"; s.syncs = 0
+  s.messages.push({ id: "o", direction: "OUTBOUND", body: s.sent[0], createdAt: ago(0.9) }, { id: "next", direction: "INBOUND", body: "Can I bring my dog?", createdAt: ago(0.5) })
+  assert.equal(await go(), "sent")
+  assert.equal(s.asked[0].question, "Can I bring my dog?")
+  s.syncs = 0; s.messages = [{ id: "o2", direction: "OUTBOUND", body: s.sent[0], createdAt: ago(60) }, { id: "again", direction: "INBOUND", body: "Hello", createdAt: ago(1) }]
+  assert.equal(await go(), "left_not_question", "not twice in a day")
+})
+
+test("no question back in Watch, over the team, or after the stay", async () => {
+  s.mode = "WATCH"; ask("Hi", "w")
+  assert.equal(await go(), "would_send")
+  s.mode = "FIXED"; ask("Hi", "t"); s.messages.push({ id: "h", direction: "OUTBOUND", body: "Good morning", createdAt: ago(5) })
+  assert.equal(await go(), "left_team_talking")
+  ask("Hi", "past"); s.booking = { ...s.booking, checkIn: new Date("2026-12-01T08:30:00Z"), checkOut: new Date("2026-12-03T05:30:00Z") }
+  assert.equal(await go(), "left_not_question")
+  assert.equal(s.sent.length, 0)
+})

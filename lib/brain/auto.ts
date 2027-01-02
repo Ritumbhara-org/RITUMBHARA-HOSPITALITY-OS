@@ -1,8 +1,8 @@
 // Answers simple guest questions on the booking sites through Hostex. SERVER-ONLY.
-// OFF does nothing. WATCH writes what would have been sent, and sends nothing. ON sends it. FIXED sends only the two
-// fixed replies (fixed-replies.ts: early check-in, and the property manager's number), where the price is (voice.ts) and how far places are (from a fact,
+// OFF does nothing. WATCH writes what would have been sent, and sends nothing. ON sends it. FIXED sends only the
+// fixed replies (fixed-replies.ts: early check-in, the property manager's number, and a question back to a bare "hi"), where the price is (voice.ts) and how far places are (from a fact,
 // else Google Maps), and writes down the rest.
-// Beyond those two, only an answer built from approved facts can go out (askBrain + checkDraft); the rest is left for the team.
+// Beyond those, only an answer built from approved facts can go out (askBrain + checkDraft); the rest is left for the team.
 
 import { prisma } from "@/lib/prisma"
 import { getConversation } from "@/lib/hostex/client"
@@ -11,7 +11,7 @@ import { HOSTEX_THREAD_PREFIX, syncHostexConversation } from "@/lib/hostex/sync"
 import { askBrain, type Answer } from "./answer"
 import { DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, isOurs, leftFor, type Left, type Mode } from "./auto-rules"
 import { scrub } from "./check"
-import { HOSTGPT, earlyReply, isHandOff, managerReply, type Situation } from "./fixed-replies"
+import { HOSTGPT, earlyReply, isHandOff, managerReply, openerReply, type Situation } from "./fixed-replies"
 import { loadManagers, managerPhone } from "./managers"
 import { asksStayPrice, isPriceReply, priceReply } from "@/lib/inbox/voice"
 import type { InboxChannelId } from "@/lib/inbox/channels"
@@ -100,8 +100,10 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
     // "Price?" from someone without a booking: the listing shows it. Fixed words, never an amount, once a day.
     const where = !early && !s.booked && !s.danger && asksStayPrice(question, stop >= 0) ? priceReply(c.channel as InboxChannelId, question, first.id) : null
     const price = where && !s.said.some((m) => isPriceReply(m)) ? where : null
-    const left = early || price ? null : leftFor(question)
-    const forManager = early || price ? null : managerReply(s)
+    // "Hi" or "I had a query" and nothing else: ask what it is. Without an answer many guests never write the question.
+    const opener = early || price || past ? null : openerReply(s)
+    const left = early || price || opener ? null : leftFor(question)
+    const forManager = early || price || opener ? null : managerReply(s)
     if (left && !forManager) return close("LEFT", { left, unitId: unitId ?? undefined })
     if (!unitId) return close("LEFT", { left: "no_unit" })
     if (past && !early && !price) return close("LEFT", { left: "past_stay", unitId })
@@ -122,12 +124,13 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       const sent = await t.send(c.id, text)
       if (!sent.success) return close("LEFT", { ...about, left: "send_failed" })
       await prisma.inboxMessage.updateMany({ where: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: null, senderName: null }, data: { senderName: "Auto reply" } })
-      // A number is not an answer: the chat stays unread, so the team still sees the question.
-      if (reply === forManager) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
+      // A number, or a question back, is not an answer: the chat stays unread, so the team still sees it.
+      if (reply === forManager || reply === opener) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
       return close("SENT", about)
     }
     if (early) return send(early, { fixed: true })
     if (price) return send(price, { fixed: true })
+    if (opener) return send(opener, { fixed: true })
     if (left && forManager) return send(forManager, { fixed: true })
 
     const answer: Answer = await t.ask({
