@@ -36,9 +36,13 @@ Off (also when nothing is saved), Watch (writes what it would have sent, sends n
 
 1. The Hostex webhook saves the message, then waits 45 seconds. If the guest writes again or the team answers, it stops.
 2. Replies in fixed words (`lib/brain/fixed-replies.ts`), no model:
-   - Early check-in, to anyone who asks: any time after 11:45 AM (`EARLY_CHECKIN_FROM`).
+   - Early check-in, to anyone who asks: any time after 11:45 AM (`EARLY_CHECKIN_FROM`). Late check-out the same way: any time before 10:30 AM (`LATE_CHECKOUT_UNTIL`).
+   - Wi-Fi, gate and door codes, and how to get in, when a guest with a confirmed booking asks (`detailsReply`). Read from the
+     booked unit, never through the model, and hidden in our log. Not after check-out time, not when the booking is cancelled, not when they name another room.
+   - A thank-you to a guest who says they have checked out, once a day. The chat stays unread.
    - The property manager's number, to a guest with a confirmed or current booking whose question would be left for the
-     team in step 3 or that the brain does not know. Once a day per chat. Never for a possible danger, and never before
+     team in step 3 or that the brain does not know. Also for a problem that is not put as a question. Once a day per chat. For a possible danger
+     the reply says to call the manager now, and 112 first if anyone is in danger. Never before
      booking: the sites forbid it. Numbers live in `PropertyManagerPhone`, edited on the page. The chat stays unread.
    - "Hi" or "I had a query" and nothing else: asks what they need, once a day per chat. Not after the stay. The chat stays unread.
    - The address and map link, to a guest with a confirmed or current booking who asks only for that. From the unit's record, and only when it has a map link.
