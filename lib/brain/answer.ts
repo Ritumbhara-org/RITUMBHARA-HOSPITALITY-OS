@@ -23,7 +23,7 @@ const SCHEMA = {
 
 export const NOT_KNOWN_REPLY = "Let me check with the team and get back to you."
 
-function prompt(unit: string, audience: Audience, facts: Fact[], channelNote: string): string {
+export function prompt(unit: string, audience: Audience, facts: Fact[], channelNote: string): string {
   return `You are the assistant for one rental unit, "${unit}", run by Ritumbhara Hospitality in India. You are helping ${audience === "GUEST" ? "a guest. Write the reply the host will send" : "a staff member. Answer them directly"}.
 
 FACTS (id | topic | fact). This is everything you know:
