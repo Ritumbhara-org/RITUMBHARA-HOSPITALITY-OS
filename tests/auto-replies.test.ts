@@ -130,7 +130,7 @@ test("two replies: early check-in and the number are sent, a brain answer is onl
   Object.assign(s, { mode: "FIXED", phone: PHONE })
   ask("Is early check-in possible?")
   assert.equal(await go(), "sent")
-  ask("Can you arrange 2 extra towels?")
+  ask("Can you send the iron box?")
   assert.equal(await go(), "sent")
   assert.deepEqual(s.read, [{ lastReadAt: null }], "after a number the chat stays unread for the team")
   ask("Can I bring my dog?")
@@ -154,7 +154,7 @@ test("the brain is asked first; only when it does not know does a booked guest g
 })
 
 test("no number before booking, after the stay, when cancelled, or when none is saved; Watch sends neither", async () => {
-  const q = "Can you arrange 2 extra towels?"
+  const q = "Can you send the iron box?"
   const run = async (id: string, x: object) => { ask(q, id); Object.assign(s, { mode: "FIXED", phone: PHONE }, x); return go() }
   const b = s.booking!
   assert.equal(await run("1", { booking: null }), "sent")

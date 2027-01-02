@@ -13,10 +13,12 @@ import { CHAT_LIMIT, DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holds
 import { scrub } from "./check"
 import { HOSTGPT, addressReply, byeReply, detailsReply, hideDetails, holdReply, isHandOff, isScheduled, managerReply, openerReply, roomDetails, timesReply, type Situation } from "./fixed-replies"
 import { chatReply } from "./chat-replies"
+import { approvedFacts } from "./facts"
+import { knownReply } from "./known-replies"
 import { loadManagers, managerPhone } from "./managers"
 import { asksStayPrice, isPriceReply, priceReply } from "@/lib/inbox/voice"
 import type { InboxChannelId } from "@/lib/inbox/channels"
-import { withoutCredentials } from "@/lib/guests/redact"
+import { roomSecrets, withoutCredentials } from "@/lib/guests/redact"
 import { assessByRules } from "@/lib/safety/detect"
 import { distanceAnswer } from "@/lib/maps/distance"
 import { asksDistance } from "@/lib/maps/distance-rules"
@@ -100,10 +102,12 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       arriving: !booking || past || (booking.status === "CONFIRMED" && day(t.now()) <= day(booking.checkIn)),
       phone: booking && !past ? await managerPhone(booking.propertyId) : null,
       place: booking && !past && booking.unitId ? await placeOf(booking.unitId) : null,
-      room,
+      room, ...(past ? {} : await aboutUnit(unitId)),
       said: c.messages.filter((m) => m.direction === "OUTBOUND" && m.createdAt >= dayAgo && isOurs(m.body)).map((m) => m.body),
     }
-    const early = timesReply(s)
+    // What we know for certain, all of it in one reply, goes before anything else.
+    const known = past ? null : knownReply(s)
+    const early = known?.text ?? timesReply(s)
     // "Price?" from someone without a booking: the listing shows it. Fixed words, never an amount, once a day.
     const where = !early && !s.booked && !s.danger && asksStayPrice(question, stop >= 0) ? priceReply(c.channel as InboxChannelId, question, first.id) : null
     const price = where && !s.said.some((m) => isPriceReply(m)) ? where : null
@@ -140,7 +144,7 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       if (!sent.success) return close("LEFT", { ...about, left: "send_failed" })
       await prisma.inboxMessage.updateMany({ where: { conversationId: c.id, direction: "OUTBOUND", body: text, sentById: null, senderName: null }, data: { senderName: "Auto reply" } })
       // A goodbye also tells the team the room is free. A number, or a question back, is not an answer: the chat stays unread, so the team still sees it.
-      if (reply === forManager || reply === opener || reply === hold || reply === bye || (chat && chat.kind !== "welcome" && chat.kind !== "loved")) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
+      if (reply === forManager || (known?.open && reply === known.text) || reply === opener || reply === hold || reply === bye || (chat && chat.kind !== "welcome" && chat.kind !== "loved")) await prisma.inboxConversation.update({ where: { id: c.id }, data: { lastReadAt: c.lastReadAt } })
       return close("SENT", about)
     }
     if (fixed) return send(fixed, { fixed: true })
@@ -182,6 +186,12 @@ async function placeOf(unitId: string): Promise<Situation["place"]> {
   const u = await prisma.unit.findUnique({ where: { id: unitId }, select: { name: true, googleMapsUrl: true, property: { select: { name: true, address: true, googleMapsUrl: true } } } })
   const map = u?.googleMapsUrl || u?.property.googleMapsUrl
   return u && map && u.property.address ? { name: `${u.name}, ${u.property.name}`, address: u.property.address, map } : null
+}
+
+/** What is known about the unit, for lib/brain/known-replies.ts. */
+async function aboutUnit(unitId: string | null): Promise<Pick<Situation, "facts" | "sleeps" | "keysOut">> {
+  const u = unitId ? await prisma.unit.findUnique({ where: { id: unitId }, select: { id: true, propertyId: true, capacity: true, checkOutGuide: true, wifiPassword: true, gateAccessCode: true, doorLockCode: true, property: { select: { wifiPassword: true } } } }) : null
+  return u ? { facts: await approvedFacts(u, "GUEST", roomSecrets(u)), sleeps: u.capacity, keysOut: u.checkOutGuide } : {}
 }
 
 async function roomOf(unitId: string): Promise<Situation["room"]> {
