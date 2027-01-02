@@ -1,6 +1,6 @@
 // Answers simple guest questions on the booking sites through Hostex. SERVER-ONLY.
 // OFF does nothing. WATCH writes what would have been sent, and sends nothing. ON sends it. FIXED sends only the two
-// fixed replies (fixed-replies.ts: early check-in, and the property manager's number) and how far places are (from a fact,
+// fixed replies (fixed-replies.ts: early check-in, and the property manager's number), where the price is (voice.ts) and how far places are (from a fact,
 // else Google Maps), and writes down the rest.
 // Beyond those two, only an answer built from approved facts can go out (askBrain + checkDraft); the rest is left for the team.
 
@@ -9,10 +9,12 @@ import { getConversation } from "@/lib/hostex/client"
 import { istDay } from "@/lib/hostex/map"
 import { HOSTEX_THREAD_PREFIX, syncHostexConversation } from "@/lib/hostex/sync"
 import { askBrain, type Answer } from "./answer"
-import { DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, leftFor, type Left, type Mode } from "./auto-rules"
+import { DAILY_LIMIT, MODES, SIGN_OFF, TEAM_QUIET_MS, WAIT_MS, holdsContact, isOurs, leftFor, type Left, type Mode } from "./auto-rules"
 import { scrub } from "./check"
 import { HOSTGPT, earlyReply, isHandOff, managerReply, type Situation } from "./fixed-replies"
 import { loadManagers, managerPhone } from "./managers"
+import { asksStayPrice, isPriceReply, priceReply } from "@/lib/inbox/voice"
+import type { InboxChannelId } from "@/lib/inbox/channels"
 import { assessByRules } from "@/lib/safety/detect"
 import { distanceAnswer } from "@/lib/maps/distance"
 import { asksDistance } from "@/lib/maps/distance-rules"
@@ -92,18 +94,21 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       question, booked: !!booking && !past, danger: assessByRules(question).level !== "none",
       arriving: !booking || past || (booking.status === "CONFIRMED" && day(t.now()) <= day(booking.checkIn)),
       phone: booking && !past ? await managerPhone(booking.propertyId) : null,
-      said: c.messages.filter((m) => m.direction === "OUTBOUND" && m.createdAt >= dayAgo && m.body.endsWith(SIGN_OFF.trim())).map((m) => m.body),
+      said: c.messages.filter((m) => m.direction === "OUTBOUND" && m.createdAt >= dayAgo && isOurs(m.body)).map((m) => m.body),
     }
     const early = earlyReply(s)
-    const left = early ? null : leftFor(question)
-    const forManager = early ? null : managerReply(s)
+    // "Price?" from someone without a booking: the listing shows it. Fixed words, never an amount, once a day.
+    const where = !early && !s.booked && !s.danger && asksStayPrice(question, stop >= 0) ? priceReply(c.channel as InboxChannelId, question, first.id) : null
+    const price = where && !s.said.some((m) => isPriceReply(m)) ? where : null
+    const left = early || price ? null : leftFor(question)
+    const forManager = early || price ? null : managerReply(s)
     if (left && !forManager) return close("LEFT", { left, unitId: unitId ?? undefined })
     if (!unitId) return close("LEFT", { left: "no_unit" })
-    if (past && !early) return close("LEFT", { left: "past_stay", unitId })
+    if (past && !early && !price) return close("LEFT", { left: "past_stay", unitId })
 
     const mine = await prisma.autoReply.findMany({ where: { conversationId: c.id, outcome: "SENT", createdAt: { gte: dayAgo } }, select: { messageId: true } })
     if (mine.length >= DAILY_LIMIT) return close("LEFT", { left: "enough_today", unitId })
-    const host = c.messages.find((m) => m.direction === "OUTBOUND" && m.senderName !== HOSTGPT && !m.body.endsWith(SIGN_OFF.trim()))
+    const host = c.messages.find((m) => m.direction === "OUTBOUND" && m.senderName !== HOSTGPT && !isOurs(m.body))
     if (host && open[0].createdAt.getTime() - host.createdAt.getTime() < TEAM_QUIET_MS) return close("LEFT", { left: "team_talking", unitId })
 
     const send = async (reply: string, x: { fixed: boolean; brainQuestionId?: string | null }) => {
@@ -122,6 +127,7 @@ export async function autoReply(hostexId: string, t: Tools = tools): Promise<str
       return close("SENT", about)
     }
     if (early) return send(early, { fixed: true })
+    if (price) return send(price, { fixed: true })
     if (left && forManager) return send(forManager, { fixed: true })
 
     const answer: Answer = await t.ask({

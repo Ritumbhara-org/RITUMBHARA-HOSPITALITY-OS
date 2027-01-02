@@ -63,6 +63,12 @@ Everything left is listed with its reason. Run `prisma/sql/2026-12-31_auto_repli
 
 Run `prisma/sql/2026-12-31_unit_brains.sql` once. Uses the existing `GROQ_API_KEY`.
 
+## Price and tone
+
+A plain "price?" from someone without a booking gets a fixed line that points to the listing (`lib/inbox/voice.ts`), never an amount. One word about
+anything else (discount, food, late, extra) leaves it for the team. `VOICE` in the same file is the writing style for drafts, automatic replies and
+the WhatsApp assistant, taken from how the team writes to guests.
+
 ## Distances
 
 "How far is ..." is answered from an approved fact. When there is none, `lib/maps/distance.ts` finds the place and the drive on a live map:

@@ -38,7 +38,7 @@ const mod = (p: string) => pathToFileURL(path.join(path.resolve(__dirname, "..")
 before(async () => {
   const prisma = {
     autoReplySetting: { findUnique: async () => (s.mode ? { mode: s.mode } : null) },
-    inboxConversation: { update: async ({ data }: { data: object }) => { s.read.push(data); return {} }, findFirst: async () => ({ id: "c1", lastReadAt: null, guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
+    inboxConversation: { update: async ({ data }: { data: object }) => { s.read.push(data); return {} }, findFirst: async () => ({ id: "c1", channel: "AIRBNB", lastReadAt: null, guestName: "Rohan", reservation: s.booking, messages: [...s.messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) }) },
     inboxMessage: { updateMany: async () => ({ count: 1 }) },
     unit: { findUnique: async () => ({ id: "u9" }) },
     propertyManagerPhone: { findUnique: async () => (s.phone ? { phone: s.phone } : null) },
@@ -189,4 +189,26 @@ test("set replies: a distance goes out from a fact, else from the map, else the 
   ask("d3"); s.live = null
   assert.equal(await go(), "sent")
   assert.match(s.sent[0], /5 km/); assert.match(s.sent[1], /19 km/); assert.match(s.sent[2], /98765 43210/)
+})
+
+test("set replies: price before booking points to the site, once; a booked guest and a discount do not get it", async () => {
+  const ask = (id: string, body = "Price?") => { s.mode = "FIXED"; s.syncs = 0; s.messages = [...s.messages.filter((m) => m.direction === "OUTBOUND"), { id, direction: "INBOUND", body, createdAt: ago(1) }] }
+  const booking = s.booking
+  s.booking = null; ask("p1")
+  assert.equal(await go(), "sent")
+  assert.equal(s.asked.length, 0, "no model")
+  assert.match(s.sent[0], /Airbnb/); assert.doesNotMatch(s.sent[0].replace(SIGN_OFF, ""), /\d|₹/)
+  s.messages = [{ id: "o", direction: "OUTBOUND", body: s.sent[0], createdAt: ago(30) }]; ask("p2", "price for 2 nights")
+  assert.equal(await go(), "left_money_or_booking", "not twice")
+  s.messages = []; ask("p3", "Any discount on the price?")
+  assert.equal(await go(), "left_money_or_booking")
+  s.booking = booking; s.messages = []; ask("p4")
+  assert.equal(await go(), "left_money_or_booking")
+  s.booking = { ...booking, checkIn: new Date("2026-12-01T08:30:00Z"), checkOut: new Date("2026-12-03T05:30:00Z") }; s.messages = []; ask("p5")
+  assert.equal(await go(), "sent", "a past guest asks about a new stay")
+})
+
+test("the older sign-off still marks a reply as ours", async () => {
+  s.messages.push({ id: "h", direction: "OUTBOUND", body: "Hi\n\n(Automated reply. Ask for our team any time.)", createdAt: ago(5) })
+  assert.equal(await go(), "sent")
 })
